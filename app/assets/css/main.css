@@ -1,0 +1,50 @@
+/* Ligeirinho Launcher — identidade aprovada em docs/decisoes.md (0010–0012) */
+@import '@fontsource-variable/inter';
+@import '@fontsource/saira/700-italic.css';
+@import '@fontsource/saira/800-italic.css';
+@import '@fontsource/saira/900-italic.css';
+
+:root {
+  --fundo: #0b0912;
+  --superficie: #15121f;
+  --superficie-2: #1d1829;
+  --menu: #100d18;
+  --borda: #2a2438;
+  --borda-forte: #3a3350;
+  --roxo: #7c3aed;
+  --lilas: #a78bfa;
+  --lilas-claro: #c4b5fd;
+  --claro: #ede9fe;
+  --texto: #f4f1fa;
+  --texto-2: #e4e0ee;
+  --apagado: #b9b3c9;
+  --titulo: 'Saira', sans-serif;
+  --corpo: 'Inter Variable', Inter, sans-serif;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body, #__nuxt { height: 100%; margin: 0; }
+body { background: var(--fundo); color: var(--texto); font-family: var(--corpo); font-size: 15px; -webkit-font-smoothing: antialiased; }
+a { color: var(--lilas-claro); }
+a:hover { color: var(--claro); }
+button { font: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--lilas); outline-offset: 2px; }
+
+.titulo { font-family: var(--titulo); font-style: italic; font-weight: 900; letter-spacing: -0.5px; }
+.rotulo { font-family: var(--titulo); font-style: italic; font-weight: 700; font-size: 13px; letter-spacing: 3px; color: var(--lilas); text-transform: uppercase; }
+.apagado { color: var(--apagado); }
+.cartao { background: var(--superficie); border: 1px solid var(--borda); }
+
+.botao {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 20px;
+  background: var(--roxo); color: #fff; border: 0; text-decoration: none; transform: skewX(-10deg);
+  font-family: var(--titulo); font-style: italic; font-weight: 800; font-size: 16px;
+}
+.botao:hover { background: #8b4cf7; color: #fff; }
+.botao:disabled { opacity: 0.5; cursor: default; }
+.botao-2 {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px;
+  background: transparent; color: var(--texto); border: 1px solid var(--borda-forte); font-weight: 600; font-size: 14px; text-decoration: none;
+}
+.botao-2:hover { border-color: var(--lilas); color: var(--texto); }

@@ -1,0 +1,29 @@
+Ligeirinho Launcher
+Copyright (C) 2026 Vitor Ferreira e colaboradores
+
+Este programa é software livre: você pode redistribuí-lo e/ou modificá-lo sob os termos da
+GNU General Public License, versão 3 (GPL-3.0-only). Veja o arquivo LICENSE.
+
+NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
+
+Código de terceiros
+-------------------
+Partes do Ligeirinho são portadas ou adaptadas destes projetos. Cada arquivo portado indica a
+origem no próprio cabeçalho.
+
+- Cubiq Launcher — https://github.com/PwiePixel/Cubiq-launcher
+  Copyright (C) PwiePixel e colaboradores. GPL-3.0-only.
+  Base do núcleo Rust (ligeirinho-core), da estrutura Tauri + Nuxt e do client in-game.
+
+- Cool Client — https://github.com/XonistReal/coolclient
+  Copyright (C) XonistReal e colaboradores. GPL-3.0-only.
+  Referência para módulos, HUD e interface com shaders do client.
+
+- ezclient — https://github.com/ezclient/ezclient
+  Copyright (c) 2026 ezclient contributors. Licença MIT (texto completo mantido junto a
+  qualquer trecho copiado).
+  Referência para o backend de cosméticos e o login Microsoft.
+
+Nomes e logotipos desses projetos pertencem aos seus donos e não são usados pelo Ligeirinho.
+
+Fontes: Inter e Saira (SIL Open Font License 1.1), distribuídas pelo Fontsource.

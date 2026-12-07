@@ -1,0 +1,18 @@
+<script setup lang="ts">
+const caminhos = {
+  inicio: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z',
+  instancias: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  conteudo: 'M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3',
+  cosmeticos: 'M6 3l6 3 6-3 3 5-3 2v11H6V10L3 8z',
+  contas: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6',
+  configuracoes: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1',
+  seta: 'M6 9l6 6 6-6',
+} as const
+defineProps<{ nome: keyof typeof caminhos; tamanho?: number }>()
+</script>
+
+<template>
+  <svg aria-hidden="true" :width="tamanho ?? 20" :height="tamanho ?? 20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path :d="caminhos[nome]" />
+  </svg>
+</template>

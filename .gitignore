@@ -1,1 +1,8 @@
 referencias/
+node_modules/
+.nuxt/
+.output/
+.data/
+src-tauri/target/
+src-tauri/gen/
+dist

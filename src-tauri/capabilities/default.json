@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Janela principal. Arquivos, rede e processos passam só por comandos próprios do núcleo; o webview não recebe permissões de plugins.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

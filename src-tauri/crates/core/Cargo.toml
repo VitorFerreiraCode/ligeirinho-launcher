@@ -1,0 +1,12 @@
+[package]
+name = "ligeirinho-core"
+description = "Núcleo do Ligeirinho Launcher, sem interface: instalar e iniciar o Minecraft"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dirs = "6"
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+thiserror = "2"
