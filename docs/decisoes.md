@@ -61,3 +61,10 @@ Não há contas offline nem modo pirata em builds distribuídos. Jogar sem inter
 - **Fora do plano por enquanto:** modo streamer e clipes.
 - **Endereços:** grátis por enquanto, com a API em `*.workers.dev` e o site no GitHub Pages. Dá para trocar por domínio próprio sem refazer nada.
 - **Monetização:** assinatura apoiador mensal paga com Pix, com cosméticos exclusivos e destaque no nick, sem vantagem no jogo.
+
+## 0017 — Mais funcionalidades no plano (07/12/2026)
+- **Jogo:** ajustes visuais, sons e hit marker, ajudas de minigame (Bedwars e Skywars). Detalhes no plano do mod (decisão 0005 de lá).
+- **Cosméticos:** emotes, pets, capa própria (com moderação) e insígnias no nick.
+- **Launcher:** gerenciador de skins, galeria de prints, desempenho e ajuda (benchmark, preset para PC fraco, assistente de crash em português). Fase 9.
+- **Online:** chat entre amigos e aba de notícias e eventos. Fase 10.
+- **Fora do plano por enquanto:** waypoints, packs de PvP, voice chat e perfil público.

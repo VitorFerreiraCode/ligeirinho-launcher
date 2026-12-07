@@ -71,6 +71,11 @@ Todas as referências são GPL-3.0, exceto o ezclient (MIT). Como somos GPL, pod
 - Cosméticos com preview 3D e editor de capa
 - Amigos online, notícias, Discord Rich Presence
 - Importar instâncias de Prism, Modrinth App, CurseForge e launcher oficial
+- **Gerenciador de skins:** biblioteca de skins, trocar a skin da conta pela API oficial da Mojang, preview 3D
+- **Galeria de prints:** ver as screenshots do jogo, copiar, apagar e gerar link para compartilhar
+- **Desempenho e ajuda:** benchmark de FPS, preset automático para PC fraco e assistente de crash que explica o problema em português
+- **Chat entre amigos:** mensagens no launcher e dentro do jogo, com notificações
+- **Notícias e eventos:** aba de novidades, eventos (Carnaval, Festa Junina) e drops de cosméticos temáticos
 
 ## 5. Client in-game — funcionalidades
 
@@ -105,7 +110,9 @@ Situação em 07/12/2026. O mod in-game é fechado e tem plano próprio no repos
 | **6. Social e servidores** | amigos online no launcher e no jogo, convite para party e servidor, Discord Rich Presence; lista curada de servidores BR com ping, entrar com um clique e regras de mods por servidor | |
 | **7. Treino e competição** | treino de CPS e de mira offline, estatísticas de combo e reach, torneios e ranking entre amigos | |
 | **8. Apoiador** | assinatura mensal barata, paga com Pix, com cosméticos exclusivos e destaque no nick. Sem vantagem no jogo e dentro das Usage Guidelines da Mojang | |
-| **9. Extras** | minimapa, plugin de regras para servidores | |
+| **9. Launcher+** | gerenciador de skins, galeria de prints, benchmark, preset para PC fraco e assistente de crash em português | |
+| **10. Comunidade** | chat entre amigos (launcher e jogo), aba de notícias e eventos com drops temáticos | |
+| **11. Extras** | minimapa, plugin de regras para servidores | |
 
 ## 7. Riscos e pontos de atenção
 
