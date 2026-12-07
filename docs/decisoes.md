@@ -51,3 +51,13 @@ O mod Ligeirinho (HUD de PvP, menus e cosméticos dentro do jogo) **não é open
 
 ## 0014 — Cosméticos visíveis entre usuários do Ligeirinho (07/12/2026)
 Os cosméticos ficam visíveis para todos que usam o Ligeirinho, por meio de um backend em **Cloudflare Workers** (D1 + R2), que fica no repositório privado. Por enquanto tudo é grátis, mas cada item já nasce com dono, para dar ou vender depois. A aba **Cosméticos** do launcher usa o mesmo editor do jogo, com preview 3D do boneco e a skin do jogador.
+
+## 0015 — Modo offline permitido (07/12/2026)
+Não há contas offline nem modo pirata em builds distribuídos. Jogar sem internet só vale depois que a pessoa entrou uma vez com uma conta Microsoft que tem o Minecraft, como no Prism Launcher. A sessão offline de desenvolvimento existe só em builds de debug.
+
+## 0016 — Próximos passos e escopo extra (07/12/2026)
+- **Ordem:** offline permitido → painel do mod e HUD (C3/C4) → distribuição → launcher completo.
+- **Extras no plano:** social (amigos, party, Discord RPC), servidores BR, treino e competição.
+- **Fora do plano por enquanto:** modo streamer e clipes.
+- **Endereços:** grátis por enquanto, com a API em `*.workers.dev` e o site no GitHub Pages. Dá para trocar por domínio próprio sem refazer nada.
+- **Monetização:** assinatura apoiador mensal paga com Pix, com cosméticos exclusivos e destaque no nick, sem vantagem no jogo.

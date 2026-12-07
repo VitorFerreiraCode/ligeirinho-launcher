@@ -91,15 +91,21 @@ Todas as referências são GPL-3.0, exceto o ezclient (MIT). Como somos GPL, pod
 
 ## 6. Fases
 
-| Fase | Entrega |
-|---|---|
-| **0. Fundação** | Repositório, CI, `NOTICE` de atribuição; **identidade visual e layout do launcher** (próxima etapa) |
-| **1. Launcher MVP** | Núcleo Rust adaptado do Cubiq, login Microsoft (depende da aprovação da Mojang), instalar e iniciar 1.8.9 Forge e 26.x Fabric |
-| **2. Mod MVP** | `common` + Forge 1.8.9 + Fabric 26.x com os módulos do MVP e o editor de HUD |
-| **3. Distribuição** | Builds de Linux, Windows e macOS na CI, atualização automática assinada |
-| **4. Conteúdo** | Modrinth, Boost de desempenho, mods do usuário na 1.8.9 |
-| **5. Online** | Backend de cosméticos e amigos, lista de servidores, Discord RPC |
-| **6. Extras** | Minimapa, modo streamer, plugin de regras para servidores |
+Situação em 07/12/2026. O mod in-game é fechado e tem plano próprio no repositório privado (decisão 0013); aqui ele aparece só como uma linha.
+
+| Fase | Entrega | Situação |
+|---|---|---|
+| **0. Fundação** | repositório, licenças, identidade visual, layout | ✅ |
+| **1. Launcher MVP** | núcleo Rust, instalar e abrir 1.8.9 Forge e 26.x Fabric, login Microsoft, JOGAR com progresso e log | ✅ (falta testar o login real, depois da aprovação) |
+| **1.5. Offline permitido** | jogar sem internet só depois de entrar uma vez com uma conta que tem o jogo (como no Prism Launcher) | **próximo** |
+| **2. Mod MVP** (repositório privado) | menus e cosméticos, painel do Right Shift, editor de HUD, módulos de PvP, depois a camada Fabric 26.x | C1 ✅, C2 quase pronto, C3 (painel + HUD) a seguir |
+| **3. Distribuição** | backend publicado (`*.workers.dev`); o launcher baixa o mod fechado com versão e hash; atualização automática assinada; site de download no GitHub Pages; builds de Linux, Windows e macOS na CI | build do Windows ✅ |
+| **4. Launcher completo** | configurações salvas (RAM, resolução, JVM), tela Instâncias, jogo independente do launcher, inglês, relatório de crash opcional e página de privacidade (LGPD) | |
+| **5. Conteúdo** | Modrinth, Boost de desempenho, mods do usuário na 1.8.9 | |
+| **6. Social e servidores** | amigos online no launcher e no jogo, convite para party e servidor, Discord Rich Presence; lista curada de servidores BR com ping, entrar com um clique e regras de mods por servidor | |
+| **7. Treino e competição** | treino de CPS e de mira offline, estatísticas de combo e reach, torneios e ranking entre amigos | |
+| **8. Apoiador** | assinatura mensal barata, paga com Pix, com cosméticos exclusivos e destaque no nick. Sem vantagem no jogo e dentro das Usage Guidelines da Mojang | |
+| **9. Extras** | minimapa, plugin de regras para servidores | |
 
 ## 7. Riscos e pontos de atenção
 
@@ -116,8 +122,8 @@ Todas as referências são GPL-3.0, exceto o ezclient (MIT). Como somos GPL, pod
 
 ## 8. Pendências
 
-- Identidade visual: nome curto, mascote/ícone, paleta, tipografia, tom
-- Layout do launcher (telas: início, instâncias, contas, configurações, conteúdo, cosméticos)
-- Hospedagem do backend (Cloudflare grátis, como o ezclient?) e domínio
-- Conta Apple Developer e assinatura de código no Windows: agora ou depois?
-- Prioridade dos módulos dentro do MVP
+- **Client ID do Azure:** você ainda não me passou. Ele entra no build pela variável `LIGEIRINHO_MSA_CLIENT_ID` do GitHub Actions.
+- **Aprovação da Mojang:** pedido de 07/12/2026. Depois dela vem o teste real do login.
+- **Teste no Windows:** um amigo testa o `.exe` da CI.
+- **Assinatura de código** no Windows e conta Apple Developer: só depois do MVP.
+- **Modo streamer e clipes:** fora do plano por enquanto (escolha de 07/12/2026).
