@@ -136,7 +136,17 @@ async fn rodar(app: &AppHandle, loader: Loader, versao: &str, pasta: &str, sessa
     progresso(Etapa::Iniciando);
 
     let memoria = (system::memoria_total_mb() / 4).clamp(2048, 4096) as u32;
-    let op = Opcoes { memoria_mb: memoria, pasta_jogo: pastas.instancia(pasta), largura: Some(1280), altura: Some(720) };
+    #[allow(unused_mut)]
+    let mut jvm_extra = Vec::new();
+    #[cfg(debug_assertions)]
+    if matches!(loader, Loader::Forge) {
+        let _ = app.emit("jogo-log", dev_local::instalar_mod(&pastas.instancia(pasta)));
+        jvm_extra.push(format!("-Dligeirinho.api={}", dev_local::API));
+        if sessao.tipo != "msa" {
+            jvm_extra.push("-Dligeirinho.loginDev=true".into());
+        }
+    }
+    let op = Opcoes { memoria_mb: memoria, pasta_jogo: pastas.instancia(pasta), largura: Some(1280), altura: Some(720), jvm_extra };
     let conversor = Arc::new(Mutex::new(Conversor::default()));
     let emissor = app.clone();
     let mut filho = iniciar::iniciar(
@@ -165,6 +175,42 @@ async fn rodar(app: &AppHandle, loader: Loader, versao: &str, pasta: &str, sessa
 fn fechar_jogo(jogo: State<'_, Arc<Jogo>>) {
     if let Some(tx) = jogo.fechar.lock().unwrap().take() {
         let _ = tx.send(());
+    }
+}
+
+/// Só em desenvolvimento: o PvP clássico abre com o mod Ligeirinho compilado no repositório
+/// privado (`client/`, ao lado deste) e fala com o backend local.
+#[cfg(debug_assertions)]
+mod dev_local {
+    use std::path::{Path, PathBuf};
+
+    pub const API: &str = "http://127.0.0.1:8787";
+
+    fn jar_mais_novo() -> Option<PathBuf> {
+        let libs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../client/mod/forge-1.8.9/build/libs");
+        std::fs::read_dir(libs)
+            .ok()?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                let nome = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                nome.starts_with("ligeirinho-forge-1.8.9-") && nome.ends_with(".jar") && !nome.contains("-sources")
+            })
+            .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
+    }
+
+    /// Copia o jar para `mods/ligeirinho.jar` da instância e devolve uma linha para o log do jogo.
+    pub fn instalar_mod(instancia: &Path) -> String {
+        let mods = instancia.join("mods");
+        let destino = mods.join("ligeirinho.jar");
+        let Some(jar) = jar_mais_novo() else {
+            let _ = std::fs::remove_file(&destino);
+            return "[Ligeirinho] mod local não encontrado: rode `pnpm dev:tudo` ou compile client/mod (gradlew :forge-1.8.9:build).".into();
+        };
+        let copiar = std::fs::create_dir_all(&mods).and_then(|_| std::fs::copy(&jar, &destino));
+        match copiar {
+            Ok(_) => format!("[Ligeirinho] mod local instalado: {}", jar.file_name().unwrap_or_default().to_string_lossy()),
+            Err(e) => format!("[Ligeirinho] não deu para copiar o mod local: {e}"),
+        }
     }
 }
 

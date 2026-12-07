@@ -10,7 +10,8 @@
     "postinstall": "nuxt prepare",
     "tauri": "tauri",
     "app:dev": "tauri dev",
-    "app:build": "tauri build"
+    "app:build": "tauri build",
+    "dev:tudo": "bash scripts/dev-tudo.sh"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.1",

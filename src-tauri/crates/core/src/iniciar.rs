@@ -47,6 +47,8 @@ pub struct Opcoes {
     pub pasta_jogo: PathBuf,
     pub largura: Option<u32>,
     pub altura: Option<u32>,
+    /// Argumentos extras da JVM (ex.: `-Dligeirinho.api=...` em desenvolvimento).
+    pub jvm_extra: Vec<String>,
 }
 
 fn lote(f: &AoAvancar, etapa: fn(ProgressoLote) -> Etapa) -> AoProgredir {
@@ -224,6 +226,7 @@ pub fn argumentos(p: &Preparada, pastas: &Pastas, sessao: &Sessao, op: &Opcoes) 
     let recursos = Features { custom_resolution: op.largura.is_some(), ..Features::default() };
 
     let mut args = vec![format!("-Xmx{}M", op.memoria_mb), "-Xms512M".to_string()];
+    args.extend(op.jvm_extra.iter().cloned());
     match v.arguments.as_ref().filter(|a| !a.jvm.is_empty()) {
         Some(a) => expandir(&a.jvm, &recursos, &vars, &mut args),
         None => {
