@@ -1,0 +1,583 @@
+//! Cosméticos: cliente da API do backend do Ligeirinho (catálogo, itens do jogador e equipar).
+//!
+//! O login no backend é o mesmo de um servidor de Minecraft: o backend dá um desafio, o
+//! launcher avisa a Mojang (`session/minecraft/join`) com o token da conta ativa e o backend
+//! confirma com a Mojang. O token da Microsoft/Minecraft vai só para a Mojang; o token do
+//! backend fica só na memória.
+//!
+//! Os modelos e as texturas não passam por aqui: o webview busca as URLs do catálogo direto
+//! (a origem da API está liberada no CSP do `tauri.conf.json`).
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex;
+
+use crate::contas::Contas;
+use crate::sessao::Sessao;
+use crate::{Erro, Resultado};
+
+/// Endereço do backend, fixado na compilação por `LIGEIRINHO_API_URL`. Sem ele, só builds de
+/// debug têm um padrão (o `wrangler dev` local).
+pub const API_URL: &str = match option_env!("LIGEIRINHO_API_URL") {
+    Some(url) => url,
+    None => {
+        if cfg!(debug_assertions) {
+            "http://127.0.0.1:8787"
+        } else {
+            ""
+        }
+    }
+};
+
+const MOJANG_JOIN: &str = "https://sessionserver.mojang.com/session/minecraft/join";
+
+/// Nome da conta de desenvolvimento (`/v1/login/dev`), igual à sessão offline do jogo.
+#[cfg(debug_assertions)]
+const NOME_DEV: &str = "LigeirinhoDev";
+
+/// Renova o token do backend com esta folga antes de vencer.
+const FOLGA_TOKEN: i64 = 60 * 60;
+
+const FORA_DO_AR: &str = "Não foi possível falar com o servidor de cosméticos. Ele pode estar fora do ar ou você pode estar sem internet. Tente de novo em alguns minutos.";
+
+// --- Tipos da API -----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tipo {
+    Capa,
+    Asas,
+    Cabeca,
+    Aura,
+}
+
+impl Tipo {
+    pub fn chave(self) -> &'static str {
+        match self {
+            Tipo::Capa => "capa",
+            Tipo::Asas => "asas",
+            Tipo::Cabeca => "cabeca",
+            Tipo::Aura => "aura",
+        }
+    }
+
+    pub fn de_texto(texto: &str) -> Option<Self> {
+        match texto {
+            "capa" => Some(Tipo::Capa),
+            "asas" => Some(Tipo::Asas),
+            "cabeca" => Some(Tipo::Cabeca),
+            "aura" => Some(Tipo::Aura),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Item {
+    pub id: String,
+    pub tipo: Tipo,
+    pub nome: String,
+    pub modelo: String,
+    #[serde(default)]
+    pub textura: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Catalogo {
+    pub versao: u32,
+    pub itens: Vec<Item>,
+}
+
+/// Formato cru do catálogo: um item com tipo desconhecido (de uma versão futura) não pode
+/// derrubar o catálogo inteiro, então o tipo chega como texto e é filtrado depois.
+#[derive(Deserialize)]
+struct CatalogoCru {
+    versao: u32,
+    itens: Vec<ItemCru>,
+}
+
+#[derive(Deserialize)]
+struct ItemCru {
+    id: String,
+    tipo: String,
+    nome: String,
+    modelo: String,
+    #[serde(default)]
+    textura: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Equipados {
+    #[serde(default)]
+    pub capa: Option<String>,
+    #[serde(default)]
+    pub asas: Option<String>,
+    #[serde(default)]
+    pub cabeca: Option<String>,
+    #[serde(default)]
+    pub aura: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Eu {
+    pub uuid: String,
+    pub nome: String,
+    pub itens: Vec<String>,
+    pub equipados: Equipados,
+}
+
+#[derive(Deserialize)]
+struct Desafio {
+    #[serde(rename = "serverId")]
+    server_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RespostaLogin {
+    token: String,
+    uuid: String,
+    expira_em: DateTime<Utc>,
+}
+
+#[derive(Deserialize)]
+struct ErroApi {
+    #[serde(default)]
+    erro: String,
+    #[serde(default)]
+    mensagem: String,
+}
+
+/// Token do backend guardado em memória, preso ao jogador que fez o login.
+#[derive(Debug, Clone)]
+struct TokenApi {
+    token: String,
+    uuid: String,
+    expira_em: DateTime<Utc>,
+}
+
+// --- Funções puras ----------------------------------------------------------------------------
+
+/// Junta a base da API com um caminho (`/v1/...`), sem barra dobrada.
+pub fn url_api(base: &str, caminho: &str) -> String {
+    format!("{}/{}", base.trim_end_matches('/'), caminho.trim_start_matches('/'))
+}
+
+/// Origem (`esquema://host[:porta]`) de uma URL http(s).
+pub fn origem(url: &str) -> Option<String> {
+    let u = url::Url::parse(url).ok()?;
+    if !matches!(u.scheme(), "http" | "https") {
+        return None;
+    }
+    Some(u.origin().ascii_serialization())
+}
+
+/// Resolve o `modelo`/`textura` de um item. O backend manda URLs absolutas; um caminho relativo
+/// (como no `catalogo.json` de origem) vira `<base>/v1/arquivos/<caminho>`. Só vale uma URL na
+/// mesma origem da API: é só ela que o CSP do webview libera.
+pub fn resolver_arquivo(base: &str, valor: &str) -> Option<String> {
+    let base_url = url::Url::parse(&url_api(base, "/v1/arquivos/")).ok()?;
+    let resolvida = base_url.join(valor).ok()?;
+    (origem(resolvida.as_str())? == origem(base)?).then(|| resolvida.to_string())
+}
+
+/// `kebab-case` só com letras minúsculas, dígitos e hífens simples.
+pub fn id_valido(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && !id.starts_with('-')
+        && !id.ends_with('-')
+        && !id.contains("--")
+        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// Lê o catálogo do backend, descartando itens inválidos (tipo desconhecido, id fora do padrão,
+/// arquivo fora da origem da API, aura sem modelo) em vez de falhar tudo.
+pub fn ler_catalogo(base: &str, json: &[u8]) -> Resultado<Catalogo> {
+    let cru: CatalogoCru = serde_json::from_slice(json)
+        .map_err(|e| Erro::Api(format!("O servidor de cosméticos mandou um catálogo inválido ({e}).")))?;
+    let itens = cru
+        .itens
+        .into_iter()
+        .filter_map(|i| {
+            let tipo = Tipo::de_texto(&i.tipo)?;
+            if !id_valido(&i.id) {
+                return None;
+            }
+            let modelo = resolver_arquivo(base, &i.modelo)?;
+            let textura = match i.textura.as_deref() {
+                Some(t) => Some(resolver_arquivo(base, t)?),
+                None => None,
+            };
+            Some(Item { id: i.id, tipo, nome: i.nome, modelo, textura })
+        })
+        .collect();
+    Ok(Catalogo { versao: cru.versao, itens })
+}
+
+/// Corpo do `PUT /v1/eu/equipados`: só o slot que muda (`null` remove).
+pub fn corpo_equipar(tipo: Tipo, id: Option<&str>) -> serde_json::Value {
+    let mut mapa = serde_json::Map::new();
+    mapa.insert(tipo.chave().into(), id.map_or(serde_json::Value::Null, |i| i.into()));
+    serde_json::Value::Object(mapa)
+}
+
+/// UUID como a API espera: sem hífens e em minúsculas.
+pub fn uuid_api(uuid: &str) -> String {
+    uuid.chars().filter(|c| *c != '-').flat_map(|c| c.to_lowercase()).collect()
+}
+
+/// Mensagem para a tela a partir de uma resposta de erro do backend.
+pub fn mensagem_erro(status: u16, corpo: &[u8]) -> String {
+    if let Ok(e) = serde_json::from_slice::<ErroApi>(corpo) {
+        if !e.mensagem.trim().is_empty() {
+            return e.mensagem;
+        }
+        if !e.erro.is_empty() {
+            return format!("O servidor de cosméticos recusou o pedido ({}).", e.erro);
+        }
+    }
+    match status {
+        401 => "Sua sessão nos cosméticos expirou. Tente de novo.".into(),
+        403 => "Esse item não é seu.".into(),
+        404 => "O servidor de cosméticos não reconheceu o pedido. Atualize o launcher.".into(),
+        429 => "Muitos pedidos em pouco tempo. Espere um pouco e tente de novo.".into(),
+        500..=599 => "O servidor de cosméticos teve um problema. Tente de novo em alguns minutos.".into(),
+        _ => format!("O servidor de cosméticos respondeu com erro {status}."),
+    }
+}
+
+fn token_serve(t: &TokenApi, uuid: &str, agora: DateTime<Utc>) -> bool {
+    t.uuid == uuid && t.expira_em - agora > chrono::Duration::seconds(FOLGA_TOKEN)
+}
+
+// --- Cliente ----------------------------------------------------------------------------------
+
+/// Quem faz o login no backend.
+enum Quem {
+    Conta(Sessao),
+    #[cfg(debug_assertions)]
+    Dev,
+}
+
+pub struct Cosmeticos {
+    base: String,
+    http: reqwest::Client,
+    token: Mutex<Option<TokenApi>>,
+}
+
+impl Cosmeticos {
+    pub fn new(base: impl Into<String>, http: reqwest::Client) -> Self {
+        Self { base: base.into(), http, token: Mutex::new(None) }
+    }
+
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    fn url(&self, caminho: &str) -> Resultado<String> {
+        if self.base.is_empty() {
+            return Err(Erro::Api("Este build do launcher não tem o endereço do servidor de cosméticos.".into()));
+        }
+        Ok(url_api(&self.base, caminho))
+    }
+
+    /// Envia e devolve o corpo, transformando falhas em mensagens para a tela.
+    async fn enviar(&self, pedido: reqwest::RequestBuilder) -> Resultado<(u16, Vec<u8>)> {
+        let resposta = pedido.send().await.map_err(|_| Erro::Api(FORA_DO_AR.into()))?;
+        let status = resposta.status().as_u16();
+        let corpo = resposta.bytes().await.map_err(|_| Erro::Api(FORA_DO_AR.into()))?.to_vec();
+        Ok((status, corpo))
+    }
+
+    async fn json<T: serde::de::DeserializeOwned>(&self, pedido: reqwest::RequestBuilder) -> Resultado<T> {
+        let (status, corpo) = self.enviar(pedido).await?;
+        if !(200..300).contains(&status) {
+            return Err(Erro::Api(mensagem_erro(status, &corpo)));
+        }
+        serde_json::from_slice(&corpo).map_err(|e| Erro::Api(format!("Resposta inválida do servidor de cosméticos ({e}).")))
+    }
+
+    /// Catálogo público.
+    pub async fn catalogo(&self) -> Resultado<Catalogo> {
+        let url = self.url("/v1/catalogo")?;
+        let (status, corpo) = self.enviar(self.http.get(&url)).await?;
+        if !(200..300).contains(&status) {
+            return Err(Erro::Api(mensagem_erro(status, &corpo)));
+        }
+        ler_catalogo(&self.base, &corpo)
+    }
+
+    pub async fn eu(&self, contas: &Contas) -> Resultado<Eu> {
+        let url = self.url("/v1/eu")?;
+        self.autenticado(contas, |token| self.http.get(&url).bearer_auth(token)).await
+    }
+
+    pub async fn equipar(&self, contas: &Contas, tipo: Tipo, id: Option<&str>) -> Resultado<Equipados> {
+        if let Some(i) = id {
+            if !id_valido(i) {
+                return Err(Erro::Api("Item inválido.".into()));
+            }
+        }
+        let url = self.url("/v1/eu/equipados")?;
+        let corpo = corpo_equipar(tipo, id);
+        self.autenticado(contas, |token| self.http.put(&url).bearer_auth(token).json(&corpo)).await
+    }
+
+    /// Faz o pedido com o token do backend; num 401 (token revogado ou chave trocada), entra de
+    /// novo uma vez.
+    async fn autenticado<T, F>(&self, contas: &Contas, pedido: F) -> Resultado<T>
+    where
+        T: serde::de::DeserializeOwned,
+        F: Fn(&str) -> reqwest::RequestBuilder,
+    {
+        let quem = self.quem(contas).await?;
+        let token = self.token_para(&quem, false).await?;
+        let (status, corpo) = self.enviar(pedido(&token)).await?;
+        let (status, corpo) = if status == 401 {
+            let token = self.token_para(&quem, true).await?;
+            self.enviar(pedido(&token)).await?
+        } else {
+            (status, corpo)
+        };
+        if !(200..300).contains(&status) {
+            return Err(Erro::Api(mensagem_erro(status, &corpo)));
+        }
+        serde_json::from_slice(&corpo).map_err(|e| Erro::Api(format!("Resposta inválida do servidor de cosméticos ({e}).")))
+    }
+
+    async fn quem(&self, contas: &Contas) -> Resultado<Quem> {
+        if let Some(s) = contas.sessao_para_jogar().await? {
+            return Ok(Quem::Conta(s));
+        }
+        #[cfg(debug_assertions)]
+        {
+            Ok(Quem::Dev)
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            Err(Erro::Api("Entre com a sua conta Microsoft para usar os cosméticos.".into()))
+        }
+    }
+
+    async fn token_para(&self, quem: &Quem, forcar: bool) -> Resultado<String> {
+        // Chave do token guardado: o UUID da conta, ou um nome fixo no login de desenvolvimento.
+        let chave = match quem {
+            Quem::Conta(s) => uuid_api(&s.uuid),
+            #[cfg(debug_assertions)]
+            Quem::Dev => format!("dev:{NOME_DEV}"),
+        };
+        let mut guardado = self.token.lock().await;
+        if !forcar {
+            if let Some(t) = guardado.as_ref().filter(|t| token_serve(t, &chave, Utc::now())) {
+                return Ok(t.token.clone());
+            }
+        }
+        *guardado = None;
+        let resposta = match quem {
+            Quem::Conta(s) => {
+                let r = self.login_mojang(s).await?;
+                if uuid_api(&r.uuid) != chave {
+                    return Err(Erro::Api("O servidor de cosméticos confirmou outra conta. Tente de novo.".into()));
+                }
+                r
+            }
+            #[cfg(debug_assertions)]
+            Quem::Dev => self.login_dev(NOME_DEV).await?,
+        };
+        *guardado = Some(TokenApi { token: resposta.token.clone(), uuid: chave, expira_em: resposta.expira_em });
+        Ok(resposta.token)
+    }
+
+    async fn login_mojang(&self, sessao: &Sessao) -> Resultado<RespostaLogin> {
+        let desafio: Desafio = self.json(self.http.post(self.url("/v1/login/desafio")?)).await?;
+        let corpo = serde_json::json!({
+            "accessToken": sessao.token,
+            "selectedProfile": uuid_api(&sessao.uuid),
+            "serverId": desafio.server_id,
+        });
+        let resposta = self
+            .http
+            .post(MOJANG_JOIN)
+            .json(&corpo)
+            .send()
+            .await
+            .map_err(|_| Erro::Api("Não foi possível falar com a Mojang para confirmar sua conta. Verifique a internet.".into()))?;
+        if !resposta.status().is_success() {
+            return Err(Erro::Api(format!(
+                "A Mojang recusou a sessão da sua conta ({}). Entre de novo na tela Contas.",
+                resposta.status().as_u16()
+            )));
+        }
+        let corpo = serde_json::json!({ "nome": sessao.nome, "serverId": desafio.server_id });
+        self.json(self.http.post(self.url("/v1/login/confirmar")?).json(&corpo)).await
+    }
+
+    #[cfg(debug_assertions)]
+    async fn login_dev(&self, nome: &str) -> Resultado<RespostaLogin> {
+        self.json(self.http.post(self.url("/v1/login/dev")?).json(&serde_json::json!({ "nome": nome }))).await
+    }
+
+    /// Esquece o token do backend (ao trocar ou remover conta).
+    pub async fn sair(&self) {
+        *self.token.lock().await = None;
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    const BASE: &str = "http://127.0.0.1:8787";
+
+    #[test]
+    fn junta_url_sem_barra_dobrada() {
+        assert_eq!(url_api("http://a:1/", "/v1/eu"), "http://a:1/v1/eu");
+        assert_eq!(url_api("http://a:1", "v1/eu"), "http://a:1/v1/eu");
+    }
+
+    #[test]
+    fn origem_de_url() {
+        assert_eq!(origem("http://127.0.0.1:8787/v1/x").as_deref(), Some("http://127.0.0.1:8787"));
+        assert_eq!(origem("https://api.exemplo.com/a").as_deref(), Some("https://api.exemplo.com"));
+        assert_eq!(origem("file:///etc/passwd"), None);
+        assert_eq!(origem("lixo"), None);
+    }
+
+    #[test]
+    fn resolve_arquivo_relativo_e_absoluto() {
+        assert_eq!(
+            resolver_arquivo(BASE, "modelos/capa.json").as_deref(),
+            Some("http://127.0.0.1:8787/v1/arquivos/modelos/capa.json")
+        );
+        assert_eq!(
+            resolver_arquivo(BASE, "http://127.0.0.1:8787/v1/arquivos/texturas/a.png").as_deref(),
+            Some("http://127.0.0.1:8787/v1/arquivos/texturas/a.png")
+        );
+        // Outra origem não passa: o CSP do webview não a libera.
+        assert_eq!(resolver_arquivo(BASE, "https://malicioso.example/a.png"), None);
+        assert_eq!(resolver_arquivo(BASE, "//malicioso.example/a.png"), None);
+        assert_eq!(resolver_arquivo(BASE, "http://127.0.0.1:9999/a.png"), None);
+    }
+
+    #[test]
+    fn valida_ids() {
+        assert!(id_valido("capa-gato-preto"));
+        assert!(id_valido("asas2"));
+        assert!(!id_valido(""));
+        assert!(!id_valido("Capa"));
+        assert!(!id_valido("capa--dupla"));
+        assert!(!id_valido("-capa"));
+        assert!(!id_valido("capa_preta"));
+        assert!(!id_valido("../x"));
+    }
+
+    #[test]
+    fn le_catalogo_e_descarta_invalidos() {
+        let json = r#"{
+            "versao": 1,
+            "itens": [
+                { "id": "capa-gato-preto", "tipo": "capa", "nome": "Gato Preto", "modelo": "modelos/capa-gato-preto.json", "textura": "texturas/capa-gato-preto.png" },
+                { "id": "aura-faiscas", "tipo": "aura", "nome": "Faíscas", "modelo": "http://127.0.0.1:8787/v1/arquivos/modelos/aura-faiscas.json", "textura": null },
+                { "id": "pet-futuro", "tipo": "pet", "nome": "Pet", "modelo": "modelos/pet.json" },
+                { "id": "Ruim", "tipo": "capa", "nome": "x", "modelo": "modelos/x.json" },
+                { "id": "fora", "tipo": "asas", "nome": "x", "modelo": "https://outro.example/x.json" },
+                { "id": "textura-fora", "tipo": "asas", "nome": "x", "modelo": "modelos/x.json", "textura": "https://outro.example/x.png" }
+            ]
+        }"#;
+        let c = ler_catalogo(BASE, json.as_bytes()).unwrap();
+        assert_eq!(c.versao, 1);
+        assert_eq!(c.itens.len(), 2);
+        assert_eq!(c.itens[0].tipo, Tipo::Capa);
+        assert_eq!(c.itens[0].textura.as_deref(), Some("http://127.0.0.1:8787/v1/arquivos/texturas/capa-gato-preto.png"));
+        assert_eq!(c.itens[1].tipo, Tipo::Aura);
+        assert_eq!(c.itens[1].textura, None);
+    }
+
+    #[test]
+    fn catalogo_quebrado_vira_erro() {
+        assert!(ler_catalogo(BASE, b"<html>").is_err());
+    }
+
+    #[test]
+    fn corpo_de_equipar() {
+        assert_eq!(corpo_equipar(Tipo::Capa, Some("capa-x")), serde_json::json!({ "capa": "capa-x" }));
+        assert_eq!(corpo_equipar(Tipo::Cabeca, None), serde_json::json!({ "cabeca": null }));
+    }
+
+    #[test]
+    fn tipo_em_json_e_texto() {
+        assert_eq!(serde_json::to_string(&Tipo::Cabeca).unwrap(), "\"cabeca\"");
+        assert_eq!(Tipo::de_texto("asas"), Some(Tipo::Asas));
+        assert_eq!(Tipo::de_texto("pet"), None);
+    }
+
+    #[test]
+    fn uuid_sem_hifens_e_minusculo() {
+        assert_eq!(uuid_api("069A79F4-44E9-4726-A5BE-FCA90E38AAF5"), "069a79f444e94726a5befca90e38aaf5");
+    }
+
+    #[test]
+    fn mensagens_de_erro() {
+        assert_eq!(mensagem_erro(403, r#"{"erro":"nao_e_seu","mensagem":"Você não tem esse item."}"#.as_bytes()), "Você não tem esse item.");
+        assert!(mensagem_erro(400, br#"{"erro":"tipo_errado"}"#).contains("tipo_errado"));
+        assert!(mensagem_erro(429, b"").contains("Muitos pedidos"));
+        assert!(mensagem_erro(502, b"Bad gateway").contains("problema"));
+    }
+
+    #[test]
+    fn token_vale_so_para_o_mesmo_jogador_e_com_folga() {
+        let agora = Utc::now();
+        let t = TokenApi { token: "x".into(), uuid: "a".into(), expira_em: agora + chrono::Duration::days(30) };
+        assert!(token_serve(&t, "a", agora));
+        assert!(!token_serve(&t, "b", agora));
+        let quase = TokenApi { expira_em: agora + chrono::Duration::minutes(5), ..t };
+        assert!(!token_serve(&quase, "a", agora));
+    }
+
+    #[test]
+    fn eu_e_equipados_do_backend() {
+        let eu: Eu = serde_json::from_slice(
+            br#"{"uuid":"abc","nome":"Vitor","itens":["capa-x"],"equipados":{"capa":"capa-x","asas":null,"cabeca":null,"aura":null}}"#,
+        )
+        .unwrap();
+        assert_eq!(eu.equipados.capa.as_deref(), Some("capa-x"));
+        let parcial: Equipados = serde_json::from_slice(br#"{"capa":null}"#).unwrap();
+        assert_eq!(parcial, Equipados::default());
+    }
+
+    #[tokio::test]
+    async fn sem_endereco_explica() {
+        let c = Cosmeticos::new("", reqwest::Client::new());
+        let erro = c.catalogo().await.unwrap_err().to_string();
+        assert!(erro.contains("endereço do servidor"));
+    }
+
+    #[tokio::test]
+    async fn backend_fora_do_ar_tem_mensagem_clara() {
+        // Porta 9 (discard) quase nunca escuta: a conexão é recusada na hora.
+        let c = Cosmeticos::new("http://127.0.0.1:9", reqwest::Client::new());
+        let erro = c.catalogo().await.unwrap_err().to_string();
+        assert_eq!(erro, FORA_DO_AR);
+    }
+
+    /// Contra o backend local (`client/backend`, `pnpm dev` com DEV_LOGIN=1):
+    /// `cargo test -p ligeirinho-core -- --ignored contra_backend_local`.
+    #[tokio::test]
+    #[ignore]
+    async fn contra_backend_local() {
+        let dir = tempfile::tempdir().unwrap();
+        let contas = Contas::new(crate::paths::Pastas::em(dir.path()), reqwest::Client::new());
+        let c = Cosmeticos::new(API_URL, reqwest::Client::new());
+        let catalogo = c.catalogo().await.unwrap();
+        let capa = catalogo.itens.iter().find(|i| i.tipo == Tipo::Capa).expect("uma capa no catálogo");
+        let eu = c.eu(&contas).await.unwrap();
+        assert_eq!(eu.nome, NOME_DEV);
+        let eq = c.equipar(&contas, Tipo::Capa, Some(&capa.id)).await.unwrap();
+        assert_eq!(eq.capa.as_deref(), Some(capa.id.as_str()));
+        // Item de outro tipo é recusado com a mensagem do backend.
+        assert!(c.equipar(&contas, Tipo::Asas, Some(&capa.id)).await.is_err());
+        let eq = c.equipar(&contas, Tipo::Capa, None).await.unwrap();
+        assert_eq!(eq.capa, None);
+    }
+}

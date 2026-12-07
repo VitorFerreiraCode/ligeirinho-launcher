@@ -26,6 +26,9 @@ pub enum Erro {
     LoginNaoAprovado,
     #[error("Login cancelado.")]
     Cancelado,
+    /// Erro do backend do Ligeirinho (cosméticos), com uma mensagem pronta para mostrar.
+    #[error("{0}")]
+    Api(String),
     #[error("sem conexão com o serviço: {0}")]
     Conexao(#[from] reqwest::Error),
 }

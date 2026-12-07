@@ -17,11 +17,13 @@
     "@fontsource/saira": "^5.3.1",
     "@tauri-apps/api": "^2.13.0",
     "nuxt": "^4.7.1",
+    "three": "^0.187.0",
     "vue": "^3.5.47",
     "vue-router": "^5.6.1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",
+    "@types/three": "^0.187.0",
     "typescript": "^7.0.2"
   }
 }

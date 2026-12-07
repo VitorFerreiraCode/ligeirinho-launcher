@@ -1,3 +1,243 @@
+<script setup lang="ts">
+import { contaAtiva, useContas } from '~/composables/useContas'
+import { carregarCosmeticos, equipadosDe, equipar, TIPOS, useCosmeticos, type ItemCatalogo, type TipoCosmetico } from '~/composables/useCosmeticos'
+import { noTauri } from '~/composables/useNucleo'
+import { carregarImagem, carregarModelo, miniatura } from '~/lib/boneco'
+
+const estado = useCosmeticos()
+const contas = useContas()
+const ativa = computed(() => contaAtiva(contas.value))
+const noApp = ref(false)
+
+const aba = ref<TipoCosmetico>('capa')
+/** Item em pré-visualização em cada aba (clicar num card). */
+const previa = ref<Partial<Record<TipoCosmetico, string>>>({})
+const salvando = ref(false)
+const erroAcao = ref('')
+const miniaturas = ref<Record<string, string>>({})
+
+onMounted(() => {
+  noApp.value = noTauri()
+  if (noApp.value && !estado.value.carregado) void carregarCosmeticos()
+})
+
+// Trocar de conta troca os itens e os equipados.
+watch(() => ativa.value?.id, (novo, antigo) => {
+  if (noApp.value && novo !== antigo) {
+    previa.value = {}
+    void carregarCosmeticos()
+  }
+})
+
+const equipados = computed(() => equipadosDe(estado.value))
+const meus = computed(() => new Set(estado.value.eu?.itens ?? []))
+const daAba = computed(() => estado.value.itens.filter((i) => i.tipo === aba.value))
+const porId = computed(() => new Map(estado.value.itens.map((i) => [i.id, i])))
+const contagem = (tipo: TipoCosmetico) => estado.value.itens.filter((i) => i.tipo === tipo).length
+
+/** O que aparece no boneco: o equipado de cada tipo, trocado pela prévia quando houver. */
+const noBoneco = computed<ItemCatalogo[]>(() =>
+  TIPOS.map(({ tipo }) => porId.value.get(previa.value[tipo] ?? equipados.value[tipo] ?? ''))
+    .filter((i): i is ItemCatalogo => !!i),
+)
+
+const selecionado = computed(() => {
+  const id = previa.value[aba.value] ?? equipados.value[aba.value]
+  return id ? porId.value.get(id) ?? null : null
+})
+const selecionadoEquipado = computed(() => !!selecionado.value && equipados.value[aba.value] === selecionado.value.id)
+
+function escolher(i: ItemCatalogo) {
+  erroAcao.value = ''
+  previa.value = { ...previa.value, [i.tipo]: i.id }
+}
+
+function desfazerPrevia() {
+  const { [aba.value]: _, ...resto } = previa.value
+  previa.value = resto
+}
+
+async function alternar() {
+  const item = selecionado.value
+  if (!item || salvando.value) return
+  salvando.value = true
+  erroAcao.value = ''
+  try {
+    await equipar(item.tipo, selecionadoEquipado.value ? null : item.id)
+    if (!selecionadoEquipado.value) desfazerPrevia()
+  } catch (e) {
+    erroAcao.value = String(e)
+  } finally {
+    salvando.value = false
+  }
+}
+
+// Miniaturas desenhadas uma vez com o mesmo renderizador, em modo parado.
+watch(
+  () => estado.value.itens,
+  async (itens) => {
+    for (const i of itens) {
+      if (miniaturas.value[i.id]) continue
+      try {
+        const [modelo, imagem] = await Promise.all([carregarModelo(i.modelo), i.textura ? carregarImagem(i.textura) : Promise.resolve(null)])
+        miniaturas.value = { ...miniaturas.value, [i.id]: miniatura(i.tipo, { modelo, imagem }) }
+      } catch {
+        // Sem miniatura, o card mostra só o nome.
+      }
+    }
+  },
+  { immediate: true },
+)
+
+const rotuloPreview = computed(() => {
+  const nomes = noBoneco.value.map((i) => i.nome)
+  return `Pré-visualização do jogador${nomes.length ? ` com ${nomes.join(', ')}` : ''}. Arraste ou use as setas para girar.`
+})
+</script>
+
 <template>
-  <EmConstrucao titulo="Cosméticos" sub="Capas, pets e acessórios que seus amigos veem no jogo." fase="Fase 5" />
+  <Cabecalho titulo="Cosméticos" sub="Clique para pré-visualizar. Você pode equipar um item de cada tipo." />
+
+  <div class="tela">
+    <section class="palco" aria-label="Pré-visualização">
+      <PreviewJogador :skin="ativa?.skin ?? null" :itens="noBoneco" :foco="aba" :rotulo="rotuloPreview" />
+      <p class="dica apagado">Arraste para girar</p>
+    </section>
+
+    <section class="lado">
+      <div class="abas" role="tablist" aria-label="Tipos de cosmético">
+        <button
+          v-for="t in TIPOS" :id="`aba-${t.tipo}`" :key="t.tipo" type="button" role="tab" class="aba"
+          :aria-selected="aba === t.tipo" aria-controls="painel-itens" @click="aba = t.tipo"
+        >
+          {{ t.rotulo }}<span v-if="estado.carregado" class="qtd">{{ contagem(t.tipo) }}</span>
+        </button>
+      </div>
+
+      <div id="painel-itens" role="tabpanel" :aria-labelledby="`aba-${aba}`" class="painel">
+        <div v-if="!noApp" class="cartao aviso">
+          <img src="/mascote-cabeca.svg" alt="" width="56" height="64">
+          <div>
+            <p class="titulo forte">Abra pelo app</p>
+            <p class="apagado">Os cosméticos vêm do servidor do Ligeirinho. Abra pelo app (pnpm app:dev) para ver e equipar.</p>
+          </div>
+        </div>
+
+        <div v-else-if="estado.erro && !estado.carregando" class="cartao aviso" role="alert">
+          <div>
+            <p class="titulo forte">Não deu para carregar os cosméticos</p>
+            <p class="apagado">{{ estado.erro }}</p>
+          </div>
+          <button type="button" class="botao-2" @click="carregarCosmeticos()">Tentar de novo</button>
+        </div>
+
+        <div v-else-if="estado.carregando && !estado.carregado" class="grade" aria-busy="true" aria-label="Carregando cosméticos">
+          <div v-for="n in 6" :key="n" class="card esqueleto" aria-hidden="true">
+            <div class="miniatura" /><span class="nome">&nbsp;</span><span class="sub">&nbsp;</span>
+          </div>
+        </div>
+
+        <p v-else-if="!daAba.length" class="cartao vazio apagado">Ainda não há itens deste tipo. Novos itens chegam com as atualizações.</p>
+
+        <div v-else class="grade">
+          <button
+            v-for="i in daAba" :key="i.id" type="button" class="card"
+            :class="{ equipado: equipados[i.tipo] === i.id, previa: selecionado?.id === i.id }"
+            :aria-pressed="selecionado?.id === i.id" @click="escolher(i)"
+          >
+            <span class="miniatura" aria-hidden="true">
+              <img v-if="miniaturas[i.id]" :src="miniaturas[i.id]" alt="" width="96" height="96">
+            </span>
+            <span class="nome">{{ i.nome }}</span>
+            <span class="sub" :class="{ lilas: equipados[i.tipo] === i.id }">
+              {{ equipados[i.tipo] === i.id ? 'Equipado' : meus.has(i.id) ? TIPOS.find((t) => t.tipo === i.tipo)?.singular : 'Bloqueado' }}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <div v-if="noApp && estado.carregado" class="cartao acao">
+        <div class="texto">
+          <template v-if="selecionado">
+            <span class="forte">{{ selecionado.nome }}</span>
+            <span class="apagado">{{ selecionadoEquipado ? 'Equipado. Seus amigos com o Ligeirinho veem no jogo.' : 'Pré-visualizando. Equipe para usar no jogo.' }}</span>
+          </template>
+          <template v-else>
+            <span class="forte">Nada equipado aqui</span>
+            <span class="apagado">Clique num item para ver como fica.</span>
+          </template>
+        </div>
+        <div class="botoes">
+          <button v-if="selecionado && !selecionadoEquipado && previa[aba]" type="button" class="botao-2" @click="desfazerPrevia()">Voltar</button>
+          <button
+            v-if="selecionado" type="button" :class="selecionadoEquipado ? 'botao-2' : 'botao'"
+            :disabled="salvando || (!selecionadoEquipado && !meus.has(selecionado.id))" @click="alternar()"
+          >
+            {{ salvando ? 'Salvando…' : selecionadoEquipado ? 'Remover' : 'Equipar' }}
+          </button>
+        </div>
+        <p v-if="erroAcao" class="erro" role="alert">{{ erroAcao }}</p>
+      </div>
+    </section>
+  </div>
 </template>
+
+<style scoped>
+.tela { display: flex; gap: 24px; flex-wrap: wrap; align-items: stretch; }
+.palco {
+  position: relative; flex: 1 1 340px; height: 560px; min-width: 0;
+  background: radial-gradient(circle at 50% 60%, #2a1a52 0%, var(--superficie) 55%, var(--fundo) 100%);
+  border: 1px solid var(--borda);
+}
+.dica { position: absolute; top: 12px; left: 0; right: 0; margin: 0; text-align: center; font-size: 13px; pointer-events: none; }
+.lado { flex: 999 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+
+.abas { display: flex; gap: 4px; border-bottom: 1px solid var(--borda); flex-wrap: wrap; }
+.aba {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; margin-bottom: -1px;
+  background: transparent; color: var(--apagado); border: 0; border-bottom: 2px solid transparent;
+  font-family: var(--titulo); font-style: italic; font-weight: 800; font-size: 16px;
+}
+.aba:hover { color: var(--texto); }
+.aba[aria-selected='true'] { color: var(--texto); border-bottom-color: var(--roxo); }
+.qtd { font-family: var(--corpo); font-style: normal; font-weight: 600; font-size: 12px; color: var(--apagado); background: var(--superficie-2); padding: 1px 7px; }
+
+.grade { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.card {
+  display: flex; flex-direction: column; padding: 0; text-align: left;
+  background: var(--superficie); border: 2px solid var(--borda); color: var(--texto);
+}
+.card:hover { border-color: var(--borda-forte); }
+.card.equipado { background: var(--superficie-2); border-color: var(--roxo); }
+.card.previa { border-color: var(--lilas); }
+.miniatura { height: 96px; width: 100%; display: flex; align-items: center; justify-content: center; background: var(--fundo); }
+.miniatura img { image-rendering: pixelated; }
+.nome { padding: 12px 14px 2px; font-weight: 600; font-size: 14px; }
+.sub { padding: 0 14px 12px; font-size: 13px; color: var(--apagado); }
+.sub.lilas { color: var(--lilas-claro); }
+.esqueleto { pointer-events: none; }
+.esqueleto .miniatura, .esqueleto .nome, .esqueleto .sub { background: var(--superficie-2); }
+.esqueleto .nome { margin: 12px 14px 6px; padding: 0; width: 60%; }
+.esqueleto .sub { margin: 0 14px 12px; padding: 0; width: 35%; }
+@media (prefers-reduced-motion: no-preference) {
+  .esqueleto { animation: pulsar 1.4s ease-in-out infinite; }
+}
+@keyframes pulsar { 50% { opacity: 0.55; } }
+
+.aviso { display: flex; align-items: center; gap: 20px; padding: 24px; flex-wrap: wrap; }
+.aviso > div { flex: 1; min-width: 220px; }
+.aviso p { margin: 0; line-height: 1.5; }
+.forte { font-weight: 700; font-size: 16px; }
+p.forte { font-size: 20px; margin-bottom: 4px !important; }
+.vazio { margin: 0; padding: 24px; }
+
+.acao { display: flex; gap: 16px; align-items: center; padding: 20px; flex-wrap: wrap; }
+.acao .texto { flex: 1; min-width: 240px; display: flex; flex-direction: column; gap: 4px; }
+.acao .texto .apagado { font-size: 14px; }
+.botoes { display: flex; gap: 12px; }
+.erro { flex-basis: 100%; margin: 0; color: #fca5a5; }
+
+@media (max-width: 1100px) {
+  .grade { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+</style>

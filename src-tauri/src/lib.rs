@@ -4,6 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use ligeirinho_core::contas::{CodigoDispositivo, Conta, Contas};
+use ligeirinho_core::cosmeticos::{self, Catalogo, Cosmeticos, Equipados, Eu, Tipo};
 use ligeirinho_core::iniciar::{self, Etapa, Opcoes};
 use ligeirinho_core::loaders::{self, Loader};
 use ligeirinho_core::log4j::Conversor;
@@ -214,8 +215,36 @@ async fn ativar_conta(contas: State<'_, Arc<Contas>>, id: String) -> Result<(), 
 }
 
 #[tauri::command]
-async fn remover_conta(contas: State<'_, Arc<Contas>>, id: String) -> Result<(), String> {
-    contas.remover(&id).await.map_err(|e| e.to_string())
+async fn remover_conta(contas: State<'_, Arc<Contas>>, cosmeticos: State<'_, Arc<Cosmeticos>>, id: String) -> Result<(), String> {
+    contas.remover(&id).await.map_err(|e| e.to_string())?;
+    cosmeticos.sair().await;
+    Ok(())
+}
+
+// --- Cosméticos (Fase 5) ------------------------------------------------
+
+/// Catálogo público, com `modelo` e `textura` como URLs da API (o webview busca direto).
+#[tauri::command]
+async fn cosmeticos_catalogo(cosmeticos: State<'_, Arc<Cosmeticos>>) -> Result<Catalogo, String> {
+    cosmeticos.catalogo().await.map_err(|e| e.to_string())
+}
+
+/// Itens e equipados da conta ativa (em debug, sem conta, da conta de desenvolvimento).
+#[tauri::command]
+async fn cosmeticos_eu(contas: State<'_, Arc<Contas>>, cosmeticos: State<'_, Arc<Cosmeticos>>) -> Result<Eu, String> {
+    cosmeticos.eu(&contas).await.map_err(|e| e.to_string())
+}
+
+/// Equipa `id` no slot `tipo`, ou esvazia o slot com `id = null`.
+#[tauri::command]
+async fn cosmeticos_equipar(
+    contas: State<'_, Arc<Contas>>,
+    cosmeticos: State<'_, Arc<Cosmeticos>>,
+    tipo: String,
+    id: Option<String>,
+) -> Result<Equipados, String> {
+    let tipo = Tipo::de_texto(&tipo).ok_or("Tipo de cosmético desconhecido.")?;
+    cosmeticos.equipar(&contas, tipo, id.as_deref()).await.map_err(|e| e.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -223,9 +252,11 @@ pub fn run() {
     let jogo = Arc::new(Jogo::default());
     let pastas = Pastas::padrao().expect("pasta de dados do sistema");
     let contas = Arc::new(Contas::new(pastas, net::cliente()));
+    let cosmeticos = Arc::new(Cosmeticos::new(cosmeticos::API_URL, net::cliente()));
     tauri::Builder::default()
         .manage(jogo.clone())
         .manage(contas.clone())
+        .manage(cosmeticos)
         .setup(move |app| {
             // Só em desenvolvimento: LIGEIRINHO_AUTOJOGAR=pvp-classico inicia o jogo sozinho (teste sem clicar).
             #[cfg(debug_assertions)]
@@ -252,7 +283,10 @@ pub fn run() {
             entrar_codigo,
             cancelar_login,
             ativar_conta,
-            remover_conta
+            remover_conta,
+            cosmeticos_catalogo,
+            cosmeticos_eu,
+            cosmeticos_equipar
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Ligeirinho Launcher");
