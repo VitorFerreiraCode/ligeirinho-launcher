@@ -42,3 +42,12 @@ Repositório público `VitorFerreiraCode/ligeirinho-launcher` (GPL-3.0), usado c
 
 ## 0012 — Mascote aprovado (07/12/2026)
 **Gato preto 3D em blocos** (isométrico, estilo mob do Minecraft): olhos lilás com pupila em fenda, orelhas roxas por dentro, nariz lilás, rabo em pé. Ícone do app = cabeça 3D sobre roxo #7C3AED. Gerador em `branding/rodada-2/gerar-gato-3d.py`. Próximo: telas do launcher (instâncias, conteúdo, cosméticos, contas, configurações).
+
+## 0013 — Mod in-game fechado, em repositório privado (07/12/2026)
+O mod Ligeirinho (HUD de PvP, menus e cosméticos dentro do jogo) **não é open source**. Ele fica no repositório privado `VitorFerreiraCode/ligeirinho-client`, clonado em `client/` (fora do git deste repositório). O launcher continua GPL-3.0 e baixa o mod como qualquer outro arquivo do modpack. Consequências:
+- No mod só entra código nosso ou com licença permissiva (o ezclient, MIT, com o aviso de copyright mantido).
+- O client do Cubiq e o coolclient (GPL-3.0) e o FrostClient (LGPL/GPL) servem só de referência de ideias e de comportamento, nunca de código.
+- `mod/` e `backend/` saem do monorepo descrito em `planejamento.md` e vão para o repositório privado.
+
+## 0014 — Cosméticos visíveis entre usuários do Ligeirinho (07/12/2026)
+Os cosméticos ficam visíveis para todos que usam o Ligeirinho, por meio de um backend em **Cloudflare Workers** (D1 + R2), que fica no repositório privado. Por enquanto tudo é grátis, mas cada item já nasce com dono, para dar ou vender depois. A aba **Cosméticos** do launcher usa o mesmo editor do jogo, com preview 3D do boneco e a skin do jogador.
