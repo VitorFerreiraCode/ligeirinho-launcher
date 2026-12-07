@@ -68,3 +68,9 @@ Não há contas offline nem modo pirata em builds distribuídos. Jogar sem inter
 - **Launcher:** gerenciador de skins, galeria de prints, desempenho e ajuda (benchmark, preset para PC fraco, assistente de crash em português). Fase 9.
 - **Online:** chat entre amigos e aba de notícias e eventos. Fase 10.
 - **Fora do plano por enquanto:** waypoints, packs de PvP, voice chat e perfil público.
+
+## 0018 — Melhorias do launcher (07/12/2026)
+- **Uso:** continuar jogando, primeira execução guiada, bandeja e atalhos, Ctrl+K. Fase 4.
+- **Técnico:** downloads mais rápidos, Java e GPU certos, visualizador de logs, verificar e reparar. Fase 4.
+- **Instâncias:** instâncias próprias, backup de mundos, exportar e compartilhar, verificação de mods. Fase 5.
+- **Fora por enquanto:** canal beta, espanhol, controle/Steam Deck e opções extras de acessibilidade.

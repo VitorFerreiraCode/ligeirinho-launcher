@@ -64,6 +64,20 @@ Todas as referências são GPL-3.0, exceto o ezclient (MIT). Como somos GPL, pod
 - Português e inglês
 - Linux (AppImage/deb), Windows (instalador) e macOS (.dmg)
 
+**Melhorias de uso (escolhidas em 07/12/2026)**
+- **Continuar jogando:** a tela inicial mostra o último servidor ou mundo; um clique e o jogo já entra nele.
+- **Primeira execução guiada:** login, detecção do PC, RAM e preset sugeridos, escolha do modpack.
+- **Bandeja e atalhos:** minimizar para a bandeja ao jogar, abrir com o sistema, atalho na área de trabalho por instância.
+- **Atalhos de teclado:** Ctrl+K para busca rápida (instâncias, servidores, configurações), Enter para jogar.
+- **Instâncias próprias:** criar, duplicar e renomear com ícone, com versão e loader livres.
+- **Backup de mundos:** automático antes de atualizar, restaurar com um clique.
+- **Exportar e compartilhar:** `.mrpack` ou código para um amigo importar igual.
+- **Verificar e reparar:** confere os arquivos do jogo e baixa de novo o que estiver corrompido.
+- **Downloads mais rápidos:** paralelos, retomam se a conexão cair, cache compartilhado entre instâncias.
+- **Java e GPU certos:** flags de JVM por versão e a placa dedicada forçada em notebooks (Linux e Windows).
+- **Visualizador de logs:** filtro, cores, busca e envio do log por link ao pedir ajuda.
+- **Verificação de mods:** checar os mods baixados contra malware conhecido (ex.: fractureiser) antes de abrir o jogo.
+
 **Depois do MVP**
 - Mods, resource packs e shaders do Modrinth; mods Forge do próprio usuário na 1.8.9
 - Modo "Boost": mods de desempenho baixados na hora (Sodium, Lithium, FerriteCore, ImmediatelyFast, EntityCulling)
@@ -105,8 +119,8 @@ Situação em 07/12/2026. O mod in-game é fechado e tem plano próprio no repos
 | **1.5. Offline permitido** | jogar sem internet só depois de entrar uma vez com uma conta que tem o jogo (como no Prism Launcher) | **próximo** |
 | **2. Mod MVP** (repositório privado) | menus e cosméticos, painel do Right Shift, editor de HUD, módulos de PvP, depois a camada Fabric 26.x | C1 ✅, C2 quase pronto, C3 (painel + HUD) a seguir |
 | **3. Distribuição** | backend publicado (`*.workers.dev`); o launcher baixa o mod fechado com versão e hash; atualização automática assinada; site de download no GitHub Pages; builds de Linux, Windows e macOS na CI | build do Windows ✅ |
-| **4. Launcher completo** | configurações salvas (RAM, resolução, JVM), tela Instâncias, jogo independente do launcher, inglês, relatório de crash opcional e página de privacidade (LGPD) | |
-| **5. Conteúdo** | Modrinth, Boost de desempenho, mods do usuário na 1.8.9 | |
+| **4. Launcher completo** | configurações salvas (RAM, resolução, JVM), tela Instâncias, jogo independente do launcher, inglês, relatório de crash opcional e página de privacidade (LGPD); primeira execução guiada, "continuar jogando", bandeja e atalhos, Ctrl+K; downloads paralelos com retomada e cache compartilhado, flags de JVM por versão e GPU dedicada em notebooks, visualizador de logs com link, verificar e reparar | |
+| **5. Conteúdo** | Modrinth, Boost de desempenho, mods do usuário na 1.8.9; instâncias próprias (criar, duplicar, ícone), backup de mundos antes de atualizar, exportar e compartilhar (.mrpack ou código), verificação de mods contra malware conhecido | |
 | **6. Social e servidores** | amigos online no launcher e no jogo, convite para party e servidor, Discord Rich Presence; lista curada de servidores BR com ping, entrar com um clique e regras de mods por servidor | |
 | **7. Treino e competição** | treino de CPS e de mira offline, estatísticas de combo e reach, torneios e ranking entre amigos | |
 | **8. Apoiador** | assinatura mensal barata, paga com Pix, com cosméticos exclusivos e destaque no nick. Sem vantagem no jogo e dentro das Usage Guidelines da Mojang | |
