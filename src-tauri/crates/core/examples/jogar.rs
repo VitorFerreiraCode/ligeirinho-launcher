@@ -1,10 +1,11 @@
-//! Teste de ponta a ponta do M2: `cargo run -p ligeirinho-core --example jogar -- 1.8.9 [--so-preparar]`.
+//! Teste de ponta a ponta: `cargo run -p ligeirinho-core --example jogar -- 1.8.9 [forge|fabric] [--so-preparar]`.
 //! Usa a sessão offline de desenvolvimento (só existe em builds de debug).
 
 use std::sync::Arc;
 use std::time::Instant;
 
 use ligeirinho_core::iniciar::{self, Etapa, Opcoes};
+use ligeirinho_core::loaders::{self, Loader};
 use ligeirinho_core::paths::Pastas;
 use ligeirinho_core::sessao::Sessao;
 use ligeirinho_core::{net, system};
@@ -17,6 +18,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let http = net::cliente();
     let pastas = Pastas::padrao()?;
     let inicio = Instant::now();
+    let loader = match args.get(1).map(String::as_str) {
+        Some("forge") => Loader::Forge,
+        Some("fabric") => Loader::Fabric,
+        _ => Loader::Vanilla,
+    };
+    let jogo = id.clone();
+    let id = loaders::garantir(&http, &pastas, loader, &jogo).await?;
+    println!("[loader] {id}");
 
     let ultimo = Arc::new(std::sync::Mutex::new(String::new()));
     let aviso = ultimo.clone();

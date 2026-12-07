@@ -9,6 +9,7 @@ pub mod download;
 pub mod error;
 pub mod iniciar;
 pub mod java;
+pub mod loaders;
 pub mod meta;
 pub mod net;
 pub mod paths;
