@@ -8,13 +8,22 @@ Base: núcleo Rust do Cubiq (GPL-3.0), portado **módulo a módulo** para o crat
 
 | Marco | Entrega | Base no Cubiq |
 |---|---|---|
-| **M1. Esqueleto** | Tauri 2 + Nuxt 4 SPA, workspace Rust com `ligeirinho-core`, menu lateral e tela Início do layout aprovado, ícones do app, comando IPC de teste | `nuxt.config.ts`, `tauri.conf.json`, capabilities |
-| **M2. Instalar e iniciar vanilla** | pastas de dados, downloads com hash e em paralelo, manifest e JSON de versão (regras por SO), assets, libraries e natives, Java da Mojang, linha de comando, processo do jogo com log | `paths`, `download`, `net`, `meta/*`, `java`, `prepare`, `launch`, `process` |
+| ✅ **M1. Esqueleto** | Tauri 2 + Nuxt 4 SPA, workspace Rust com `ligeirinho-core`, menu lateral e tela Início do layout aprovado, ícones do app, comando IPC de teste | `nuxt.config.ts`, `tauri.conf.json`, capabilities |
+| ✅ **M2. Instalar e iniciar vanilla** | pastas de dados, downloads com hash e em paralelo, manifest e JSON de versão (regras por SO), assets, libraries e natives, Java da Mojang, linha de comando, processo do jogo com log | `paths`, `download`, `net`, `meta/*`, `java`, `prepare`, `launch`, `process` |
 | **M3. Loaders** | Fabric para 26.x (API de metadados) e Forge 1.8.9 (instalador antigo, `install_profile` + universal) | `loaders`, `forge` |
 | **M4. Login Microsoft** | código de dispositivo e navegador (PKCE), Xbox, XSTS, Minecraft, checagem de posse do jogo, tokens no chaveiro do SO | `auth/*` |
 | **M5. Fluxo de jogar** | Início ligado ao núcleo: escolher versão, barra de progresso, log, jogo independente do launcher | `commands/*` |
 
 Até a Mojang aprovar o app (pedido de 07/12/2026), os testes do M2 e do M3 usam uma **sessão de desenvolvimento offline**, disponível só em builds de debug. Builds de release exigem conta Microsoft com o jogo.
+
+## Andamento
+
+- **M1 (07/12/2026):** app Tauri abre com o layout aprovado; `info_app` mostra sistema, memória e pasta de dados.
+- **M2 (07/12/2026):** `ligeirinho-core` baixa versão, bibliotecas, natives, assets, configuração de log e Java da Mojang, e inicia o jogo. Testado no Linux com a sessão offline de desenvolvimento:
+  - **1.8.9:** 35 bibliotecas, 734 assets, Java 8 (`jre-legacy`), preparo em 8,5 s; abre até o menu principal.
+  - **26.3:** 68 bibliotecas, 5142 assets, Java 25 (`java-runtime-epsilon`), preparo em 22 s; abre até a tela de boas-vindas.
+  - Teste manual: `cargo run -p ligeirinho-core --example jogar -- 1.8.9` (com `--so-preparar` só baixa e mostra o comando).
+- **Pendências anotadas para o M5:** o log do jogo sai em XML do log4j (o launcher precisa converter para texto); Windows e macOS ainda não testados.
 
 ## Pastas de dados
 

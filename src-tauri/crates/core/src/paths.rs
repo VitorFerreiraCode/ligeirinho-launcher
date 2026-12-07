@@ -1,4 +1,14 @@
 //! Pastas de dados do Ligeirinho (docs/fase-1.md).
+//!
+//! ```text
+//! <dados>/
+//!   versions/<id>/<id>.json, <id>.jar   jogo base e perfis de loader
+//!   libraries/                          bibliotecas no layout Maven
+//!   assets/indexes, objects, log_configs
+//!   runtimes/<componente>/              Java da Mojang
+//!   natives/<id>/                       natives extraídos (versões antigas)
+//!   instancias/<id>/                    pasta do jogo de cada instância
+//! ```
 
 use std::path::PathBuf;
 
@@ -14,8 +24,46 @@ const NOME_PASTA: &str = "Ligeirinho";
 pub fn pasta_dados() -> Resultado<PathBuf> {
     let base = dirs::data_dir().ok_or(Erro::SemPastaDados)?;
     let pasta = base.join(NOME_PASTA);
-    std::fs::create_dir_all(&pasta)?;
+    std::fs::create_dir_all(&pasta).map_err(|e| Erro::io(&pasta, e))?;
     Ok(pasta)
+}
+
+#[derive(Debug, Clone)]
+pub struct Pastas {
+    pub raiz: PathBuf,
+}
+
+impl Pastas {
+    pub fn padrao() -> Resultado<Self> {
+        Ok(Self { raiz: pasta_dados()? })
+    }
+    pub fn em(raiz: impl Into<PathBuf>) -> Self {
+        Self { raiz: raiz.into() }
+    }
+    pub fn versao(&self, id: &str) -> PathBuf {
+        self.raiz.join("versions").join(id)
+    }
+    pub fn versao_json(&self, id: &str) -> PathBuf {
+        self.versao(id).join(format!("{id}.json"))
+    }
+    pub fn versao_jar(&self, id: &str) -> PathBuf {
+        self.versao(id).join(format!("{id}.jar"))
+    }
+    pub fn libraries(&self) -> PathBuf {
+        self.raiz.join("libraries")
+    }
+    pub fn assets(&self) -> PathBuf {
+        self.raiz.join("assets")
+    }
+    pub fn runtimes(&self) -> PathBuf {
+        self.raiz.join("runtimes")
+    }
+    pub fn natives(&self, id: &str) -> PathBuf {
+        self.raiz.join("natives").join(id)
+    }
+    pub fn instancia(&self, id: &str) -> PathBuf {
+        self.raiz.join("instancias").join(id)
+    }
 }
 
 #[cfg(test)]

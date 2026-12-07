@@ -4,8 +4,16 @@
 //! (https://github.com/PwiePixel/Cubiq-launcher, GPL-3.0-only, © PwiePixel); cada
 //! arquivo portado diz de onde veio. Veja o arquivo NOTICE na raiz do repositório.
 
+pub mod assets;
+pub mod download;
 pub mod error;
+pub mod iniciar;
+pub mod java;
+pub mod meta;
+pub mod net;
 pub mod paths;
+pub mod platform;
+pub mod sessao;
 pub mod system;
 
 pub use error::{Erro, Resultado};
