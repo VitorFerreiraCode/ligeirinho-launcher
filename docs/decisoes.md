@@ -26,3 +26,19 @@ A versão moderna é **a mais recente (26.x)**, com Fabric, acompanhando cada la
 
 ## 0009 — Repositório público (07/12/2026)
 Repositório público `VitorFerreiraCode/ligeirinho-launcher` (GPL-3.0), usado como site no pedido à Mojang. `referencias/` fica fora do git.
+
+## 0010 — Identidade visual: direção inicial (07/12/2026)
+- Estilo: **esportivo veloz** (linhas inclinadas, rastros de movimento, tipografia itálica forte).
+- Cores: **preto + roxo**.
+- Símbolo: **gato preto "minecraftizado"** (em blocos/pixel), mascote original. Evitar qualquer referência ao Speedy Gonzales (o nome "Ligeirinho" é o dele no Brasil): nada de rato nem sombrero.
+- Tema: **só escuro**.
+
+## 0011 — Identidade visual: escolhas da rodada 1 (07/12/2026)
+- Logotipo: **esportivo** — "LIGEIRINHO" em Saira itálica 900 com três faixas de velocidade inclinadas (roxo, lilás, quase branco).
+- Paleta: **Roxo elétrico** — fundo #0B0912 · superfície #15121F · roxo #7C3AED · lilás #A78BFA · claro #EDE9FE.
+- Tipografia: Saira itálica (títulos) + Inter (texto).
+- Mascote: **gato preto 3D em blocos** (estilo Minecraft, isométrico) — em desenvolvimento na rodada 2.
+- A tela inicial da rodada 1 agradou como direção.
+
+## 0012 — Mascote aprovado (07/12/2026)
+**Gato preto 3D em blocos** (isométrico, estilo mob do Minecraft): olhos lilás com pupila em fenda, orelhas roxas por dentro, nariz lilás, rabo em pé. Ícone do app = cabeça 3D sobre roxo #7C3AED. Gerador em `branding/rodada-2/gerar-gato-3d.py`. Próximo: telas do launcher (instâncias, conteúdo, cosméticos, contas, configurações).

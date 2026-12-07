@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Ligeirinho — tela inicial</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Saira:ital,wght@0,700;1,700;1,800;1,900&amp;family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0B0912}
+a{color:#C4B5FD}a:hover{color:#EDE9FE}
+button{font:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="min-height: 800px; background: #0B0912; color: #F4F1FA; font-family: Inter, sans-serif; display: flex; flex-wrap: wrap">
+
+<nav aria-label="Menu principal" style="flex: 1 1 220px; max-width: 240px; background: #100D18; border-right: 1px solid #221D2E; padding: 24px 16px; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box">
+<div style="display: flex; align-items: center; gap: 12px; padding: 0 8px 24px">
+<svg role="img" aria-label="Ícone do Ligeirinho" viewBox="0 0 18 17" width="54" height="51" shape-rendering="crispEdges" style="display:block"><rect x="2" y="1" width="1" height="1" fill="#8B5CF6"></rect><rect x="15" y="1" width="1" height="1" fill="#8B5CF6"></rect><rect x="1" y="2" width="1" height="1" fill="#8B5CF6"></rect><rect x="2" y="2" width="1" height="1" fill="#07060B"></rect><rect x="3" y="2" width="1" height="1" fill="#8B5CF6"></rect><rect x="14" y="2" width="1" height="1" fill="#8B5CF6"></rect><rect x="15" y="2" width="1" height="1" fill="#07060B"></rect><rect x="16" y="2" width="1" height="1" fill="#8B5CF6"></rect><rect x="1" y="3" width="1" height="1" fill="#8B5CF6"></rect><rect x="2" y="3" width="1" height="1" fill="#07060B"></rect><rect x="3" y="3" width="1" height="1" fill="#6D28D9"></rect><rect x="4" y="3" width="1" height="1" fill="#8B5CF6"></rect><rect x="13" y="3" width="1" height="1" fill="#8B5CF6"></rect><rect x="14" y="3" width="1" height="1" fill="#6D28D9"></rect><rect x="15" y="3" width="1" height="1" fill="#07060B"></rect><rect x="16" y="3" width="1" height="1" fill="#8B5CF6"></rect><rect x="1" y="4" width="1" height="1" fill="#8B5CF6"></rect><rect x="2" y="4" width="1" height="1" fill="#07060B"></rect><rect x="3" y="4" width="2" height="1" fill="#6D28D9"></rect><rect x="5" y="4" width="8" height="1" fill="#8B5CF6"></rect><rect x="13" y="4" width="2" height="1" fill="#6D28D9"></rect><rect x="15" y="4" width="1" height="1" fill="#07060B"></rect><rect x="16" y="4" width="1" height="1" fill="#8B5CF6"></rect><rect x="1" y="5" width="1" height="1" fill="#8B5CF6"></rect><rect x="2" y="5" width="14" height="1" fill="#07060B"></rect><rect x="16" y="5" width="1" height="1" fill="#8B5CF6"></rect><rect x="0" y="6" width="1" height="1" fill="#8B5CF6"></rect><rect x="1" y="6" width="16" height="1" fill="#07060B"></rect><rect x="17" y="6" width="1" height="1" fill="#8B5CF6"></rect><rect x="0" y="7" width="1" height="1" fill="#8B5CF6"></rect><rect x="1" y="7" width="16" height="1" fill="#07060B"></rect><rect x="17" y="7" width="1" height="1" fill="#8B5CF6"></rect><rect x="0" y="8" width="1" height="1" fill="#8B5CF6"></rect><rect x="1" y="8" width="3" height="1" fill="#07060B"></rect><rect x="4" y="8" width="2" height="1" fill="#C4B5FD"></rect><rect x="6" y="8" width="6" height="1" fill="#07060B"></rect><rect x="12" y="8" width="2" height="1" fill="#C4B5FD"></rect><rect x="14" y="8" width="3" height="1" fill="#07060B"></rect><rect x="17" y="8" width="1" height="1" fill="#8B5CF6"></rect><rect x="0" y="9" width="1" height="1" fill="#8B5CF6"></rect><rect x="1" y="9" width="3" height="1" fill="#07060B"></rect><rect x="4" y="9" width="1" height="1" fill="#C4B5FD"></rect><rect x="5" y="9" width="1" height="1" fill="#0B0814"></rect><rect x="6" y="9" width="6" height="1" fill="#07060B"></rect><rect x="12" y="9" width="1" height="1" fill="#C4B5FD"></rect><rect x="13" y="9" width="1" height="1" fill="#0B0814"></rect><rect x="14" y="9" width="3" height="1" fill="#07060B"></rect><rect x="17" y="9" width="1" height="1" fill="#8B5CF6"></rect><rect x="0" y="10" width="1" height="1" fill="#8B5CF6"></rect><rect x="1" y="10" width="16" height="1" fill="#07060B"></rect><rect x="17" y="10" width="1" height="1" fill="#8B5CF6"></rect><rect x="0" y="11" width="1" height="1" fill="#8B5CF6"></rect><rect x="1" y="11" width="7" height="1" fill="#07060B"></rect><rect x="8" y="11" width="2" height="1" fill="#A78BFA"></rect><rect x="10" y="11" width="7" height="1" fill="#07060B"></rect><rect x="17" y="11" width="1" height="1" fill="#8B5CF6"></rect><rect x="0" y="12" width="1" height="1" fill="#8B5CF6"></rect><rect x="1" y="12" width="16" height="1" fill="#07060B"></rect><rect x="17" y="12" width="1" height="1" fill="#8B5CF6"></rect><rect x="1" y="13" width="1" height="1" fill="#8B5CF6"></rect><rect x="2" y="13" width="14" height="1" fill="#07060B"></rect><rect x="16" y="13" width="1" height="1" fill="#8B5CF6"></rect><rect x="2" y="14" width="1" height="1" fill="#8B5CF6"></rect><rect x="3" y="14" width="12" height="1" fill="#07060B"></rect><rect x="15" y="14" width="1" height="1" fill="#8B5CF6"></rect><rect x="3" y="15" width="1" height="1" fill="#8B5CF6"></rect><rect x="4" y="15" width="10" height="1" fill="#07060B"></rect><rect x="14" y="15" width="1" height="1" fill="#8B5CF6"></rect><rect x="4" y="16" width="10" height="1" fill="#8B5CF6"></rect></svg>
+<div style="font-family: Saira, sans-serif; font-style: italic; font-weight: 900; font-size: 22px; letter-spacing: -0.5px">LIGEIRINHO</div>
+</div>
+<a href="#" style="display: flex; align-items: center; gap: 12px; padding: 12px; color: #F4F1FA; text-decoration: none; background: #1D1829; border-left: 3px solid {{accent}}; font-weight: 600"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"></path></svg>Início</a>
+<a href="#" style="display: flex; align-items: center; gap: 12px; padding: 12px; color: #B9B3C9; text-decoration: none"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect></svg>Instâncias</a>
+<a href="#" style="display: flex; align-items: center; gap: 12px; padding: 12px; color: #B9B3C9; text-decoration: none"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v3h16v-3"></path></svg>Mods e conteúdo</a>
+<a href="#" style="display: flex; align-items: center; gap: 12px; padding: 12px; color: #B9B3C9; text-decoration: none"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3l6 3 6-3 3 5-3 2v11H6V10L3 8z"></path></svg>Cosméticos</a>
+<a href="#" style="display: flex; align-items: center; gap: 12px; padding: 12px; color: #B9B3C9; text-decoration: none"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3"></circle><path d="M3 20c0-3 3-5 6-5s6 2 6 5M16 5a3 3 0 0 1 0 6M18 15c2 1 3 3 3 5"></path></svg>Amigos</a>
+<div style="flex: 1"></div>
+<a href="#" style="display: flex; align-items: center; gap: 12px; padding: 12px; color: #B9B3C9; text-decoration: none"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg>Configurações</a>
+</nav>
+
+<main style="flex: 999 1 560px; min-width: 0; padding: 32px 40px; box-sizing: border-box; display: flex; flex-direction: column; gap: 28px">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap">
+<div style="font-family: Saira, sans-serif; font-style: italic; font-weight: 700; font-size: 14px; letter-spacing: 3px; color: #A78BFA">BOA PARTIDA, [SEU NICK]</div>
+<button type="button" style="display: flex; align-items: center; gap: 10px; background: #15121F; border: 1px solid #2A2438; color: #F4F1FA; padding: 8px 14px 8px 8px; min-height: 44px"><div style="width: 28px; height: 28px; background: #2A2438" aria-hidden="true"></div>[seu nick]<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"></path></svg></button>
+</div>
+
+<div style="position: relative; overflow: hidden; background: #15121F; border: 1px solid #2A2438; padding: 40px; display: flex; flex-direction: column; gap: 28px">
+<div style="position: absolute; right: 32px; top: 36px; opacity: 0.9" aria-hidden="true"><svg role="img" aria-label="Gato preto correndo em pixel art" viewBox="0 0 33 13" width="396" height="156" shape-rendering="crispEdges" style="display:block"><rect x="0" y="5" width="4" height="1" fill="#6D28D9"></rect><rect x="1" y="7" width="5" height="1" fill="#6D28D9"></rect><rect x="0" y="9" width="3" height="1" fill="#6D28D9"></rect><rect x="25" y="0" width="1" height="1" fill="#8B5CF6"></rect><rect x="29" y="0" width="1" height="1" fill="#8B5CF6"></rect><rect x="24" y="1" width="1" height="1" fill="#8B5CF6"></rect><rect x="25" y="1" width="1" height="1" fill="#07060B"></rect><rect x="26" y="1" width="1" height="1" fill="#8B5CF6"></rect><rect x="28" y="1" width="1" height="1" fill="#8B5CF6"></rect><rect x="29" y="1" width="1" height="1" fill="#07060B"></rect><rect x="30" y="1" width="1" height="1" fill="#8B5CF6"></rect><rect x="24" y="2" width="1" height="1" fill="#8B5CF6"></rect><rect x="25" y="2" width="2" height="1" fill="#07060B"></rect><rect x="27" y="2" width="1" height="1" fill="#8B5CF6"></rect><rect x="28" y="2" width="2" height="1" fill="#07060B"></rect><rect x="30" y="2" width="1" height="1" fill="#8B5CF6"></rect><rect x="6" y="3" width="2" height="1" fill="#8B5CF6"></rect><rect x="23" y="3" width="1" height="1" fill="#8B5CF6"></rect><rect x="24" y="3" width="6" height="1" fill="#07060B"></rect><rect x="30" y="3" width="1" height="1" fill="#8B5CF6"></rect><rect x="5" y="4" width="1" height="1" fill="#8B5CF6"></rect><rect x="6" y="4" width="2" height="1" fill="#07060B"></rect><rect x="8" y="4" width="1" height="1" fill="#8B5CF6"></rect><rect x="13" y="4" width="12" height="1" fill="#8B5CF6"></rect><rect x="25" y="4" width="3" height="1" fill="#07060B"></rect><rect x="28" y="4" width="1" height="1" fill="#C4B5FD"></rect><rect x="29" y="4" width="2" height="1" fill="#07060B"></rect><rect x="31" y="4" width="1" height="1" fill="#8B5CF6"></rect><rect x="6" y="5" width="1" height="1" fill="#8B5CF6"></rect><rect x="7" y="5" width="2" height="1" fill="#07060B"></rect><rect x="9" y="5" width="4" height="1" fill="#8B5CF6"></rect><rect x="13" y="5" width="17" height="1" fill="#07060B"></rect><rect x="30" y="5" width="1" height="1" fill="#A78BFA"></rect><rect x="31" y="5" width="1" height="1" fill="#8B5CF6"></rect><rect x="7" y="6" width="1" height="1" fill="#8B5CF6"></rect><rect x="8" y="6" width="22" height="1" fill="#07060B"></rect><rect x="30" y="6" width="1" height="1" fill="#8B5CF6"></rect><rect x="8" y="7" width="1" height="1" fill="#8B5CF6"></rect><rect x="9" y="7" width="20" height="1" fill="#07060B"></rect><rect x="29" y="7" width="1" height="1" fill="#8B5CF6"></rect><rect x="9" y="8" width="1" height="1" fill="#8B5CF6"></rect><rect x="10" y="8" width="18" height="1" fill="#07060B"></rect><rect x="28" y="8" width="1" height="1" fill="#8B5CF6"></rect><rect x="7" y="9" width="2" height="1" fill="#8B5CF6"></rect><rect x="9" y="9" width="2" height="1" fill="#07060B"></rect><rect x="11" y="9" width="15" height="1" fill="#8B5CF6"></rect><rect x="26" y="9" width="2" height="1" fill="#07060B"></rect><rect x="28" y="9" width="2" height="1" fill="#8B5CF6"></rect><rect x="5" y="10" width="2" height="1" fill="#8B5CF6"></rect><rect x="7" y="10" width="2" height="1" fill="#07060B"></rect><rect x="9" y="10" width="2" height="1" fill="#8B5CF6"></rect><rect x="26" y="10" width="2" height="1" fill="#8B5CF6"></rect><rect x="28" y="10" width="2" height="1" fill="#07060B"></rect><rect x="30" y="10" width="2" height="1" fill="#8B5CF6"></rect><rect x="4" y="11" width="1" height="1" fill="#8B5CF6"></rect><rect x="5" y="11" width="2" height="1" fill="#07060B"></rect><rect x="7" y="11" width="2" height="1" fill="#8B5CF6"></rect><rect x="28" y="11" width="2" height="1" fill="#8B5CF6"></rect><rect x="30" y="11" width="2" height="1" fill="#07060B"></rect><rect x="32" y="11" width="1" height="1" fill="#8B5CF6"></rect><rect x="5" y="12" width="2" height="1" fill="#8B5CF6"></rect><rect x="30" y="12" width="2" height="1" fill="#8B5CF6"></rect></svg></div>
+<div style="display: flex; flex-direction: column; gap: 6px; position: relative">
+<h1 style="margin: 0; font-family: Saira, sans-serif; font-style: italic; font-weight: 900; font-size: 56px; line-height: 1">Pronto para jogar</h1>
+<p style="margin: 0; font-size: 16px; color: #B9B3C9">Escolha a versão. O Ligeirinho instala o jogo, o loader e o Java sozinho.</p>
+</div>
+<div style="display: flex; gap: 16px; flex-wrap: wrap; position: relative">
+<sc-for list="{{versions}}" as="v" hint-placeholder-count="2">
+<sc-if value="{{v.on}}" hint-placeholder-val="{{true}}">
+<button type="button" aria-pressed="true" onClick="{{v.pick}}" style="display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 200px; padding: 18px 22px; text-align: left; color: #F4F1FA; background: #1D1829; border: 2px solid {{accent}}">
+<span style="font-family: Saira, sans-serif; font-style: italic; font-weight: 900; font-size: 30px; line-height: 1">{{v.num}}</span>
+<span style="font-weight: 600; font-size: 14px">{{v.loader}}</span>
+<span style="font-size: 13px; color: #B9B3C9">{{v.desc}}</span>
+</button>
+</sc-if>
+<sc-if value="{{v.off}}" hint-placeholder-val="{{false}}">
+<button type="button" aria-pressed="false" onClick="{{v.pick}}" style="display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 200px; padding: 18px 22px; text-align: left; color: #F4F1FA; background: #100D18; border: 2px solid #2A2438">
+<span style="font-family: Saira, sans-serif; font-style: italic; font-weight: 900; font-size: 30px; line-height: 1">{{v.num}}</span>
+<span style="font-weight: 600; font-size: 14px">{{v.loader}}</span>
+<span style="font-size: 13px; color: #B9B3C9">{{v.desc}}</span>
+</button>
+</sc-if>
+</sc-for>
+</div>
+<div style="display: flex; align-items: center; gap: 24px; flex-wrap: wrap; position: relative">
+<button type="button" style="background: {{accent}}; color: #FFFFFF; border: 0; padding: 18px 56px; transform: skewX(-14deg); font-family: Saira, sans-serif; font-style: italic; font-weight: 900; font-size: 30px; letter-spacing: 1px; min-height: 64px">JOGAR »</button>
+<div style="font-size: 14px; color: #B9B3C9">{{summary}}</div>
+</div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px">
+<section style="background: #15121F; border: 1px solid #2A2438; padding: 24px; display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; font-family: Saira, sans-serif; font-style: italic; font-weight: 800; font-size: 20px">Amigos online</h2>
+<p style="margin: 0; font-size: 14px; line-height: 1.5; color: #B9B3C9">Quem estiver jogando com o Ligeirinho aparece aqui, com o servidor e um botão para entrar junto.</p>
+</section>
+<section style="background: #15121F; border: 1px solid #2A2438; padding: 24px; display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; font-family: Saira, sans-serif; font-style: italic; font-weight: 800; font-size: 20px">Servidores da galera</h2>
+<p style="margin: 0; font-size: 14px; line-height: 1.5; color: #B9B3C9">[servidor] · ping e jogadores online, entrar com um clique.</p>
+</section>
+</div>
+
+<div style="display: flex; align-items: center; gap: 16px; font-size: 13px; color: #B9B3C9">
+<div style="flex: 1; height: 6px; background: #221D2E"><div style="width: 62%; height: 6px; background: {{accent}}"></div></div>
+<span>Baixando assets do 1.8.9 · 62%</span>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#7C3AED","options":["#7C3AED","#9333EA","#6D28D9"]},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+constructor(p) { super(p); this.state = { picked: '189' }; }
+renderVals() {
+const accent = this.props.accent ?? '#7C3AED';
+const list = [
+{ id: '189', num: '1.8.9', loader: 'Forge', desc: 'PvP clássico' },
+{ id: '26', num: '26.3', loader: 'Fabric', desc: 'Versão mais recente' }
+];
+const versions = list.map((v) => ({ ...v, on: this.state.picked === v.id, off: this.state.picked !== v.id, pick: () => this.setState({ picked: v.id }) }));
+const summary = this.state.picked === '189' ? '1.8.9 Forge · 4 GB de RAM · Java instalado sozinho' : '26.3 Fabric · 4 GB de RAM · Java instalado sozinho';
+return { accent, versions, summary };
+}
+}
+</script>
+</body>
+</html>
