@@ -227,7 +227,8 @@ async fn forge(http: &reqwest::Client, pastas: &Pastas, jogo: &str) -> Resultado
             Some((bases.into_iter().map(|b| format!("{b}{rel}")).collect(), caminho, l.checksums.clone()))
         })
         .collect();
-    let resultados: Vec<Resultado<()>> = futures::stream::iter(pendentes.iter())
+    let trabalhos: Vec<_> = pendentes
+        .iter()
         .map(|(urls, caminho, sums)| async move {
             let mut ultimo = Err(Erro::Validacao("biblioteca sem endereço".into()));
             for url in urls {
@@ -243,9 +244,8 @@ async fn forge(http: &reqwest::Client, pastas: &Pastas, jogo: &str) -> Resultado
             }
             ultimo
         })
-        .buffer_unordered(8)
-        .collect()
-        .await;
+        .collect();
+    let resultados: Vec<Resultado<()>> = futures::stream::iter(trabalhos).buffer_unordered(8).collect().await;
     resultados.into_iter().collect::<Resultado<Vec<_>>>()?;
 
     // Perfil com repositórios corrigidos (no início do jogo os arquivos já existem e não são baixados de novo).

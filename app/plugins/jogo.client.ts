@@ -1,0 +1,45 @@
+// Escuta os eventos do núcleo uma vez só, para o estado sobreviver à troca de tela.
+import { listen } from '@tauri-apps/api/event'
+import { LIMITE_LOG, useJogo, type EtapaPreparo } from '~/composables/useJogo'
+import { noTauri } from '~/composables/useNucleo'
+
+type EventoEstado = { fase: 'preparando' | 'rodando' } | { fase: 'fechado'; codigo: number | null } | { fase: 'falhou'; mensagem: string }
+
+export default defineNuxtPlugin(async () => {
+  if (!noTauri()) return
+  const jogo = useJogo()
+
+  await listen<{ etapa: EtapaPreparo; feitos: number; total: number }>('jogo-progresso', ({ payload }) => {
+    jogo.value.etapa = payload.etapa
+    jogo.value.feitos = payload.feitos
+    jogo.value.total = payload.total
+  })
+
+  // Linhas do log chegam em rajadas: junta e aplica uma vez por quadro.
+  let pendentes: string[] = []
+  let agendado = false
+  await listen<string>('jogo-log', ({ payload }) => {
+    pendentes.push(payload)
+    if (agendado) return
+    agendado = true
+    requestAnimationFrame(() => {
+      const log = jogo.value.log.concat(pendentes)
+      jogo.value.log = log.length > LIMITE_LOG ? log.slice(-LIMITE_LOG) : log
+      pendentes = []
+      agendado = false
+    })
+  })
+
+  await listen<EventoEstado>('jogo-estado', ({ payload }) => {
+    if (payload.fase === 'preparando') jogo.value.fase = 'preparando'
+    else if (payload.fase === 'rodando') jogo.value.fase = 'rodando'
+    else if (payload.fase === 'falhou') {
+      jogo.value.fase = 'falhou'
+      jogo.value.mensagem = payload.mensagem
+    } else {
+      jogo.value.fase = 'parado'
+      jogo.value.etapa = null
+      jogo.value.mensagem = payload.codigo && payload.codigo !== 0 ? `O jogo fechou com o código ${payload.codigo}. Veja o log abaixo.` : ''
+    }
+  })
+})

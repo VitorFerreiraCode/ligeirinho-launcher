@@ -1,8 +1,17 @@
 // Ligeirinho Launcher — GPL-3.0-only
-// Camada Tauri fina: a lógica fica em `ligeirinho-core`, e o webview só fala com ela por comandos.
+// Camada Tauri fina: a lógica fica em `ligeirinho-core`, e o webview só fala com ela por comandos e eventos.
 
-use ligeirinho_core::{paths, system};
+use std::sync::{Arc, Mutex};
+
+use ligeirinho_core::iniciar::{self, Etapa, Opcoes};
+use ligeirinho_core::loaders::{self, Loader};
+use ligeirinho_core::log4j::Conversor;
+use ligeirinho_core::paths::{self, Pastas};
+use ligeirinho_core::sessao::Sessao;
+use ligeirinho_core::{net, system};
 use serde::Serialize;
+use tauri::{AppHandle, Emitter, State};
+use tokio::sync::oneshot;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,10 +33,154 @@ fn info_app() -> Result<InfoApp, String> {
     })
 }
 
+/// Jogo em andamento: canal para pedir que ele feche.
+#[derive(Default)]
+struct Jogo {
+    fechar: Mutex<Option<oneshot::Sender<()>>>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Progresso {
+    etapa: &'static str,
+    feitos: usize,
+    total: usize,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase", tag = "fase")]
+enum EstadoJogo {
+    Preparando,
+    Rodando,
+    Fechado { codigo: Option<i32> },
+    Falhou { mensagem: String },
+}
+
+/// As duas instâncias prontas do MVP (docs/planejamento.md). Instâncias livres chegam depois.
+fn instancia(id: &str) -> Option<(Loader, &'static str, &'static str)> {
+    match id {
+        "pvp-classico" => Some((Loader::Forge, "1.8.9", "pvp-classico")),
+        "mais-recente" => Some((Loader::Fabric, "26.3", "mais-recente")),
+        _ => None,
+    }
+}
+
+fn sessao_atual() -> Result<Sessao, String> {
+    #[cfg(debug_assertions)]
+    {
+        Ok(Sessao::offline_dev("LigeirinhoDev"))
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        Err("Entre com a sua conta Microsoft para jogar.".into())
+    }
+}
+
+#[tauri::command]
+fn jogar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, id: String) -> Result<(), String> {
+    comecar(app, jogo.inner().clone(), &id)
+}
+
+fn comecar(app: AppHandle, jogo: Arc<Jogo>, id: &str) -> Result<(), String> {
+    let (loader, versao, pasta) = instancia(id).ok_or("instância desconhecida")?;
+    let sessao = sessao_atual()?;
+    let (tx, rx) = oneshot::channel();
+    {
+        let mut atual = jogo.fechar.lock().unwrap();
+        if atual.is_some() {
+            return Err("O jogo já está aberto.".into());
+        }
+        *atual = Some(tx);
+    }
+    tauri::async_runtime::spawn(async move {
+        let estado = |e: EstadoJogo| {
+            let _ = app.emit("jogo-estado", e);
+        };
+        estado(EstadoJogo::Preparando);
+        let resultado = rodar(&app, loader, versao, pasta, &sessao, rx).await;
+        jogo.fechar.lock().unwrap().take();
+        match resultado {
+            Ok(codigo) => estado(EstadoJogo::Fechado { codigo }),
+            Err(mensagem) => estado(EstadoJogo::Falhou { mensagem }),
+        }
+    });
+    Ok(())
+}
+
+async fn rodar(app: &AppHandle, loader: Loader, versao: &str, pasta: &str, sessao: &Sessao, fechar: oneshot::Receiver<()>) -> Result<Option<i32>, String> {
+    let http = net::cliente();
+    let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
+    let emissor = app.clone();
+    let progresso = Arc::new(move |e: Etapa| {
+        let (etapa, feitos, total) = match e {
+            Etapa::Versao => ("versao", 0, 0),
+            Etapa::Bibliotecas(p) => ("bibliotecas", p.feitos, p.total),
+            Etapa::Assets(p) => ("assets", p.feitos, p.total),
+            Etapa::Java(p) => ("java", p.feitos, p.total),
+            Etapa::Iniciando => ("iniciando", 0, 0),
+        };
+        let _ = emissor.emit("jogo-progresso", Progresso { etapa, feitos, total });
+    });
+    progresso(Etapa::Versao);
+    let id = loaders::garantir(&http, &pastas, loader, versao).await.map_err(|e| e.to_string())?;
+    let preparada = iniciar::preparar(&http, &pastas, &id, progresso.clone()).await.map_err(|e| e.to_string())?;
+    progresso(Etapa::Iniciando);
+
+    let memoria = (system::memoria_total_mb() / 4).clamp(2048, 4096) as u32;
+    let op = Opcoes { memoria_mb: memoria, pasta_jogo: pastas.instancia(pasta), largura: Some(1280), altura: Some(720) };
+    let conversor = Arc::new(Mutex::new(Conversor::default()));
+    let emissor = app.clone();
+    let mut filho = iniciar::iniciar(
+        &preparada,
+        &pastas,
+        sessao,
+        &op,
+        Arc::new(move |l| {
+            for linha in conversor.lock().unwrap().linha(&l) {
+                let _ = emissor.emit("jogo-log", linha);
+            }
+        }),
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = app.emit("jogo-estado", EstadoJogo::Rodando);
+    tokio::select! {
+        status = filho.wait() => Ok(status.map_err(|e| e.to_string())?.code()),
+        _ = fechar => {
+            let _ = filho.kill().await;
+            Ok(None)
+        }
+    }
+}
+
+#[tauri::command]
+fn fechar_jogo(jogo: State<'_, Arc<Jogo>>) {
+    if let Some(tx) = jogo.fechar.lock().unwrap().take() {
+        let _ = tx.send(());
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let jogo = Arc::new(Jogo::default());
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![info_app])
+        .manage(jogo.clone())
+        .setup(move |app| {
+            // Só em desenvolvimento: LIGEIRINHO_AUTOJOGAR=pvp-classico inicia o jogo sozinho (teste sem clicar).
+            #[cfg(debug_assertions)]
+            if let Ok(id) = std::env::var("LIGEIRINHO_AUTOJOGAR") {
+                let app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                    if let Err(e) = comecar(app, jogo, &id) {
+                        eprintln!("autojogar: {e}");
+                    }
+                });
+            }
+            #[cfg(not(debug_assertions))]
+            let _ = (app, jogo);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![info_app, jogar, fechar_jogo])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Ligeirinho Launcher");
 }

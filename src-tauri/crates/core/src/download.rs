@@ -91,7 +91,9 @@ pub async fn baixar_todos(http: &reqwest::Client, tarefas: Vec<Tarefa>, ao_progr
         }
     };
     avisar();
-    let resultados: Vec<Resultado<()>> = futures::stream::iter(faltando.iter())
+    // Futures montados antes do stream: com closure dentro do `map`, o future deixa de ser `Send`.
+    let trabalhos: Vec<_> = faltando
+        .iter()
         .map(|t| async {
             let mut ultimo = Ok(());
             for _ in 0..TENTATIVAS {
@@ -104,8 +106,7 @@ pub async fn baixar_todos(http: &reqwest::Client, tarefas: Vec<Tarefa>, ao_progr
             avisar();
             ultimo
         })
-        .buffer_unordered(PARALELOS)
-        .collect()
-        .await;
+        .collect();
+    let resultados: Vec<Resultado<()>> = futures::stream::iter(trabalhos).buffer_unordered(PARALELOS).collect().await;
     resultados.into_iter().collect()
 }

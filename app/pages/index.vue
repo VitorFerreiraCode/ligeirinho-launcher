@@ -1,10 +1,29 @@
 <script setup lang="ts">
-const versoes = [
-  { id: '1.8.9', loader: 'Forge', desc: 'PvP clássico' },
-  { id: '26.3', loader: 'Fabric', desc: 'Versão mais recente' },
+import { fecharJogo, jogar, porcentagem, textoEtapa, useJogo } from '~/composables/useJogo'
+import { noTauri } from '~/composables/useNucleo'
+
+const instancias = [
+  { id: 'pvp-classico', versao: '1.8.9', loader: 'Forge', desc: 'PvP clássico' },
+  { id: 'mais-recente', versao: '26.3', loader: 'Fabric', desc: 'Versão mais recente' },
 ]
-const escolhida = ref('1.8.9')
-const atual = computed(() => versoes.find((v) => v.id === escolhida.value)!)
+const jogo = useJogo()
+const escolhida = ref(jogo.value.instancia ?? 'pvp-classico')
+const atual = computed(() => instancias.find((i) => i.id === escolhida.value)!)
+const ocupado = computed(() => jogo.value.fase === 'preparando' || jogo.value.fase === 'rodando')
+const pct = computed(() => porcentagem(jogo.value))
+const noApp = ref(false)
+onMounted(() => (noApp.value = noTauri()))
+
+const caixaLog = ref<HTMLElement | null>(null)
+const logAberto = ref(false)
+watch(
+  () => jogo.value.log.length,
+  async () => {
+    await nextTick()
+    if (caixaLog.value) caixaLog.value.scrollTop = caixaLog.value.scrollHeight
+  },
+)
+watch(() => jogo.value.fase, (f) => { if (f === 'falhou') logAberto.value = true })
 </script>
 
 <template>
@@ -12,24 +31,40 @@ const atual = computed(() => versoes.find((v) => v.id === escolhida.value)!)
   <section class="cartao destaque">
     <img class="gato" src="/mascote.svg" alt="" width="260" height="280">
     <div class="topo">
-      <h2 class="titulo">Pronto para jogar</h2>
+      <h2 class="titulo">{{ jogo.fase === 'rodando' ? 'Bom jogo!' : 'Pronto para jogar' }}</h2>
       <p class="apagado">Escolha a versão. O Ligeirinho instala o jogo, o loader e o Java sozinho.</p>
     </div>
     <div class="versoes" role="radiogroup" aria-label="Versão do jogo">
       <button
-        v-for="v in versoes" :key="v.id" type="button" role="radio" :aria-checked="escolhida === v.id"
-        class="versao" :class="{ ativa: escolhida === v.id }" @click="escolhida = v.id"
+        v-for="i in instancias" :key="i.id" type="button" role="radio" :aria-checked="escolhida === i.id"
+        class="versao" :class="{ ativa: escolhida === i.id }" :disabled="ocupado" @click="escolhida = i.id"
       >
-        <span class="titulo numero">{{ v.id }}</span>
-        <span class="loader">{{ v.loader }}</span>
-        <span class="apagado desc">{{ v.desc }}</span>
+        <span class="titulo numero">{{ i.versao }}</span>
+        <span class="loader">{{ i.loader }}</span>
+        <span class="apagado desc">{{ i.desc }}</span>
       </button>
     </div>
     <div class="jogar">
-      <button type="button" class="botao grande" disabled title="Chega no marco M5 da Fase 1">JOGAR »</button>
-      <span class="apagado">{{ atual.id }} {{ atual.loader }} · o botão Jogar chega no marco M5</span>
+      <button v-if="jogo.fase !== 'rodando'" type="button" class="botao grande" :disabled="ocupado || !noApp" @click="jogar(escolhida)">
+        {{ jogo.fase === 'preparando' ? `${pct}%` : 'JOGAR »' }}
+      </button>
+      <button v-else type="button" class="botao-2" @click="fecharJogo()">Fechar o jogo</button>
+      <span v-if="jogo.fase === 'preparando'" class="apagado" aria-live="polite">{{ textoEtapa(jogo) }}</span>
+      <span v-else-if="jogo.fase === 'rodando'" class="apagado">{{ atual.versao }} {{ atual.loader }} aberto. O log está logo abaixo.</span>
+      <span v-else-if="!noApp" class="apagado">Abra pelo app (pnpm app:dev) para jogar.</span>
+      <span v-else class="apagado">{{ atual.versao }} {{ atual.loader }} · {{ atual.desc }}</span>
     </div>
+    <div v-if="jogo.fase === 'preparando'" class="barra" role="progressbar" :aria-valuenow="pct" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso do download">
+      <div :style="{ width: pct + '%' }" />
+    </div>
+    <p v-if="jogo.fase === 'falhou' || jogo.mensagem" class="erro" role="alert">{{ jogo.fase === 'falhou' ? 'Não deu para abrir o jogo: ' : '' }}{{ jogo.mensagem }}</p>
   </section>
+
+  <details v-if="jogo.log.length" class="cartao log" :open="logAberto" @toggle="logAberto = ($event.target as HTMLDetailsElement).open">
+    <summary>Log do jogo <span class="apagado">({{ jogo.log.length }} linhas)</span></summary>
+    <pre ref="caixaLog">{{ jogo.log.join('\n') }}</pre>
+  </details>
+
   <div class="paineis">
     <section class="cartao painel">
       <h2 class="titulo">Amigos online</h2>
@@ -45,17 +80,24 @@ const atual = computed(() => versoes.find((v) => v.id === escolhida.value)!)
 <style scoped>
 .destaque { position: relative; overflow: hidden; padding: 40px; display: flex; flex-direction: column; gap: 28px; }
 .gato { position: absolute; right: 40px; top: 16px; pointer-events: none; }
-.topo, .versoes, .jogar { position: relative; }
+.topo, .versoes, .jogar, .barra, .erro { position: relative; }
 .topo h2 { margin: 0; font-size: 56px; line-height: 1; }
 .topo p { margin: 6px 0 0; font-size: 16px; }
 .versoes { display: flex; gap: 16px; flex-wrap: wrap; }
 .versao { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 200px; padding: 18px 22px; text-align: left; color: var(--texto); background: var(--menu); border: 2px solid var(--borda); }
 .versao.ativa { background: var(--superficie-2); border-color: var(--roxo); }
+.versao:disabled { cursor: default; opacity: 0.7; }
 .numero { font-size: 30px; line-height: 1; }
 .loader { font-weight: 600; font-size: 14px; }
 .desc { font-size: 13px; }
 .jogar { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
-.grande { min-height: 64px; padding: 0 56px; font-size: 30px; font-weight: 900; letter-spacing: 1px; transform: skewX(-14deg); }
+.grande { min-height: 64px; min-width: 240px; padding: 0 56px; font-size: 30px; font-weight: 900; letter-spacing: 1px; transform: skewX(-14deg); }
+.barra { height: 6px; background: #221d2e; margin-top: -12px; }
+.barra div { height: 100%; background: var(--roxo); transition: width 0.2s; }
+.erro { margin: 0; color: #fca5a5; }
+.log { padding: 0; }
+.log summary { padding: 16px 20px; cursor: pointer; font-weight: 600; }
+.log pre { margin: 0; max-height: 320px; overflow: auto; padding: 0 20px 16px; font-size: 12px; line-height: 1.5; color: var(--texto-2); white-space: pre-wrap; word-break: break-word; }
 .paineis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
 .painel { padding: 24px; }
 .painel h2 { margin: 0 0 12px; font-size: 20px; font-weight: 800; }
