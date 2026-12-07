@@ -84,6 +84,7 @@ Todas as referências são GPL-3.0, exceto o ezclient (MIT). Como somos GPL, pod
 - Lista de servidores dos amigos com ping e jogadores online, entrar com um clique
 - Cosméticos com preview 3D e editor de capa
 - Amigos online, notícias, Discord Rich Presence
+- **Discord Rich Presence (detalhe):** o launcher fala com o Discord pelo IPC local (crate MIT) e o mod informa o estado por um socket local. Mostra "No launcher", "Jogando PvP clássico", o servidor (ex.: Hypixel, com opção de esconder), o tempo de jogo e o logo do Ligeirinho, com um botão "Baixar Ligeirinho". Se o Discord não estiver aberto, nada acontece.
 - Importar instâncias de Prism, Modrinth App, CurseForge e launcher oficial
 - **Gerenciador de skins:** biblioteca de skins, trocar a skin da conta pela API oficial da Mojang, preview 3D
 - **Galeria de prints:** ver as screenshots do jogo, copiar, apagar e gerar link para compartilhar
