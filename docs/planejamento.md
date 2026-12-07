@@ -124,7 +124,7 @@ Situação em 07/12/2026. O mod in-game é fechado e tem plano próprio no repos
 | **5. Conteúdo** | Modrinth, Boost de desempenho, mods do usuário na 1.8.9; instâncias próprias (criar, duplicar, ícone), backup de mundos antes de atualizar, exportar e compartilhar (.mrpack ou código), verificação de mods contra malware conhecido | |
 | **6. Social e servidores** | amigos online no launcher e no jogo, convite para party e servidor, Discord Rich Presence; lista curada de servidores BR com ping, entrar com um clique e regras de mods por servidor | |
 | **7. Treino e competição** | treino de CPS e de mira offline, estatísticas de combo e reach, torneios e ranking entre amigos | |
-| **8. Apoiador** | assinatura mensal barata, paga com Pix, com cosméticos exclusivos e destaque no nick. Sem vantagem no jogo e dentro das Usage Guidelines da Mojang | |
+| **8. Ligeirinho+ e loja** | assinatura mensal e loja de cosméticos avulsos, Pix + cartão, presentes, cargo no Discord. Todo o PvP e a HUD seguem grátis; sem vantagem no jogo e dentro das Usage Guidelines da Mojang | |
 | **9. Launcher+** | gerenciador de skins, galeria de prints, benchmark, preset para PC fraco e assistente de crash em português | |
 | **10. Comunidade** | chat entre amigos (launcher e jogo), aba de notícias e eventos com drops temáticos | |
 | **11. Extras** | minimapa, plugin de regras para servidores | |

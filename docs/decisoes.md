@@ -74,3 +74,6 @@ Não há contas offline nem modo pirata em builds distribuídos. Jogar sem inter
 - **Técnico:** downloads mais rápidos, Java e GPU certos, visualizador de logs, verificar e reparar. Fase 4.
 - **Instâncias:** instâncias próprias, backup de mundos, exportar e compartilhar, verificação de mods. Fase 5.
 - **Fora por enquanto:** canal beta, espanhol, controle/Steam Deck e opções extras de acessibilidade.
+
+## 0019 — Grátis e premium (07/12/2026)
+O launcher e todas as funções do mod (HUD, PvP, utilidades, desempenho) são grátis para sempre. O premium é só visual, nuvem e conveniência: assinatura **Ligeirinho+** e loja de cosméticos avulsos, pagos com Pix ou cartão. Há coleções grátis e itens de eventos grátis. Sem moedas virtuais e sem caixas de sorte. Os detalhes comerciais ficam no repositório privado do client.
