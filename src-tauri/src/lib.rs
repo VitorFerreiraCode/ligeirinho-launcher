@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use ligeirinho_core::contas::{CodigoDispositivo, Conta, Contas};
 use ligeirinho_core::iniciar::{self, Etapa, Opcoes};
 use ligeirinho_core::loaders::{self, Loader};
 use ligeirinho_core::log4j::Conversor;
@@ -65,7 +66,12 @@ fn instancia(id: &str) -> Option<(Loader, &'static str, &'static str)> {
     }
 }
 
-fn sessao_atual() -> Result<Sessao, String> {
+/// Sessão da conta ativa, com o token renovado se preciso. Em debug, sem conta, cai na sessão
+/// offline de desenvolvimento (enquanto a Mojang não libera o login).
+async fn sessao_atual(contas: &Contas) -> Result<Sessao, String> {
+    if let Some(s) = contas.sessao_para_jogar().await.map_err(|e| e.to_string())? {
+        return Ok(s);
+    }
     #[cfg(debug_assertions)]
     {
         Ok(Sessao::offline_dev("LigeirinhoDev"))
@@ -77,13 +83,12 @@ fn sessao_atual() -> Result<Sessao, String> {
 }
 
 #[tauri::command]
-fn jogar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, id: String) -> Result<(), String> {
-    comecar(app, jogo.inner().clone(), &id)
+fn jogar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, contas: State<'_, Arc<Contas>>, id: String) -> Result<(), String> {
+    comecar(app, jogo.inner().clone(), contas.inner().clone(), &id)
 }
 
-fn comecar(app: AppHandle, jogo: Arc<Jogo>, id: &str) -> Result<(), String> {
+fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, id: &str) -> Result<(), String> {
     let (loader, versao, pasta) = instancia(id).ok_or("instância desconhecida")?;
-    let sessao = sessao_atual()?;
     let (tx, rx) = oneshot::channel();
     {
         let mut atual = jogo.fechar.lock().unwrap();
@@ -97,7 +102,10 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, id: &str) -> Result<(), String> {
             let _ = app.emit("jogo-estado", e);
         };
         estado(EstadoJogo::Preparando);
-        let resultado = rodar(&app, loader, versao, pasta, &sessao, rx).await;
+        let resultado = match sessao_atual(&contas).await {
+            Ok(sessao) => rodar(&app, loader, versao, pasta, &sessao, rx).await,
+            Err(e) => Err(e),
+        };
         jogo.fechar.lock().unwrap().take();
         match resultado {
             Ok(codigo) => estado(EstadoJogo::Fechado { codigo }),
@@ -159,11 +167,65 @@ fn fechar_jogo(jogo: State<'_, Arc<Jogo>>) {
     }
 }
 
+// --- Contas (M4) --------------------------------------------------------
+
+#[tauri::command]
+async fn listar_contas(contas: State<'_, Arc<Contas>>) -> Result<Vec<Conta>, String> {
+    contas.listar().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn protecao_contas(contas: State<'_, Arc<Contas>>) -> Result<&'static str, String> {
+    Ok(contas.protecao().await)
+}
+
+/// Abre o navegador do sistema. Só pelo núcleo: o webview não ganha um "abrir qualquer link".
+fn abrir_no_navegador(url: &str) {
+    if let Err(e) = open::that_detached(url) {
+        eprintln!("[contas] não abriu o navegador: {e}");
+    }
+}
+
+#[tauri::command]
+async fn entrar_navegador(contas: State<'_, Arc<Contas>>) -> Result<Conta, String> {
+    contas.entrar_navegador(&abrir_no_navegador).await.map_err(|e| e.to_string())
+}
+
+/// Login por código: o código vai para a tela pelo evento `login-codigo` e a página da
+/// Microsoft abre sozinha no navegador.
+#[tauri::command]
+async fn entrar_codigo(app: AppHandle, contas: State<'_, Arc<Contas>>) -> Result<Conta, String> {
+    let ao_receber = move |c: &CodigoDispositivo| {
+        let _ = app.emit("login-codigo", c.clone());
+        abrir_no_navegador(&c.verification_uri);
+    };
+    contas.entrar_codigo(&ao_receber).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cancelar_login(contas: State<'_, Arc<Contas>>) -> Result<(), String> {
+    contas.cancelar_login().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn ativar_conta(contas: State<'_, Arc<Contas>>, id: String) -> Result<(), String> {
+    contas.ativar(&id).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn remover_conta(contas: State<'_, Arc<Contas>>, id: String) -> Result<(), String> {
+    contas.remover(&id).await.map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let jogo = Arc::new(Jogo::default());
+    let pastas = Pastas::padrao().expect("pasta de dados do sistema");
+    let contas = Arc::new(Contas::new(pastas, net::cliente()));
     tauri::Builder::default()
         .manage(jogo.clone())
+        .manage(contas.clone())
         .setup(move |app| {
             // Só em desenvolvimento: LIGEIRINHO_AUTOJOGAR=pvp-classico inicia o jogo sozinho (teste sem clicar).
             #[cfg(debug_assertions)]
@@ -171,16 +233,27 @@ pub fn run() {
                 let app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-                    if let Err(e) = comecar(app, jogo, &id) {
+                    if let Err(e) = comecar(app, jogo, contas, &id) {
                         eprintln!("autojogar: {e}");
                     }
                 });
             }
             #[cfg(not(debug_assertions))]
-            let _ = (app, jogo);
+            let _ = (app, jogo, contas);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![info_app, jogar, fechar_jogo])
+        .invoke_handler(tauri::generate_handler![
+            info_app,
+            jogar,
+            fechar_jogo,
+            listar_contas,
+            protecao_contas,
+            entrar_navegador,
+            entrar_codigo,
+            cancelar_login,
+            ativar_conta,
+            remover_conta
+        ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Ligeirinho Launcher");
 }

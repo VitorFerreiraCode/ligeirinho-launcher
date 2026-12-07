@@ -5,6 +5,7 @@
 //! arquivo portado diz de onde veio. Veja o arquivo NOTICE na raiz do repositório.
 
 pub mod assets;
+pub mod contas;
 pub mod download;
 pub mod error;
 pub mod iniciar;

@@ -18,11 +18,27 @@ pub enum Erro {
     Validacao(String),
     #[error("não foi possível iniciar o jogo: {0}")]
     Inicio(String),
+    /// Falha de login com uma mensagem pronta para mostrar.
+    #[error("{0}")]
+    Login(String),
+    /// `login_with_xbox` respondeu 403: a Mojang ainda não liberou o client ID.
+    #[error("A Mojang ainda não liberou o login da Microsoft para o Ligeirinho. Assim que o pedido for aprovado, ele passa a funcionar.")]
+    LoginNaoAprovado,
+    #[error("Login cancelado.")]
+    Cancelado,
+    #[error("sem conexão com o serviço: {0}")]
+    Conexao(#[from] reqwest::Error),
 }
 
 impl Erro {
     pub fn io(caminho: impl Into<PathBuf>, fonte: std::io::Error) -> Self {
         Self::Io { caminho: caminho.into(), fonte }
+    }
+}
+
+impl Erro {
+    pub fn login(msg: impl Into<String>) -> Self {
+        Self::Login(msg.into())
     }
 }
 

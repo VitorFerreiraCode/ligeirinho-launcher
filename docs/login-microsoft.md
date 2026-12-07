@@ -55,6 +55,12 @@ https://aka.ms/mce-reviewappid
 - O client ID entra por variável de ambiente no build (ex.: `LIGEIRINHO_MSA_CLIENT_ID`), não fixo no código.
 - O client ID **não é segredo** (aparece em todo link de login). Client secret não é usado no launcher.
 - Uma aprovação vale para um client ID. Trocar de app exige nova aprovação e novo build.
+- Implementado no M4 em `src-tauri/crates/core/src/contas/` (portado do Cubiq):
+  - `microsoft.rs`: login pelo navegador (código + PKCE, redirecionamento para `http://localhost:28443/login`, ou outra porta se essa estiver ocupada), login por código de dispositivo, renovação, Xbox Live, XSTS, `login_with_xbox`, posse do jogo e perfil.
+  - `cofre.rs`: uma chave aleatória fica no chaveiro do sistema e cifra os tokens (ChaCha20-Poly1305). Sem chaveiro, a chave vai para `.chave-contas` com permissão 0600.
+  - `mod.rs`: várias contas em `contas.json`, uma ativa. Ao abrir o jogo, renova o token se ele vencer em menos de 12 h.
+- Para testar em desenvolvimento: `LIGEIRINHO_MSA_CLIENT_ID=<client id> pnpm app:dev`. Em debug a variável vale na hora; em release ela precisa existir no momento do build.
+- Enquanto a Mojang não aprova, o login da Microsoft e do Xbox funciona e `login_with_xbox` responde 403. O app mostra "A Mojang ainda não liberou o login…". Em debug, sem conta, o jogo continua abrindo com a sessão offline de desenvolvimento.
 
 ## Erros comuns
 

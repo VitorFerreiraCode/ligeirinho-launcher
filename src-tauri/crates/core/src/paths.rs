@@ -64,6 +64,14 @@ impl Pastas {
     pub fn instancia(&self, id: &str) -> PathBuf {
         self.raiz.join("instancias").join(id)
     }
+    /// Contas Microsoft; os tokens ficam cifrados (veja `contas::cofre`).
+    pub fn contas(&self) -> PathBuf {
+        self.raiz.join("contas.json")
+    }
+    /// Chave do cofre quando o chaveiro do sistema não está disponível.
+    pub fn chave_local(&self) -> PathBuf {
+        self.raiz.join(".chave-contas")
+    }
 }
 
 #[cfg(test)]
