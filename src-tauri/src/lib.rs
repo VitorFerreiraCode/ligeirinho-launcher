@@ -4,6 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use ligeirinho_core::contas::{CodigoDispositivo, Conta, Contas};
+use ligeirinho_core::conteudo::{self, Alvo, Instalado, Pagina};
 use ligeirinho_core::cosmeticos::{self, Catalogo, Cosmeticos, Equipados, Eu, Tipo};
 use ligeirinho_core::iniciar::{self, Etapa, Opcoes};
 use ligeirinho_core::loaders::{self, Loader};
@@ -293,6 +294,68 @@ async fn cosmeticos_equipar(
     cosmeticos.equipar(&contas, tipo, id.as_deref()).await.map_err(|e| e.to_string())
 }
 
+// --- Mods e conteúdo (Fase 5) -------------------------------------------
+
+fn alvo(id: &str) -> Result<Alvo, String> {
+    let (loader, versao, pasta) = instancia(id).ok_or("instância desconhecida")?;
+    let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
+    let loader = match loader {
+        Loader::Fabric => "fabric",
+        Loader::Forge => "forge",
+        Loader::Vanilla => return Err("Esta instância não aceita mods.".into()),
+    };
+    Ok(Alvo { pasta: pastas.instancia(pasta), loader, versao: versao.to_string() })
+}
+
+fn ler_tipo(t: &str) -> Result<conteudo::Tipo, String> {
+    conteudo::Tipo::de_texto(t).ok_or_else(|| "Tipo de conteúdo desconhecido.".into())
+}
+
+#[tauri::command]
+fn conteudo_listar(instancia: String, tipo: String) -> Result<Vec<Instalado>, String> {
+    conteudo::listar(&alvo(&instancia)?, ler_tipo(&tipo)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn conteudo_buscar(instancia: String, tipo: String, termo: String, ordem: String, offset: u32) -> Result<Pagina, String> {
+    conteudo::buscar(&net::cliente(), &alvo(&instancia)?, ler_tipo(&tipo)?, &termo, &ordem, offset).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn conteudo_instalar(instancia: String, tipo: String, projeto: String) -> Result<Vec<String>, String> {
+    conteudo::instalar(&net::cliente(), &alvo(&instancia)?, ler_tipo(&tipo)?, &projeto).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn conteudo_alternar(instancia: String, tipo: String, arquivo: String, ativo: bool) -> Result<String, String> {
+    conteudo::alternar(&alvo(&instancia)?, ler_tipo(&tipo)?, &arquivo, ativo).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn conteudo_remover(instancia: String, tipo: String, arquivo: String) -> Result<(), String> {
+    conteudo::remover(&alvo(&instancia)?, ler_tipo(&tipo)?, &arquivo).await.map_err(|e| e.to_string())
+}
+
+/// Arquivos arrastados para a janela (caminhos vindos do evento de drag-and-drop do Tauri).
+#[tauri::command]
+async fn conteudo_adicionar(instancia: String, tipo: String, caminhos: Vec<String>) -> Result<Vec<String>, String> {
+    let caminhos: Vec<std::path::PathBuf> = caminhos.into_iter().map(Into::into).collect();
+    conteudo::adicionar(&alvo(&instancia)?, ler_tipo(&tipo)?, &caminhos).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn conteudo_boost(instancia: String, ligar: bool) -> Result<(), String> {
+    conteudo::boost(&net::cliente(), &alvo(&instancia)?, ligar).await.map_err(|e| e.to_string())
+}
+
+/// Abre a pasta do tipo no gerenciador de arquivos (cria se não existir).
+#[tauri::command]
+fn conteudo_abrir_pasta(instancia: String, tipo: String) -> Result<(), String> {
+    let pasta = alvo(&instancia)?.pasta.join(ler_tipo(&tipo)?.pasta());
+    std::fs::create_dir_all(&pasta).map_err(|e| e.to_string())?;
+    open::that_detached(&pasta).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let jogo = Arc::new(Jogo::default());
@@ -332,7 +395,15 @@ pub fn run() {
             remover_conta,
             cosmeticos_catalogo,
             cosmeticos_eu,
-            cosmeticos_equipar
+            cosmeticos_equipar,
+            conteudo_listar,
+            conteudo_buscar,
+            conteudo_instalar,
+            conteudo_alternar,
+            conteudo_remover,
+            conteudo_adicionar,
+            conteudo_boost,
+            conteudo_abrir_pasta
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Ligeirinho Launcher");

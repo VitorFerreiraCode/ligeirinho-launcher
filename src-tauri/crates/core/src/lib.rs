@@ -6,6 +6,7 @@
 
 pub mod assets;
 pub mod contas;
+pub mod conteudo;
 pub mod cosmeticos;
 pub mod download;
 pub mod error;
