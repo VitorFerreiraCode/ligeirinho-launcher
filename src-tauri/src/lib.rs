@@ -5,6 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use ligeirinho_core::contas::{CodigoDispositivo, Conta, Contas};
 use ligeirinho_core::conteudo::{self, Alvo, Instalado, Pagina};
+use ligeirinho_core::instancias::{self, Instancia};
+use ligeirinho_core::modpack;
 use ligeirinho_core::cosmeticos::{self, Catalogo, Cosmeticos, Equipados, Eu, Tipo};
 use ligeirinho_core::iniciar::{self, Etapa, Opcoes};
 use ligeirinho_core::loaders::{self, Loader};
@@ -59,13 +61,16 @@ enum EstadoJogo {
     Falhou { mensagem: String },
 }
 
-/// As duas instâncias prontas do MVP (docs/planejamento.md). Instâncias livres chegam depois.
-fn instancia(id: &str) -> Option<(Loader, &'static str, &'static str)> {
-    match id {
-        "pvp-classico" => Some((Loader::Forge, "1.8.9", "pvp-classico")),
-        "mais-recente" => Some((Loader::Fabric, "26.3", "mais-recente")),
-        _ => None,
-    }
+/// Loader, versão e id (= pasta) de uma instância, pronta ou criada pelo jogador.
+fn instancia(id: &str) -> Option<(Loader, String, String)> {
+    let pastas = Pastas::padrao().ok()?;
+    let i = instancias::achar(&pastas, id)?;
+    let loader = match i.loader.as_str() {
+        "fabric" => Loader::Fabric,
+        "forge" => Loader::Forge,
+        _ => Loader::Vanilla,
+    };
+    Some((loader, i.versao, i.id))
 }
 
 /// Sessão da conta ativa, com o token renovado se preciso. Em debug, sem conta, cai na sessão
@@ -105,7 +110,7 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, id: &str) -> Re
         };
         estado(EstadoJogo::Preparando);
         let resultado = match sessao_atual(&contas).await {
-            Ok(sessao) => rodar(&app, loader, versao, pasta, &sessao, rx).await,
+            Ok(sessao) => rodar(&app, loader, &versao, &pasta, &sessao, rx).await,
             Err(e) => Err(e),
         };
         jogo.fechar.lock().unwrap().take();
@@ -137,10 +142,15 @@ async fn rodar(app: &AppHandle, loader: Loader, versao: &str, pasta: &str, sessa
     progresso(Etapa::Iniciando);
 
     let memoria = (system::memoria_total_mb() / 4).clamp(2048, 4096) as u32;
-    #[allow(unused_mut)]
     let mut jvm_extra = Vec::new();
+    // Boost ligado: G1 ajustado para cliente (menos travadinhas de coleta de lixo).
+    if let Ok(a) = alvo(pasta)
+        && conteudo::boost_ativo(&a)
+    {
+        jvm_extra.extend(conteudo::JVM_BOOST.iter().map(|f| f.to_string()));
+    }
     #[cfg(debug_assertions)]
-    if matches!(loader, Loader::Forge) {
+    if pasta == "pvp-classico" {
         let _ = app.emit("jogo-log", dev_local::instalar_mod(&pastas.instancia(pasta)));
         jvm_extra.push(format!("-Dligeirinho.api={}", dev_local::API));
         if sessao.tipo != "msa" {
@@ -297,14 +307,14 @@ async fn cosmeticos_equipar(
 // --- Mods e conteúdo (Fase 5) -------------------------------------------
 
 fn alvo(id: &str) -> Result<Alvo, String> {
-    let (loader, versao, pasta) = instancia(id).ok_or("instância desconhecida")?;
+    let (loader, versao, pasta) = instancia(id).ok_or("Instância não encontrada.")?;
     let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
     let loader = match loader {
         Loader::Fabric => "fabric",
         Loader::Forge => "forge",
-        Loader::Vanilla => return Err("Esta instância não aceita mods.".into()),
+        Loader::Vanilla => "vanilla",
     };
-    Ok(Alvo { pasta: pastas.instancia(pasta), loader, versao: versao.to_string() })
+    Ok(Alvo { pasta: pastas.instancia(&pasta), loader, versao })
 }
 
 fn ler_tipo(t: &str) -> Result<conteudo::Tipo, String> {
@@ -356,6 +366,98 @@ fn conteudo_abrir_pasta(instancia: String, tipo: String) -> Result<(), String> {
     open::that_detached(&pasta).map_err(|e| e.to_string())
 }
 
+// --- Instâncias e modpacks (Fase 5) -----------------------------------------
+
+fn pastas() -> Result<Pastas, String> {
+    Pastas::padrao().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn instancias_listar() -> Result<Vec<Instancia>, String> {
+    Ok(instancias::listar(&pastas()?))
+}
+
+#[tauri::command]
+async fn instancias_versoes(loader: String) -> Result<Vec<String>, String> {
+    instancias::versoes(&net::cliente(), &loader).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn instancias_criar(nome: String, versao: String, loader: String) -> Result<Instancia, String> {
+    let disponiveis = instancias::versoes(&net::cliente(), &loader).await.map_err(|e| e.to_string())?;
+    instancias::validar(&loader, &versao, &disponiveis).map_err(|e| e.to_string())?;
+    instancias::criar(&pastas()?, &nome, &versao, &loader, None).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn instancias_renomear(id: String, nome: String) -> Result<Instancia, String> {
+    instancias::renomear(&pastas()?, &id, &nome).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn instancias_duplicar(id: String) -> Result<Instancia, String> {
+    tauri::async_runtime::spawn_blocking(move || instancias::duplicar(&pastas()?, &id).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn instancias_remover(jogo: State<'_, Arc<Jogo>>, id: String) -> Result<(), String> {
+    if jogo.fechar.lock().unwrap().is_some() {
+        return Err("Feche o jogo antes de apagar uma instância.".into());
+    }
+    instancias::remover(&pastas()?, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn instancias_abrir_pasta(id: String) -> Result<(), String> {
+    let i = instancias::achar(&pastas()?, &id).ok_or("Instância não encontrada.")?;
+    let pasta = pastas()?.instancia(&i.id);
+    std::fs::create_dir_all(&pasta).map_err(|e| e.to_string())?;
+    open::that_detached(&pasta).map_err(|e| e.to_string())
+}
+
+#[derive(Clone, Serialize)]
+struct ProgressoModpack {
+    feitos: usize,
+    total: usize,
+}
+
+fn progresso_modpack(app: &AppHandle) -> ligeirinho_core::download::AoProgredir {
+    let app = app.clone();
+    Arc::new(move |p| {
+        let _ = app.emit("modpack-progresso", ProgressoModpack { feitos: p.feitos, total: p.total });
+    })
+}
+
+#[tauri::command]
+async fn modpack_buscar(termo: String, ordem: String, offset: u32) -> Result<Pagina, String> {
+    modpack::buscar(&net::cliente(), &termo, &ordem, offset).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn modpack_instalar(app: AppHandle, projeto: String) -> Result<Instancia, String> {
+    modpack::instalar(&net::cliente(), &pastas()?, &projeto, Some(progresso_modpack(&app))).await.map_err(|e| e.to_string())
+}
+
+/// `.mrpack` arrastado para a janela.
+#[tauri::command]
+async fn modpack_importar(app: AppHandle, caminho: String) -> Result<Instancia, String> {
+    if !caminho.to_lowercase().ends_with(".mrpack") {
+        return Err("Só arquivos .mrpack podem ser importados aqui.".into());
+    }
+    modpack::importar(&net::cliente(), &pastas()?, std::path::Path::new(&caminho), None, Some(progresso_modpack(&app))).await.map_err(|e| e.to_string())
+}
+
+/// Salva em Downloads e abre a pasta com o arquivo.
+#[tauri::command]
+async fn modpack_exportar(id: String) -> Result<String, String> {
+    let destino = dirs::download_dir().or_else(dirs::home_dir).ok_or("Não achei a pasta Downloads.")?;
+    let arq = modpack::exportar(&net::cliente(), &pastas()?, &id, &destino).await.map_err(|e| e.to_string())?;
+    let _ = open::that_detached(&destino);
+    Ok(arq.display().to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let jogo = Arc::new(Jogo::default());
@@ -403,7 +505,18 @@ pub fn run() {
             conteudo_remover,
             conteudo_adicionar,
             conteudo_boost,
-            conteudo_abrir_pasta
+            conteudo_abrir_pasta,
+            instancias_listar,
+            instancias_versoes,
+            instancias_criar,
+            instancias_renomear,
+            instancias_duplicar,
+            instancias_remover,
+            instancias_abrir_pasta,
+            modpack_buscar,
+            modpack_instalar,
+            modpack_importar,
+            modpack_exportar
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Ligeirinho Launcher");

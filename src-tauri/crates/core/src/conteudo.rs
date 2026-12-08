@@ -19,8 +19,26 @@ const INDICE: &str = "conteudo-ligeirinho.json";
 const DESATIVADO: &str = ".disabled";
 /// O mod do Ligeirinho é instalado pelo launcher e não pode ser mexido pela tela.
 const MOD_LIGEIRINHO: &str = "ligeirinho.jar";
-/// Boost de desempenho (docs/planejamento.md): só na versão nova, com Fabric.
-pub const BOOST: [&str; 5] = ["sodium", "lithium", "ferrite-core", "immediatelyfast", "entityculling"];
+/// Boost de desempenho (Fabric): só mods que deixam o jogo mais leve sem mudar o visual.
+/// Sodium no padrão desenha igual ao vanilla; os outros otimizam lógica, memória, entidades
+/// escondidas e o FPS com a janela fora de foco. MoreCulling, C2ME e Krypton ficaram de fora
+/// (mudam o visual ou são instáveis).
+pub const BOOST: [&str; 7] = ["sodium", "lithium", "ferrite-core", "immediatelyfast", "entityculling", "dynamic-fps", "badoptimizations"];
+
+/// Opções do jogo que o Boost ajusta: pouco visível, ganho grande.
+/// - simulationDistance 8: entidades e plantações longe param de ser simuladas (não muda o que se vê);
+/// - biomeBlendRadius 1: transição de cor entre biomas um pouco mais curta, chunks carregam bem mais rápido.
+const OPCOES_BOOST: [(&str, &str); 2] = [("simulationDistance", "8"), ("biomeBlendRadius", "1")];
+
+/// G1 ajustado para cliente: pausas menores de coleta de lixo (menos travadinhas).
+pub const JVM_BOOST: [&str; 6] = [
+    "-XX:+UseG1GC",
+    "-XX:+ParallelRefProcEnabled",
+    "-XX:MaxGCPauseMillis=50",
+    "-XX:+UnlockExperimentalVMOptions",
+    "-XX:G1NewSizePercent=20",
+    "-XX:G1ReservePercent=20",
+];
 
 /// Uma só operação de escrita por vez (o índice é um arquivo só por instância).
 static TRAVA: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -80,6 +98,13 @@ impl Alvo {
     fn pasta_tipo(&self, tipo: Tipo) -> PathBuf {
         self.pasta.join(tipo.pasta())
     }
+    /// Vanilla só aceita resource packs.
+    fn aceita(&self, tipo: Tipo) -> Resultado<()> {
+        if self.loader == "vanilla" && tipo != Tipo::Resourcepack {
+            return Err(Erro::Validacao("Instâncias vanilla não aceitam mods nem shaders. Crie uma instância com Fabric.".into()));
+        }
+        Ok(())
+    }
     /// Valores de `loaders` no Modrinth para este tipo de conteúdo.
     fn loaders(&self, tipo: Tipo) -> Vec<&'static str> {
         match tipo {
@@ -99,6 +124,9 @@ pub struct Origem {
     pub titulo: String,
     pub icone: Option<String>,
     pub versao: String,
+    /// Link do arquivo no CDN do Modrinth (para exportar .mrpack sem embutir o jar).
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -109,6 +137,11 @@ struct Indice {
 
 fn ler_indice(pasta: &Path) -> Indice {
     std::fs::read(pasta.join(INDICE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// O que veio do Modrinth nesta instância (arquivo → origem), para exportar .mrpack.
+pub fn origens(pasta_instancia: &Path) -> BTreeMap<String, Origem> {
+    ler_indice(pasta_instancia).arquivos
 }
 
 fn salvar_indice(pasta: &Path, indice: &Indice) -> Resultado<()> {
@@ -328,20 +361,26 @@ struct HitModrinth {
 
 /// Ordem da busca: `relevance`, `downloads` ou `updated`.
 pub async fn buscar(http: &reqwest::Client, alvo: &Alvo, tipo: Tipo, termo: &str, ordem: &str, offset: u32) -> Resultado<Pagina> {
-    let ordem = match ordem {
-        "downloads" | "updated" => ordem,
-        _ => "relevance",
-    };
+    alvo.aceita(tipo)?;
     let mut facetas = vec![vec![format!("project_type:{}", tipo.modrinth())], vec![format!("versions:{}", alvo.versao)]];
     match tipo {
         Tipo::Mod => facetas.push(vec![format!("categories:{}", alvo.loader)]),
         Tipo::Shader => facetas.push(vec!["categories:iris".into()]),
         Tipo::Resourcepack => {}
     }
+    pesquisar(http, &facetas, termo, ordem, offset).await
+}
+
+/// Busca no Modrinth com as facetas prontas (também usada pelos modpacks).
+pub(crate) async fn pesquisar(http: &reqwest::Client, facetas: &[Vec<String>], termo: &str, ordem: &str, offset: u32) -> Resultado<Pagina> {
+    let ordem = match ordem {
+        "downloads" | "updated" => ordem,
+        _ => "relevance",
+    };
     let mut url = url::Url::parse(&format!("{API}/search")).expect("url fixa");
     url.query_pairs_mut()
         .append_pair("query", termo.trim())
-        .append_pair("facets", &serde_json::to_string(&facetas).expect("facetas"))
+        .append_pair("facets", &serde_json::to_string(facetas).expect("facetas"))
         .append_pair("index", ordem)
         .append_pair("limit", "20")
         .append_pair("offset", &offset.to_string());
@@ -410,6 +449,7 @@ async fn melhor_versao(http: &reqwest::Client, alvo: &Alvo, tipo: Tipo, projeto:
 /// Se o projeto já estava instalado, troca pelo arquivo novo (atualização).
 pub async fn instalar(http: &reqwest::Client, alvo: &Alvo, tipo: Tipo, projeto: &str) -> Resultado<Vec<String>> {
     nome_seguro(projeto)?;
+    alvo.aceita(tipo)?;
     if tipo == Tipo::Shader && !alvo.aceita_shaders() {
         return Err(Erro::Validacao("Shaders precisam do OptiFine na 1.8.9, e o Ligeirinho não pode distribuí-lo. Use a versão mais recente (com Iris).".into()));
     }
@@ -463,7 +503,7 @@ pub async fn instalar(http: &reqwest::Client, alvo: &Alvo, tipo: Tipo, projeto: 
         let _ = std::fs::remove_file(pasta.join(format!("{nome}{DESATIVADO}")));
         indice.arquivos.insert(
             nome,
-            Origem { projeto: info.id.clone(), slug: info.slug, titulo: info.title.clone(), icone: info.icon_url.filter(|u| !u.is_empty()), versao: versao.version_number },
+            Origem { projeto: info.id.clone(), slug: info.slug, titulo: info.title.clone(), icone: info.icon_url.filter(|u| !u.is_empty()), versao: versao.version_number, url: Some(arquivo.url.clone()) },
         );
         salvar_indice(&alvo.pasta, &indice)?;
         instalados.push(info.title);
@@ -506,8 +546,36 @@ pub async fn boost(http: &reqwest::Client, alvo: &Alvo, ligar: bool) -> Resultad
         for slug in BOOST.iter().filter(|s| !tem.contains(**s)) {
             instalar(http, alvo, Tipo::Mod, slug).await?;
         }
+        ajustar_opcoes(&alvo.pasta)?;
     }
     Ok(())
+}
+
+/// Boost ligado = todos os mods dele instalados e ativos.
+pub fn boost_ativo(alvo: &Alvo) -> bool {
+    if alvo.loader != "fabric" {
+        return false;
+    }
+    let indice = ler_indice(&alvo.pasta);
+    let pasta = alvo.pasta_tipo(Tipo::Mod);
+    BOOST.iter().all(|slug| indice.arquivos.iter().any(|(nome, o)| o.slug == *slug && pasta.join(nome).is_file()))
+}
+
+/// Grava as opções do Boost no `options.txt`, mantendo o resto. Sem o arquivo, cria só com elas
+/// (o jogo completa o que faltar).
+fn ajustar_opcoes(pasta: &Path) -> Resultado<()> {
+    let caminho = pasta.join("options.txt");
+    let atual = std::fs::read_to_string(&caminho).unwrap_or_default();
+    let mut linhas: Vec<String> = atual.lines().map(str::to_string).collect();
+    for (chave, valor) in OPCOES_BOOST {
+        let nova = format!("{chave}:{valor}");
+        match linhas.iter_mut().find(|l| l.split_once(':').is_some_and(|(k, _)| k == chave)) {
+            Some(l) => *l = nova,
+            None => linhas.push(nova),
+        }
+    }
+    std::fs::create_dir_all(pasta).map_err(|e| Erro::io(pasta, e))?;
+    std::fs::write(&caminho, linhas.join("\n") + "\n").map_err(|e| Erro::io(&caminho, e))
 }
 
 #[cfg(test)]
@@ -587,8 +655,28 @@ mod testes {
         let slugs: Vec<String> = listar(&a, Tipo::Mod).unwrap().into_iter().filter_map(|i| i.origem.map(|o| o.slug)).collect();
         assert!(slugs.contains(&"iris".to_string()) && slugs.contains(&"sodium".to_string()), "{slugs:?}");
         boost(&http, &a, true).await.unwrap();
+        assert!(boost_ativo(&a));
+        assert!(std::fs::read_to_string(dir.path().join("options.txt")).unwrap().contains("simulationDistance:8"));
         boost(&http, &a, false).await.unwrap();
+        assert!(!boost_ativo(&a));
         assert!(listar(&a, Tipo::Mod).unwrap().iter().any(|i| !i.ativo));
+    }
+
+    #[test]
+    fn boost_ajusta_so_as_opcoes_dele() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("options.txt"), "renderDistance:12\nsimulationDistance:12\ngraphicsMode:1\n").unwrap();
+        ajustar_opcoes(dir.path()).unwrap();
+        let t = std::fs::read_to_string(dir.path().join("options.txt")).unwrap();
+        assert_eq!(t, "renderDistance:12\nsimulationDistance:8\ngraphicsMode:1\nbiomeBlendRadius:1\n");
+    }
+
+    #[tokio::test]
+    async fn vanilla_so_aceita_resource_packs() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = Alvo { pasta: dir.path().to_path_buf(), loader: "vanilla", versao: "1.21.1".into() };
+        assert!(instalar(&reqwest::Client::new(), &a, Tipo::Mod, "sodium").await.is_err());
+        assert!(a.aceita(Tipo::Resourcepack).is_ok());
     }
 
     #[tokio::test]

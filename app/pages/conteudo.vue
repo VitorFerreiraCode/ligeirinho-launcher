@@ -1,23 +1,37 @@
 <script setup lang="ts">
 import {
-  ABAS, BOOST, INSTANCIAS, abrirPasta, adicionar, alternar, boost, buscar, categoria, categoriaPrincipal, downloads, instalar, listar, remover,
+  ABAS, BOOST, abrirPasta, adicionar, alternar, boost, buscar, categoria, categoriaPrincipal, downloads, instalar, listar, remover,
   type Instalado, type Ordem, type ResultadoBusca, type TipoConteudo,
 } from '~/composables/useConteudo'
 import { useJogo } from '~/composables/useJogo'
+import { buscarModpacks, carregarInstancias, instalarModpack, rotuloInstancia, rotuloLoader, useInstancias } from '~/composables/useInstancias'
 import { noTauri } from '~/composables/useNucleo'
 
 const jogo = useJogo()
 const noApp = ref(false)
 
-const aba = ref<TipoConteudo | 'modpack'>('mod')
-const instancia = ref<string>(INSTANCIAS[0].id)
+const rota = useRoute()
+const lista = useInstancias()
+const aba = ref<TipoConteudo | 'modpack'>(ABAS.some((a) => a.tipo === rota.query.aba) ? (rota.query.aba as TipoConteudo | 'modpack') : 'mod')
+const instancia = ref<string>(typeof rota.query.instancia === 'string' ? rota.query.instancia : 'mais-recente')
 const modo = ref<'explorar' | 'instalados'>('explorar')
 const termo = ref('')
 const ordem = ref<Ordem>('relevance')
 
-const atual = computed(() => INSTANCIAS.find((i) => i.id === instancia.value)!)
+const atual = computed(() => {
+  const i = lista.value.find((x) => x.id === instancia.value) ?? lista.value[0]!
+  return { ...i, loaderRotulo: rotuloLoader(i.loader) }
+})
 const tipo = computed<TipoConteudo | null>(() => (aba.value === 'modpack' ? null : aba.value))
-const semShaders = computed(() => aba.value === 'shader' && atual.value.loader === 'Forge')
+/** Combinações que não dão: vanilla com mods/shaders e shaders na Forge antiga. */
+const bloqueio = computed(() => {
+  if (atual.value.loader === 'vanilla' && (aba.value === 'mod' || aba.value === 'shader'))
+    return { titulo: 'Instâncias vanilla não aceitam mods', texto: 'O jogo puro não carrega mods nem shaders. Resource packs funcionam. Para mods, crie uma instância com Fabric em Instâncias.' }
+  if (aba.value === 'shader' && atual.value.loader === 'forge')
+    return { titulo: `Shaders na ${atual.value.versao} precisam do OptiFine`, texto: 'O OptiFine não pode ser redistribuído, então o Ligeirinho não instala shaders no Forge antigo. Em instâncias Fabric eles funcionam com o Iris, que entra sozinho.' }
+  return null
+})
+const semShaders = computed(() => !!bloqueio.value)
 const jogoAberto = computed(() => jogo.value.fase === 'rodando' && jogo.value.instancia === instancia.value)
 
 // --- Instalados -----------------------------------------------------------
@@ -50,14 +64,15 @@ const erroBusca = ref('')
 let pedido = 0
 
 async function pesquisar(mais = false) {
-  if (!noApp.value || !tipo.value || semShaders.value) return
+  if (!noApp.value || semShaders.value) return
   const meu = ++pedido
   buscando.value = true
   erroBusca.value = ''
   try {
     // Sem termo, mostra os mais baixados.
     const o: Ordem = termo.value.trim() || ordem.value !== 'relevance' ? ordem.value : 'downloads'
-    const p = await buscar(instancia.value, tipo.value, termo.value, o, mais ? resultados.value.length : 0)
+    const offset = mais ? resultados.value.length : 0
+    const p = tipo.value ? await buscar(instancia.value, tipo.value, termo.value, o, offset) : await buscarModpacks(termo.value, o, offset)
     if (meu !== pedido) return
     resultados.value = mais ? [...resultados.value, ...p.itens] : p.itens
     total.value = p.total
@@ -86,7 +101,9 @@ watch(ordem, () => void pesquisar())
 
 onMounted(async () => {
   noApp.value = noTauri()
-  if (jogo.value.instancia) instancia.value = jogo.value.instancia
+  if (!rota.query.instancia && jogo.value.instancia) instancia.value = jogo.value.instancia
+  await carregarInstancias().catch(() => {})
+  if (!lista.value.some((i) => i.id === instancia.value)) instancia.value = lista.value[0]!.id
   await carregarInstalados()
   await pesquisar()
   await ouvirArrastar()
@@ -103,10 +120,15 @@ function avisar(texto: string) {
 }
 
 async function instalarItem(r: ResultadoBusca) {
-  if (!tipo.value) return
   instalando.value = new Set([...instalando.value, r.projeto])
   erroAcao.value = ''
   try {
+    if (!tipo.value) {
+      progressoPack.value = null
+      const nova = await instalarModpack(r.projeto)
+      avisar(`${nova.nome} instalado como instância nova (${nova.versao} ${rotuloLoader(nova.loader)}). Jogue pela tela Instâncias.`)
+      return
+    }
     const feitos = await instalar(instancia.value, tipo.value, r.projeto)
     const extras = feitos.filter((t) => t !== r.titulo)
     avisar(`${r.titulo} instalado${extras.length ? `, com ${extras.join(', ')}` : ''}.`)
@@ -117,8 +139,10 @@ async function instalarItem(r: ResultadoBusca) {
     const s = new Set(instalando.value)
     s.delete(r.projeto)
     instalando.value = s
+    progressoPack.value = null
   }
 }
+const progressoPack = ref<{ feitos: number; total: number } | null>(null)
 
 async function alternarItem(i: Instalado) {
   if (!tipo.value) return
@@ -138,7 +162,7 @@ async function alternarBoost() {
   const ligar = !boostLigado.value
   try {
     await boost(instancia.value, ligar)
-    avisar(ligar ? 'Boost ligado: Sodium, Lithium, FerriteCore, ImmediatelyFast e EntityCulling.' : 'Boost desligado. Os mods ficam guardados para religar sem baixar de novo.')
+    avisar(ligar ? 'Boost ligado. Vale a partir da próxima vez que o jogo abrir.' : 'Boost desligado. Os mods ficam guardados para religar sem baixar de novo.')
     await carregarInstalados()
   } catch (e) {
     erroAcao.value = String(e)
@@ -173,9 +197,12 @@ async function removerConfirmado() {
 const arrastando = ref(false)
 let pararDeOuvir: (() => void) | undefined
 
+let pararProgresso: (() => void) | undefined
 async function ouvirArrastar() {
   if (!noApp.value) return
   const { getCurrentWebview } = await import('@tauri-apps/api/webview')
+  const { listen } = await import('@tauri-apps/api/event')
+  pararProgresso = await listen<{ feitos: number; total: number }>('modpack-progresso', ({ payload }) => (progressoPack.value = payload))
   pararDeOuvir = await getCurrentWebview().onDragDropEvent(async (ev) => {
     const p = ev.payload
     if (p.type === 'enter' || p.type === 'over') arrastando.value = !!tipo.value && !semShaders.value
@@ -194,7 +221,10 @@ async function ouvirArrastar() {
     }
   })
 }
-onBeforeUnmount(() => pararDeOuvir?.())
+onBeforeUnmount(() => {
+  pararDeOuvir?.()
+  pararProgresso?.()
+})
 
 const extensao = computed(() => (aba.value === 'mod' ? '.jar' : '.zip'))
 const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
@@ -217,39 +247,31 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
       <label class="busca">
         <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5" /></svg>
         <span class="so-leitor">Buscar no Modrinth</span>
-        <input v-model="termo" type="search" placeholder="Buscar no Modrinth" :disabled="!tipo || semShaders">
+        <input v-model="termo" type="search" :placeholder="aba === 'modpack' ? 'Buscar modpacks no Modrinth' : 'Buscar no Modrinth'" :disabled="semShaders">
       </label>
-      <label class="campo">Instalar em
+      <label v-if="aba !== 'modpack'" class="campo">Instalar em
         <select v-model="instancia">
-          <option v-for="i in INSTANCIAS" :key="i.id" :value="i.id">{{ i.rotulo }}</option>
+          <option v-for="i in lista" :key="i.id" :value="i.id">{{ rotuloInstancia(i) }}</option>
         </select>
       </label>
     </div>
 
     <p v-if="!noApp" class="cartao aviso apagado">Abra pelo app (pnpm app:dev) para buscar e instalar conteúdo.</p>
 
-    <section v-else-if="aba === 'modpack'" class="cartao aviso">
+    <section v-else-if="bloqueio" class="cartao aviso">
       <img src="/mascote-cabeca.svg" alt="" width="56" height="64">
       <div>
-        <p class="forte">Modpacks chegam com as instâncias próprias</p>
-        <p class="apagado">Instalar um modpack do Modrinth cria uma instância nova, só dele. Isso entra junto com criar e duplicar instâncias, e com importar e exportar .mrpack.</p>
+        <p class="forte">{{ bloqueio.titulo }}</p>
+        <p class="apagado">{{ bloqueio.texto }}</p>
       </div>
-    </section>
-
-    <section v-else-if="semShaders" class="cartao aviso">
-      <img src="/mascote-cabeca.svg" alt="" width="56" height="64">
-      <div>
-        <p class="forte">Shaders na 1.8.9 precisam do OptiFine</p>
-        <p class="apagado">O OptiFine não pode ser redistribuído, então o Ligeirinho não instala shaders no PvP clássico. Na versão mais recente eles funcionam com o Iris, que entra sozinho.</p>
-      </div>
-      <button type="button" class="botao-2" @click="instancia = 'mais-recente'">Ir para a 26.3</button>
+      <NuxtLink to="/instancias" class="botao-2">Ir para Instâncias</NuxtLink>
     </section>
 
     <template v-else>
-      <section v-if="aba === 'mod' && atual.loader === 'Fabric'" class="boost">
+      <section v-if="aba === 'mod' && atual.loader === 'fabric'" class="boost">
         <div class="texto">
           <span class="titulo-boost">{{ boostLigado ? 'Boost de desempenho ligado' : 'Boost de desempenho' }}</span>
-          <span class="apagado">Sodium, Lithium, FerriteCore, ImmediatelyFast e EntityCulling são instalados sozinhos nesta instância.</span>
+          <span class="apagado">Deixa o jogo mais leve sem mudar o visual: Sodium, Lithium, FerriteCore, ImmediatelyFast, EntityCulling, BadOptimizations e Dynamic FPS (o FPS cai com a janela minimizada). Também ajusta a memória do Java e duas opções quase invisíveis: distância de simulação 8 e mistura de biomas 1.</span>
         </div>
         <label class="interruptor">
           <input type="checkbox" :checked="boostLigado" :disabled="boostOcupado" @change="alternarBoost()">
@@ -257,7 +279,8 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
         </label>
       </section>
 
-      <div class="modos">
+      <p v-if="aba === 'modpack'" class="nota apagado">Instalar um modpack cria uma instância nova, só dele. Por enquanto, só modpacks de Fabric.</p>
+      <div v-if="aba !== 'modpack'" class="modos">
         <div class="segmento" role="group" aria-label="Mostrar">
           <button type="button" :aria-pressed="modo === 'explorar'" @click="modo = 'explorar'">Explorar</button>
           <button type="button" :aria-pressed="modo === 'instalados'" @click="modo = 'instalados'">Instalados ({{ instalados.length }})</button>
@@ -276,10 +299,11 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
       <p v-if="aviso" class="nota ok" role="status">{{ aviso }}</p>
       <p v-if="erroAcao" class="nota erro" role="alert">{{ erroAcao }}</p>
 
-      <section v-if="modo === 'explorar'" class="cartao lista" :aria-busy="buscando">
-        <div class="fonte">Fonte: Modrinth · compatível com {{ atual.versao }} {{ atual.loader }}{{ total ? ` · ${total.toLocaleString('pt-BR')} resultados` : '' }}</div>
+      <p v-if="progressoPack && progressoPack.total" class="nota apagado" role="status">Baixando o modpack: {{ progressoPack.feitos }} de {{ progressoPack.total }} arquivos…</p>
+      <section v-if="modo === 'explorar' || aba === 'modpack'" class="cartao lista" :aria-busy="buscando">
+        <div class="fonte">Fonte: Modrinth · {{ aba === 'modpack' ? 'modpacks de Fabric' : `compatível com ${atual.versao} ${atual.loaderRotulo}` }}{{ total ? ` · ${total.toLocaleString('pt-BR')} resultados` : '' }}</div>
         <p v-if="erroBusca" class="linha-vazia erro" role="alert">Não deu para buscar no Modrinth: {{ erroBusca }}</p>
-        <p v-else-if="!buscando && !resultados.length" class="linha-vazia apagado">Nada encontrado para "{{ termo }}" em {{ atual.versao }} {{ atual.loader }}.</p>
+        <p v-else-if="!buscando && !resultados.length" class="linha-vazia apagado">Nada encontrado{{ termo ? ` para "${termo}"` : '' }}.</p>
         <div v-for="r in resultados" :key="r.projeto" class="item">
           <img v-if="r.icone" class="icone" :src="r.icone" alt="" width="48" height="48" loading="lazy">
           <div v-else class="icone letra" aria-hidden="true">{{ inicial(r.titulo) }}</div>
@@ -291,11 +315,13 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
             </div>
             <span class="apagado desc">{{ r.descricao }}</span>
           </div>
-          <span v-if="projetosInstalados.has(r.projeto)" class="instalado">
+          <span v-if="tipo && projetosInstalados.has(r.projeto)" class="instalado">
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10" /></svg>Instalado
           </span>
-          <button v-else type="button" class="botao" :disabled="instalando.has(r.projeto)" @click="instalarItem(r)">
-            {{ instalando.has(r.projeto) ? 'INSTALANDO…' : 'INSTALAR' }}
+          <button v-else type="button" class="instalar" :disabled="instalando.has(r.projeto)" :aria-label="`Instalar ${r.titulo}`" @click="instalarItem(r)">
+            <svg v-if="!instalando.has(r.projeto)" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14" /></svg>
+            <span v-else class="girando" aria-hidden="true" />
+            {{ instalando.has(r.projeto) ? 'Instalando' : aba === 'modpack' ? 'Criar instância' : 'Instalar' }}
           </button>
         </div>
         <div v-if="buscando && !resultados.length" class="item" aria-hidden="true">
@@ -306,7 +332,7 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
         </div>
       </section>
 
-      <section v-else class="cartao lista">
+      <section v-else-if="aba !== 'modpack'" class="cartao lista">
         <div class="fonte">Arraste arquivos {{ extensao }} para esta janela para adicionar.</div>
         <p v-if="erroLista" class="linha-vazia erro" role="alert">{{ erroLista }}</p>
         <p v-else-if="!instalados.length" class="linha-vazia apagado">Nada instalado aqui ainda. Use Explorar ou arraste um arquivo {{ extensao }}.</p>
@@ -337,7 +363,7 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
   <div v-if="arrastando" class="soltar" aria-hidden="true">
     <div>
       <p class="titulo">Solte para adicionar</p>
-      <p class="apagado">em {{ ABAS.find((a) => a.tipo === aba)?.rotulo }} · {{ atual.rotulo }}</p>
+      <p class="apagado">em {{ ABAS.find((a) => a.tipo === aba)?.rotulo }} · {{ rotuloInstancia(atual) }}</p>
     </div>
   </div>
 
@@ -405,7 +431,15 @@ select { background: var(--superficie); color: var(--texto); border: 1px solid v
 .meta { font-size: 12px; }
 .desc { font-size: 14px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word; }
 .instalado { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--lilas-claro); min-height: 44px; white-space: nowrap; }
-.item .botao { white-space: nowrap; }
+.instalar {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; min-width: 128px; padding: 0 16px;
+  background: transparent; color: var(--lilas-claro); border: 1px solid #3a2a66; font-weight: 600; font-size: 14px; white-space: nowrap;
+}
+.instalar:hover:not(:disabled) { background: var(--roxo); border-color: var(--roxo); color: #fff; }
+.instalar:disabled { color: var(--apagado); cursor: default; }
+.girando { width: 14px; height: 14px; border: 2px solid var(--borda-forte); border-top-color: var(--lilas); border-radius: 50%; }
+@media (prefers-reduced-motion: no-preference) { .girando { animation: girar 0.8s linear infinite; } }
+@keyframes girar { to { transform: rotate(360deg); } }
 .remover { min-height: 40px; }
 .mais { display: flex; justify-content: center; padding: 16px; border-top: 1px solid #221d2e; }
 .esqueleto { display: block; height: 14px; width: 40%; background: var(--superficie-2); }

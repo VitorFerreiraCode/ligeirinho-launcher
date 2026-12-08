@@ -1,18 +1,20 @@
 <script setup lang="ts">
 import { fecharJogo, jogar, porcentagem, textoEtapa, useJogo } from '~/composables/useJogo'
 import { noTauri } from '~/composables/useNucleo'
+import { carregarInstancias, rotuloLoader, useInstancias } from '~/composables/useInstancias'
 
-const instancias = [
-  { id: 'pvp-classico', versao: '1.8.9', loader: 'Forge', desc: 'PvP clássico' },
-  { id: 'mais-recente', versao: '26.3', loader: 'Fabric', desc: 'Versão mais recente' },
-]
+const lista = useInstancias()
+const instancias = computed(() => lista.value.map((i) => ({ id: i.id, versao: i.versao, loader: rotuloLoader(i.loader), desc: i.nome })))
 const jogo = useJogo()
 const escolhida = ref(jogo.value.instancia ?? 'pvp-classico')
-const atual = computed(() => instancias.find((i) => i.id === escolhida.value)!)
+const atual = computed(() => instancias.value.find((i) => i.id === escolhida.value) ?? instancias.value[0]!)
 const ocupado = computed(() => jogo.value.fase === 'preparando' || jogo.value.fase === 'rodando')
 const pct = computed(() => porcentagem(jogo.value))
 const noApp = ref(false)
-onMounted(() => (noApp.value = noTauri()))
+onMounted(() => {
+  noApp.value = noTauri()
+  void carregarInstancias().catch(() => {})
+})
 
 const caixaLog = ref<HTMLElement | null>(null)
 const logAberto = ref(false)
@@ -32,7 +34,7 @@ watch(() => jogo.value.fase, (f) => { if (f === 'falhou') logAberto.value = true
     <img class="gato" src="/mascote.svg" alt="" width="260" height="280">
     <div class="topo">
       <h2 class="titulo">{{ jogo.fase === 'rodando' ? 'Bom jogo!' : 'Pronto para jogar' }}</h2>
-      <p class="apagado">Escolha a versão. O Ligeirinho instala o jogo, o loader e o Java sozinho.</p>
+      <p class="apagado">Escolha a instância. O Ligeirinho instala o jogo, o loader e o Java sozinho.</p>
     </div>
     <div class="versoes" role="radiogroup" aria-label="Versão do jogo">
       <button

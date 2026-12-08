@@ -38,11 +38,6 @@ export interface Pagina {
   total: number
 }
 
-export const INSTANCIAS = [
-  { id: 'mais-recente', rotulo: 'Mais recente · 26.3 Fabric', versao: '26.3', loader: 'Fabric' },
-  { id: 'pvp-classico', rotulo: 'PvP clássico · 1.8.9 Forge', versao: '1.8.9', loader: 'Forge' },
-] as const
-
 export const ABAS: { tipo: TipoConteudo | 'modpack'; rotulo: string }[] = [
   { tipo: 'mod', rotulo: 'Mods' },
   { tipo: 'resourcepack', rotulo: 'Resource packs' },
@@ -50,7 +45,8 @@ export const ABAS: { tipo: TipoConteudo | 'modpack'; rotulo: string }[] = [
   { tipo: 'modpack', rotulo: 'Modpacks' },
 ]
 
-export const BOOST = ['sodium', 'lithium', 'ferrite-core', 'immediatelyfast', 'entityculling']
+/** Igual a `conteudo::BOOST` no núcleo. */
+export const BOOST = ['sodium', 'lithium', 'ferrite-core', 'immediatelyfast', 'entityculling', 'dynamic-fps', 'badoptimizations']
 
 /** Categorias do Modrinth em português (as que mais aparecem). */
 const CATEGORIAS: Record<string, string> = {
