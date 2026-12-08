@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import {
-  ABAS, BOOST, abrirPasta, adicionar, alternar, boost, buscar, categoria, categoriaPrincipal, downloads, instalar, listar, remover,
-  type Instalado, type Ordem, type ResultadoBusca, type TipoConteudo,
+  ABAS, MODS_BOOST, abrirPasta, adicionar, alternar, boost, buscar, categoria, categoriaPrincipal, downloads, estadoBoost, instalar, listar, remover,
+  type EstadoBoost, type Instalado, type Ordem, type ResultadoBusca, type TipoConteudo,
 } from '~/composables/useConteudo'
 import { useJogo } from '~/composables/useJogo'
-import { buscarModpacks, carregarInstancias, instalarModpack, rotuloInstancia, rotuloLoader, useInstancias } from '~/composables/useInstancias'
+import { buscarModpacks, carregarInstancias, instalarModpack, rotuloInstancia, rotuloLoader, useInstancias, type Instancia } from '~/composables/useInstancias'
 import { noTauri } from '~/composables/useNucleo'
 
 const jogo = useJogo()
@@ -13,7 +13,11 @@ const noApp = ref(false)
 const rota = useRoute()
 const lista = useInstancias()
 const aba = ref<TipoConteudo | 'modpack'>(ABAS.some((a) => a.tipo === rota.query.aba) ? (rota.query.aba as TipoConteudo | 'modpack') : 'mod')
-const instancia = ref<string>(typeof rota.query.instancia === 'string' ? rota.query.instancia : 'mais-recente')
+// Primeiro passo: escolher a instância (cada uma tem a sua versão e o seu loader). Sem ela, só
+// a aba Modpacks funciona, porque modpack cria uma instância nova.
+const escolhida = ref<string | null>(typeof rota.query.instancia === 'string' ? rota.query.instancia : null)
+const instancia = computed(() => escolhida.value ?? '')
+const escolhendo = computed(() => !escolhida.value && aba.value !== 'modpack')
 const modo = ref<'explorar' | 'instalados'>('explorar')
 const termo = ref('')
 const ordem = ref<Ordem>('relevance')
@@ -22,6 +26,23 @@ const atual = computed(() => {
   const i = lista.value.find((x) => x.id === instancia.value) ?? lista.value[0]!
   return { ...i, loaderRotulo: rotuloLoader(i.loader) }
 })
+
+function escolher(i: Instancia) {
+  escolhida.value = i.id
+  if (aba.value === 'modpack') aba.value = 'mod'
+  aviso.value = ''
+  erroAcao.value = ''
+}
+function trocarInstancia() {
+  escolhida.value = null
+  if (aba.value === 'modpack') aba.value = 'mod'
+}
+const criando = ref(false)
+function criada(i: Instancia) {
+  criando.value = false
+  escolher(i)
+  avisar(`${i.nome} criada (${i.versao} ${rotuloLoader(i.loader)}). Agora escolha os mods.`)
+}
 const tipo = computed<TipoConteudo | null>(() => (aba.value === 'modpack' ? null : aba.value))
 /** Combinações que não dão: vanilla com mods/shaders e shaders na Forge antiga. */
 const bloqueio = computed(() => {
@@ -36,25 +57,32 @@ const jogoAberto = computed(() => jogo.value.fase === 'rodando' && jogo.value.in
 
 // --- Instalados -----------------------------------------------------------
 const instalados = ref<Instalado[]>([])
-const modsInstalados = ref<Instalado[]>([])
 const erroLista = ref('')
 
 async function carregarInstalados() {
-  if (!noApp.value || !tipo.value) return
+  if (!noApp.value || !escolhida.value) return
+  void carregarBoost()
+  if (!tipo.value) return
   erroLista.value = ''
   try {
     instalados.value = await listar(instancia.value, tipo.value)
-    modsInstalados.value = tipo.value === 'mod' ? instalados.value : await listar(instancia.value, 'mod')
   } catch (e) {
     erroLista.value = String(e)
   }
 }
 
 const projetosInstalados = computed(() => new Set(instalados.value.map((i) => i.origem?.projeto).filter(Boolean)))
-const boostLigado = computed(() => {
-  const ativos = new Set(modsInstalados.value.filter((i) => i.ativo).map((i) => i.origem?.slug))
-  return BOOST.every((s) => ativos.has(s))
-})
+const estado = ref<EstadoBoost | null>(null)
+const boostLigado = computed(() => !!estado.value?.ativo)
+async function carregarBoost() {
+  const id = instancia.value
+  try {
+    const e = await estadoBoost(id)
+    if (id === instancia.value) estado.value = e
+  } catch {
+    estado.value = null
+  }
+}
 
 // --- Explorar (Modrinth) -----------------------------------------------------
 const resultados = ref<ResultadoBusca[]>([])
@@ -64,7 +92,7 @@ const erroBusca = ref('')
 let pedido = 0
 
 async function pesquisar(mais = false) {
-  if (!noApp.value || semShaders.value) return
+  if (!noApp.value || semShaders.value || (tipo.value && !escolhida.value)) return
   const meu = ++pedido
   buscando.value = true
   erroBusca.value = ''
@@ -93,6 +121,8 @@ watch(termo, () => {
 })
 watch([aba, instancia], () => {
   resultados.value = []
+  instalados.value = []
+  estado.value = null
   total.value = 0
   void carregarInstalados()
   void pesquisar()
@@ -101,9 +131,8 @@ watch(ordem, () => void pesquisar())
 
 onMounted(async () => {
   noApp.value = noTauri()
-  if (!rota.query.instancia && jogo.value.instancia) instancia.value = jogo.value.instancia
   await carregarInstancias().catch(() => {})
-  if (!lista.value.some((i) => i.id === instancia.value)) instancia.value = lista.value[0]!.id
+  if (escolhida.value && !lista.value.some((i) => i.id === escolhida.value)) escolhida.value = null
   await carregarInstalados()
   await pesquisar()
   await ouvirArrastar()
@@ -156,13 +185,19 @@ async function alternarItem(i: Instalado) {
 }
 
 const boostOcupado = ref(false)
+const detalhesBoost = ref(false)
 async function alternarBoost() {
   boostOcupado.value = true
   erroAcao.value = ''
   const ligar = !boostLigado.value
   try {
-    await boost(instancia.value, ligar)
-    avisar(ligar ? 'Boost ligado. Vale a partir da próxima vez que o jogo abrir.' : 'Boost desligado. Os mods ficam guardados para religar sem baixar de novo.')
+    const faltaram = await boost(instancia.value, ligar)
+    const nomes = faltaram.map((s) => MODS_BOOST[s]?.nome ?? s)
+    avisar(
+      !ligar ? 'Boost desligado. Os mods ficam guardados para religar sem baixar de novo.'
+        : nomes.length ? `Boost ligado. ${nomes.join(', ')} ainda não ${nomes.length > 1 ? 'têm versão' : 'tem versão'} para a ${atual.value.versao}; o resto já vale na próxima vez que o jogo abrir.`
+          : 'Boost ligado. Vale a partir da próxima vez que o jogo abrir.',
+    )
     await carregarInstalados()
   } catch (e) {
     erroAcao.value = String(e)
@@ -233,6 +268,48 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
 <template>
   <Cabecalho titulo="Mods e conteúdo" sub="Mods, resource packs, shaders e modpacks do Modrinth, com as dependências." />
 
+  <section v-if="escolhendo" class="escolher" aria-labelledby="titulo-escolher">
+    <div class="passo">
+      <span class="numero-passo">1</span>
+      <div>
+        <h2 id="titulo-escolher" class="titulo">Onde instalar?</h2>
+        <p class="apagado">Escolha a instância. A versão do jogo e o loader dela (Fabric, Forge ou Vanilla) decidem quais mods aparecem.</p>
+      </div>
+    </div>
+    <p v-if="!noApp" class="cartao aviso apagado">Abra pelo app (pnpm app:dev) para buscar e instalar conteúdo.</p>
+    <div class="grade-inst">
+      <button v-for="i in lista" :key="i.id" type="button" class="inst" @click="escolher(i)">
+        <IconeInstancia :icone="i.icone" :dados="i.iconeDados" :tamanho="48" />
+        <span class="inst-textos">
+          <span class="inst-nome">{{ i.nome }}</span>
+          <span class="apagado inst-meta">{{ i.versao }} · {{ rotuloLoader(i.loader) }}</span>
+        </span>
+      </button>
+      <button type="button" class="inst nova" :disabled="!noApp" @click="criando = true">
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
+        <span class="inst-textos">
+          <span class="inst-nome">Criar instância nova</span>
+          <span class="apagado inst-meta">Escolha a versão e o loader</span>
+        </span>
+      </button>
+    </div>
+    <p class="apagado ou">Prefere um pacote pronto? <button type="button" class="link" @click="aba = 'modpack'">Buscar modpacks</button>: cada um vira uma instância nova.</p>
+  </section>
+
+  <template v-else>
+  <div v-if="aba !== 'modpack'" class="instalando">
+    <IconeInstancia :icone="atual.icone" :dados="atual.iconeDados" :tamanho="44" />
+    <div class="inst-textos">
+      <span class="apagado rotulo">Instalando em</span>
+      <span class="inst-nome">{{ atual.nome }} <span class="selo-v">{{ atual.versao }}</span> <span class="selo-l">{{ atual.loaderRotulo }}</span></span>
+    </div>
+    <button type="button" class="botao-2" @click="trocarInstancia()">Trocar instância</button>
+  </div>
+  <div v-else-if="escolhida" class="instalando">
+    <p class="apagado">Modpacks criam uma instância nova; não entram em {{ atual.nome }}.</p>
+    <button type="button" class="botao-2" @click="aba = 'mod'">Voltar para {{ atual.nome }}</button>
+  </div>
+
   <div class="abas" role="tablist" aria-label="Tipo de conteúdo">
     <button
       v-for="a in ABAS" :id="`aba-${a.tipo}`" :key="a.tipo" type="button" role="tab" class="aba"
@@ -249,11 +326,6 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
         <span class="so-leitor">Buscar no Modrinth</span>
         <input v-model="termo" type="search" :placeholder="aba === 'modpack' ? 'Buscar modpacks no Modrinth' : 'Buscar no Modrinth'" :disabled="semShaders">
       </label>
-      <label v-if="aba !== 'modpack'" class="campo">Instalar em
-        <select v-model="instancia">
-          <option v-for="i in lista" :key="i.id" :value="i.id">{{ rotuloInstancia(i) }}</option>
-        </select>
-      </label>
     </div>
 
     <p v-if="!noApp" class="cartao aviso apagado">Abra pelo app (pnpm app:dev) para buscar e instalar conteúdo.</p>
@@ -268,15 +340,45 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
     </section>
 
     <template v-else>
-      <section v-if="aba === 'mod' && atual.loader === 'fabric'" class="boost">
-        <div class="texto">
-          <span class="titulo-boost">{{ boostLigado ? 'Boost de desempenho ligado' : 'Boost de desempenho' }}</span>
-          <span class="apagado">Deixa o jogo mais leve sem mudar o visual: Sodium, Lithium, FerriteCore, ImmediatelyFast, EntityCulling, BadOptimizations e Dynamic FPS (o FPS cai com a janela minimizada). Também ajusta a memória do Java e duas opções quase invisíveis: distância de simulação 8 e mistura de biomas 1.</span>
+      <section v-if="aba === 'mod' && estado?.disponivel" class="boost" :class="{ ligado: boostLigado }">
+        <div class="boost-linha">
+          <div class="texto">
+            <span class="titulo-boost">{{ boostLigado ? 'Boost de desempenho ligado' : 'Boost de desempenho' }}</span>
+            <span class="apagado">
+              {{ atual.loader === 'fabric'
+                ? 'Deixa o jogo bem mais leve sem mexer no visual: mods de otimização, Java ajustado e duas opções quase invisíveis.'
+                : 'Na 1.8.9: EntityCulling, geometria dos chunks na placa de vídeo e Java ajustado. O resto do desempenho vem do Ligeirinho Client.' }}
+            </span>
+          </div>
+          <label class="interruptor">
+            <input type="checkbox" :checked="boostLigado" :disabled="boostOcupado" @change="alternarBoost()">
+            {{ boostOcupado ? (boostLigado ? 'Desligando…' : 'Instalando…') : 'Boost' }}
+          </label>
         </div>
-        <label class="interruptor">
-          <input type="checkbox" :checked="boostLigado" :disabled="boostOcupado" @change="alternarBoost()">
-          {{ boostOcupado ? (boostLigado ? 'Desligando…' : 'Instalando…') : 'Boost' }}
-        </label>
+        <button type="button" class="link" :aria-expanded="detalhesBoost" @click="detalhesBoost = !detalhesBoost">
+          {{ detalhesBoost ? 'Esconder o que ele faz' : 'Ver o que ele faz' }}
+        </button>
+        <div v-if="detalhesBoost" class="detalhes">
+          <h3>Mods</h3>
+          <ul>
+            <li v-for="m in estado.mods" :key="m"><strong>{{ MODS_BOOST[m]?.nome ?? m }}</strong>: {{ MODS_BOOST[m]?.faz }}</li>
+          </ul>
+          <h3>Opções do jogo</h3>
+          <ul v-if="atual.loader === 'fabric'">
+            <li><strong>Distância de simulação 8</strong>: o que está longe continua aparecendo (a distância de renderização não muda); só para de ser simulado.</li>
+            <li><strong>Mistura de biomas 1</strong>: a transição de cor da grama e da água fica um pouco mais curta; os chunks carregam bem mais rápido.</li>
+          </ul>
+          <ul v-else>
+            <li><strong>VBOs ligados</strong>: a placa de vídeo guarda a geometria dos chunks. Imagem igual, mais FPS.</li>
+          </ul>
+          <h3>Java</h3>
+          <ul>
+            <li><strong>Memória fixa</strong>: começa com toda a memória escolhida em Configurações, sem perder tempo crescendo durante o jogo.</li>
+            <li><strong>Coletor G1 para jogo</strong>: pausas de no máximo 50 ms, mais espaço para objetos novos e reserva contra picos. Menos travadinhas.</li>
+            <li><strong>Sem coletas forçadas</strong>: mods que pedem limpeza de memória no meio da partida são ignorados.</li>
+          </ul>
+          <p class="apagado">Desligar devolve tudo como estava: os mods ficam guardados desligados. Detalhes técnicos em docs/boost.md.</p>
+        </div>
       </section>
 
       <p v-if="aba === 'modpack'" class="nota apagado">Instalar um modpack cria uma instância nova, só dele. Por enquanto, só modpacks de Fabric.</p>
@@ -360,6 +462,10 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
     </template>
   </div>
 
+  </template>
+
+  <CriarInstancia :aberto="criando" @fechar="criando = false" @criada="criada" />
+
   <div v-if="arrastando" class="soltar" aria-hidden="true">
     <div>
       <p class="titulo">Solte para adicionar</p>
@@ -386,6 +492,32 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
 .aba[aria-selected='true'] { color: var(--texto); border-bottom-color: var(--roxo); font-weight: 600; }
 .painel { display: flex; flex-direction: column; gap: 16px; }
 
+.escolher { display: flex; flex-direction: column; gap: 20px; }
+.passo { display: flex; gap: 16px; align-items: flex-start; }
+.passo h2 { margin: 0 0 4px; font-size: 22px; }
+.passo p { margin: 0; }
+.numero-passo { flex: none; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; background: var(--roxo); font-family: var(--titulo); font-style: italic; font-weight: 900; font-size: 18px; }
+.grade-inst { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.inst { display: flex; align-items: center; gap: 14px; padding: 14px 16px; min-height: 80px; text-align: left; background: var(--superficie); border: 1px solid var(--borda); color: var(--texto); cursor: pointer; }
+.inst:hover:not(:disabled) { border-color: var(--lilas); background: var(--superficie-2); }
+.inst.nova { border: 2px dashed var(--borda-forte); background: transparent; color: var(--apagado); }
+.inst.nova svg { width: 48px; flex: none; }
+.inst.nova:hover:not(:disabled) { color: var(--texto); }
+.inst:disabled { opacity: 0.5; cursor: default; }
+.inst-textos { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.inst-nome { font-weight: 700; font-size: 16px; }
+.inst-meta { font-size: 13px; }
+.ou { margin: 0; font-size: 14px; }
+.link { background: none; border: 0; padding: 0; color: var(--lilas-claro); font: inherit; text-decoration: underline; cursor: pointer; }
+.link:hover { color: var(--texto); }
+
+.instalando { display: flex; align-items: center; gap: 14px; padding: 12px 16px; background: var(--superficie); border: 1px solid var(--borda); flex-wrap: wrap; }
+.instalando .inst-textos { flex: 1; }
+.instalando > p { flex: 1; margin: 0; font-size: 14px; }
+.rotulo { font-size: 12px; }
+.selo-v, .selo-l { font-size: 13px; padding: 2px 8px; background: var(--fundo); font-weight: 600; margin-left: 4px; }
+.selo-v { font-family: var(--titulo); font-style: italic; font-weight: 800; }
+
 .barra { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
 .busca { flex: 1 1 320px; display: flex; align-items: center; gap: 10px; background: var(--superficie); border: 1px solid var(--borda); padding: 0 14px; min-height: 48px; color: var(--apagado); }
 .busca:focus-within { border-color: var(--lilas); }
@@ -400,7 +532,14 @@ select { background: var(--superficie); color: var(--texto); border: 1px solid v
 .aviso p { margin: 0; line-height: 1.5; }
 .forte { font-weight: 700; font-size: 17px; margin-bottom: 4px !important; }
 
-.boost { background: var(--superficie-2); border: 1px solid #3a2a66; padding: 16px 20px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.boost { background: var(--superficie-2); border: 1px solid #3a2a66; padding: 16px 20px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.boost.ligado { border-color: var(--roxo); }
+.boost-linha { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; width: 100%; }
+.boost .link { font-size: 14px; min-height: 32px; }
+.detalhes { width: 100%; border-top: 1px solid #3a2a66; padding-top: 8px; font-size: 14px; }
+.detalhes h3 { margin: 12px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--lilas-claro); }
+.detalhes ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; line-height: 1.5; }
+.detalhes p { margin: 12px 0 0; font-size: 13px; }
 .boost .texto { flex: 1; min-width: 260px; display: flex; flex-direction: column; gap: 4px; }
 .titulo-boost { font-family: var(--titulo); font-style: italic; font-weight: 800; font-size: 17px; }
 .boost .apagado { font-size: 14px; }

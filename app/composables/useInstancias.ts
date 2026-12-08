@@ -15,6 +15,9 @@ export interface Instancia {
   fixa: boolean
   criadaEm: string | null
   modpack: { projeto: string | null; versao: string; nome: string } | null
+  /** `bloco:<id>` (lib/blocos.ts) ou `imagem` (então `iconeDados` traz o PNG em data URL). */
+  icone: string
+  iconeDados?: string | null
 }
 
 export const LOADERS: { id: Loader; rotulo: string; dica: string }[] = [
@@ -28,8 +31,8 @@ export const rotuloInstancia = (i: Instancia) => `${i.nome} · ${i.versao} ${rot
 
 /** As duas prontas, para quando o núcleo não está disponível (navegador). */
 const PADRAO: Instancia[] = [
-  { id: 'pvp-classico', nome: 'PvP clássico', versao: '1.8.9', loader: 'forge', descricao: 'Ligeirinho Client com seus mods Forge de PvP.', fixa: true, criadaEm: null, modpack: null },
-  { id: 'mais-recente', nome: 'Mais recente', versao: '26.3', loader: 'fabric', descricao: 'A versão nova do jogo, com o Boost de desempenho.', fixa: true, criadaEm: null, modpack: null },
+  { id: 'pvp-classico', nome: 'PvP clássico', versao: '1.8.9', loader: 'forge', descricao: 'Ligeirinho Client com seus mods Forge de PvP.', fixa: true, criadaEm: null, modpack: null, icone: 'bloco:obsidiana' },
+  { id: 'mais-recente', nome: 'Mais recente', versao: '26.3', loader: 'fabric', descricao: 'A versão nova do jogo, com o Boost de desempenho.', fixa: true, criadaEm: null, modpack: null, icone: 'bloco:ametista' },
 ]
 
 export const useInstancias = () => useState<Instancia[]>('instancias', () => PADRAO)
@@ -57,6 +60,10 @@ export async function duplicarInstancia(id: string) {
 }
 export async function removerInstancia(id: string) {
   await invoke<void>('instancias_remover', { id })
+  await carregarInstancias()
+}
+export async function definirIcone(id: string, icone: string, imagem?: string) {
+  await invoke<Instancia>('instancias_icone', { id, icone, imagem: imagem ?? null })
   await carregarInstancias()
 }
 export const abrirPastaInstancia = (id: string) => invoke<void>('instancias_abrir_pasta', { id })

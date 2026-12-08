@@ -45,8 +45,19 @@ export const ABAS: { tipo: TipoConteudo | 'modpack'; rotulo: string }[] = [
   { tipo: 'modpack', rotulo: 'Modpacks' },
 ]
 
-/** Igual a `conteudo::BOOST` no núcleo. */
-export const BOOST = ['sodium', 'lithium', 'ferrite-core', 'immediatelyfast', 'entityculling', 'dynamic-fps', 'badoptimizations']
+/** Estado do Boost de uma instância (`conteudo_boost_estado`). */
+export interface EstadoBoost { disponivel: boolean; ativo: boolean; mods: string[] }
+
+/** Nome e o que cada mod do Boost faz, para a lista "o que o Boost faz". */
+export const MODS_BOOST: Record<string, { nome: string; faz: string }> = {
+  sodium: { nome: 'Sodium', faz: 'Reescreve a renderização: mesmo visual, FPS bem maior. Fica no padrão dele, que já é o melhor equilíbrio.' },
+  lithium: { nome: 'Lithium', faz: 'Otimiza a lógica do mundo (física, mobs, redstone) sem mudar o comportamento.' },
+  'ferrite-core': { nome: 'FerriteCore', faz: 'Gasta bem menos memória RAM com modelos e estados de blocos.' },
+  immediatelyfast: { nome: 'ImmediatelyFast', faz: 'Desenha HUD, textos, placas e entidades com menos chamadas à placa de vídeo.' },
+  entityculling: { nome: 'EntityCulling', faz: 'Não desenha mobs e baús escondidos atrás de paredes.' },
+  'dynamic-fps': { nome: 'Dynamic FPS', faz: 'Janela fora de foco a 30 FPS e minimizada a 0, com o som normal. Parado 5 min, 10 FPS.' },
+  badoptimizations: { nome: 'BadOptimizations', faz: 'Evita cálculos repetidos a cada quadro (luz, céu, mapa de cores).' },
+}
 
 /** Categorias do Modrinth em português (as que mais aparecem). */
 const CATEGORIAS: Record<string, string> = {
@@ -109,5 +120,7 @@ export const alternar = (instancia: string, tipo: TipoConteudo, arquivo: string,
   invoke<string>('conteudo_alternar', { instancia, tipo, arquivo, ativo })
 export const remover = (instancia: string, tipo: TipoConteudo, arquivo: string) => invoke<void>('conteudo_remover', { instancia, tipo, arquivo })
 export const adicionar = (instancia: string, tipo: TipoConteudo, caminhos: string[]) => invoke<string[]>('conteudo_adicionar', { instancia, tipo, caminhos })
-export const boost = (instancia: string, ligar: boolean) => invoke<void>('conteudo_boost', { instancia, ligar })
+/** Liga ou desliga; devolve os mods do Boost que não existem para esta versão. */
+export const boost = (instancia: string, ligar: boolean) => invoke<string[]>('conteudo_boost', { instancia, ligar })
+export const estadoBoost = (instancia: string) => invoke<EstadoBoost>('conteudo_boost_estado', { instancia })
 export const abrirPasta = (instancia: string, tipo: TipoConteudo) => invoke<void>('conteudo_abrir_pasta', { instancia, tipo })

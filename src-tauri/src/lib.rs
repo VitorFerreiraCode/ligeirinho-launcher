@@ -148,6 +148,8 @@ async fn rodar(app: &AppHandle, loader: Loader, versao: &str, pasta: &str, sessa
         && conteudo::boost_ativo(&a)
     {
         jvm_extra.extend(conteudo::JVM_BOOST.iter().map(|f| f.to_string()));
+        // Memória inicial = máxima: o Java não perde tempo crescendo a memória durante o jogo.
+        jvm_extra.push(format!("-Xms{memoria}M"));
     }
     #[cfg(debug_assertions)]
     if pasta == "pvp-classico" {
@@ -354,8 +356,16 @@ async fn conteudo_adicionar(instancia: String, tipo: String, caminhos: Vec<Strin
 }
 
 #[tauri::command]
-async fn conteudo_boost(instancia: String, ligar: bool) -> Result<(), String> {
+async fn conteudo_boost(instancia: String, ligar: bool) -> Result<Vec<String>, String> {
     conteudo::boost(&net::cliente(), &alvo(&instancia)?, ligar).await.map_err(|e| e.to_string())
+}
+
+/// O que a tela precisa saber do Boost desta instância: se existe, se está ligado e com quais mods.
+#[tauri::command]
+fn conteudo_boost_estado(instancia: String) -> Result<serde_json::Value, String> {
+    let a = alvo(&instancia)?;
+    let mods = conteudo::mods_do_boost(&a);
+    Ok(serde_json::json!({ "disponivel": !mods.is_empty(), "ativo": conteudo::boost_ativo(&a), "mods": mods }))
 }
 
 /// Abre a pasta do tipo no gerenciador de arquivos (cria se não existir).
@@ -407,6 +417,12 @@ fn instancias_remover(jogo: State<'_, Arc<Jogo>>, id: String) -> Result<(), Stri
         return Err("Feche o jogo antes de apagar uma instância.".into());
     }
     instancias::remover(&pastas()?, &id).map_err(|e| e.to_string())
+}
+
+/// `icone`: `bloco:<nome>` ou `imagem` (com `imagem` = PNG em data URL).
+#[tauri::command]
+fn instancias_icone(id: String, icone: String, imagem: Option<String>) -> Result<Instancia, String> {
+    instancias::definir_icone(&pastas()?, &id, &icone, imagem.as_deref()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -505,6 +521,7 @@ pub fn run() {
             conteudo_remover,
             conteudo_adicionar,
             conteudo_boost,
+            conteudo_boost_estado,
             conteudo_abrir_pasta,
             instancias_listar,
             instancias_versoes,
@@ -513,6 +530,7 @@ pub fn run() {
             instancias_duplicar,
             instancias_remover,
             instancias_abrir_pasta,
+            instancias_icone,
             modpack_buscar,
             modpack_instalar,
             modpack_importar,

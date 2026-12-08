@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {
-  LOADERS, abrirPastaInstancia, carregarInstancias, criarInstancia, duplicarInstancia, exportarModpack, importarModpack,
-  removerInstancia, renomearInstancia, rotuloLoader, useInstancias, versoes, type Instancia, type Loader,
+  abrirPastaInstancia, carregarInstancias, definirIcone, duplicarInstancia, exportarModpack, importarModpack,
+  removerInstancia, renomearInstancia, rotuloLoader, useInstancias, type Instancia,
 } from '~/composables/useInstancias'
 import { jogar, useJogo } from '~/composables/useJogo'
 import { noTauri } from '~/composables/useNucleo'
@@ -53,48 +53,34 @@ function fecharMenuFora(e: MouseEvent) {
 
 // --- Criar ---------------------------------------------------------------------------
 const criando = ref(false)
-const novoNome = ref('')
-const novoLoader = ref<Loader>('fabric')
-const novaVersao = ref('')
-const listaVersoes = ref<string[]>([])
-const carregandoVersoes = ref(false)
 const erroModal = ref('')
-const salvando = ref(false)
-
-async function carregarVersoes() {
-  carregandoVersoes.value = true
-  erroModal.value = ''
-  try {
-    listaVersoes.value = await versoes(novoLoader.value)
-    novaVersao.value = listaVersoes.value[0] ?? ''
-  } catch (e) {
-    erroModal.value = `Não deu para buscar as versões: ${e}`
-    listaVersoes.value = []
-  } finally {
-    carregandoVersoes.value = false
-  }
-}
-watch(novoLoader, () => void carregarVersoes())
-
 function abrirCriar() {
-  novoNome.value = ''
-  novoLoader.value = 'fabric'
-  erroModal.value = ''
   criando.value = true
-  void carregarVersoes()
+}
+function criada(i: Instancia) {
+  criando.value = false
+  avisar(`${i.nome} criada. Adicione mods em Mods e conteúdo ou exporte como .mrpack para mandar aos amigos.`)
 }
 
-async function confirmarCriar() {
-  salvando.value = true
+// --- Ícone ------------------------------------------------------------------------------
+const trocandoIcone = ref<Instancia | null>(null)
+const iconeEditado = ref('')
+const iconeDados = ref<string | null>(null)
+function abrirIcone(i: Instancia) {
+  menuAberto.value = null
+  iconeEditado.value = i.icone
+  iconeDados.value = i.iconeDados ?? null
   erroModal.value = ''
+  trocandoIcone.value = i
+}
+async function confirmarIcone() {
+  const i = trocandoIcone.value
+  if (!i) return
   try {
-    const i = await criarInstancia(novoNome.value, novaVersao.value, novoLoader.value)
-    criando.value = false
-    avisar(`${i.nome} criada. Adicione mods em Mods e conteúdo ou exporte como .mrpack para mandar aos amigos.`)
+    await definirIcone(i.id, iconeEditado.value, iconeEditado.value === 'imagem' ? iconeDados.value ?? undefined : undefined)
+    trocandoIcone.value = null
   } catch (e) {
     erroModal.value = String(e)
-  } finally {
-    salvando.value = false
   }
 }
 
@@ -201,10 +187,15 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
 
   <div class="grade">
     <article v-for="i in lista" :key="i.id" class="card">
+      <div class="topo-card">
+        <button type="button" class="icone-card" :aria-label="`Trocar o ícone de ${i.nome}`" :disabled="!noApp" @click="abrirIcone(i)">
+          <IconeInstancia :icone="i.icone" :dados="i.iconeDados" :tamanho="56" />
+        </button>
       <div class="selos">
         <span class="selo versao">{{ i.versao }}</span>
         <span class="selo">{{ rotuloLoader(i.loader) }}</span>
         <span v-if="i.modpack" class="selo lilas">Modpack</span>
+      </div>
       </div>
       <div class="corpo">
         <h2 class="titulo">{{ i.nome }}</h2>
@@ -225,6 +216,7 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
           </button>
           <div v-if="menuAberto === i.id" class="menu" role="menu">
             <NuxtLink role="menuitem" :to="`/conteudo?instancia=${i.id}`">Mods e conteúdo</NuxtLink>
+            <button type="button" role="menuitem" @click="abrirIcone(i)">Trocar ícone</button>
             <button v-if="!i.fixa" type="button" role="menuitem" @click="abrirRenomear(i)">Renomear</button>
             <button type="button" role="menuitem" @click="duplicar(i)">Duplicar</button>
             <button type="button" role="menuitem" @click="exportar(i)">Exportar .mrpack</button>
@@ -252,33 +244,14 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
     <div><p class="titulo">Solte o .mrpack</p><p class="apagado">para criar uma instância com o modpack</p></div>
   </div>
 
-  <Modal :aberto="criando" titulo="Criar instância" @fechar="criando = false">
-    <form class="form" @submit.prevent="confirmarCriar()">
-      <label class="campo">Nome
-        <input v-model="novoNome" type="text" maxlength="40" required placeholder="Ex.: Survival da galera" autofocus>
-      </label>
-      <fieldset class="campo">
-        <legend>Loader</legend>
-        <div class="loaders">
-          <label v-for="l in LOADERS" :key="l.id" class="loader" :class="{ ativo: novoLoader === l.id }">
-            <input v-model="novoLoader" type="radio" name="loader" :value="l.id">
-            <span class="forte">{{ l.rotulo }}</span>
-          </label>
-        </div>
-        <span class="apagado dica">{{ LOADERS.find((l) => l.id === novoLoader)?.dica }}</span>
-      </fieldset>
-      <label class="campo">Versão do jogo
-        <select v-model="novaVersao" :disabled="carregandoVersoes || !listaVersoes.length">
-          <option v-if="carregandoVersoes" value="">Carregando…</option>
-          <option v-for="v in listaVersoes" :key="v" :value="v">{{ v }}</option>
-        </select>
-      </label>
-      <p v-if="erroModal" class="erro" role="alert">{{ erroModal }}</p>
-      <button type="submit" hidden />
-    </form>
+  <CriarInstancia :aberto="criando" @fechar="criando = false" @criada="criada" />
+
+  <Modal :aberto="!!trocandoIcone" :titulo="`Ícone de ${trocandoIcone?.nome ?? ''}`" largo @fechar="trocandoIcone = null">
+    <SeletorIcone v-model:icone="iconeEditado" v-model:dados="iconeDados" />
+    <p v-if="erroModal" class="erro" role="alert">{{ erroModal }}</p>
     <template #botoes>
-      <button type="button" class="botao-2" @click="criando = false">Cancelar</button>
-      <button type="button" class="botao" :disabled="salvando || !novoNome.trim() || !novaVersao" @click="confirmarCriar()">{{ salvando ? 'Criando…' : 'Criar' }}</button>
+      <button type="button" class="botao-2" @click="trocandoIcone = null">Cancelar</button>
+      <button type="button" class="botao" :disabled="iconeEditado === 'imagem' && !iconeDados" @click="confirmarIcone()">Salvar</button>
     </template>
   </Modal>
 
@@ -312,7 +285,11 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
 
 .grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; }
 .card { background: var(--superficie); border: 1px solid var(--borda); display: flex; flex-direction: column; }
-.selos { display: flex; gap: 8px; padding: 16px 20px 0; flex-wrap: wrap; }
+.topo-card { display: flex; align-items: flex-start; gap: 14px; padding: 16px 20px 0; }
+.icone-card { padding: 4px; background: var(--fundo); border: 1px solid var(--borda); cursor: pointer; flex-shrink: 0; }
+.icone-card:hover:not(:disabled) { border-color: var(--lilas); }
+.icone-card:disabled { cursor: default; }
+.selos { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 4px; }
 .selo { background: var(--fundo); padding: 4px 10px; font-size: 13px; font-weight: 600; }
 .selo.versao { font-family: var(--titulo); font-style: italic; font-weight: 800; font-size: 15px; }
 .selo.lilas { color: var(--lilas-claro); }
@@ -343,13 +320,6 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
 .campo legend { padding: 0; margin-bottom: 6px; }
 .campo input[type='text'], .campo select { background: var(--fundo); color: var(--texto); border: 1px solid var(--borda); min-height: 44px; padding: 0 12px; font: inherit; font-size: 15px; }
 .campo input[type='text']:focus, .campo select:focus { border-color: var(--lilas); outline: none; }
-.loaders { display: flex; gap: 8px; }
-.loader { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 44px; border: 1px solid var(--borda); background: var(--fundo); color: var(--texto); cursor: pointer; }
-.loader input { position: absolute; opacity: 0; pointer-events: none; }
-.loader.ativo { border-color: var(--roxo); background: var(--superficie-2); }
-.loader:focus-within { outline: 2px solid var(--lilas); outline-offset: 2px; }
-.forte { font-weight: 600; font-size: 14px; }
-.dica { font-size: 13px; margin-top: 6px; }
 .botao.perigo { background: #b91c1c; }
 .botao.perigo:hover { background: #dc2626; }
 

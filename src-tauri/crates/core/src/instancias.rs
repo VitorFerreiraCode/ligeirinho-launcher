@@ -11,6 +11,11 @@ use crate::paths::Pastas;
 use crate::{Erro, Resultado};
 
 const ARQUIVO: &str = "instancia-ligeirinho.json";
+/// Ícone escolhido (`bloco:<nome>` ou `imagem`), igual para prontas e criadas.
+const ARQUIVO_ICONE: &str = "icone-ligeirinho.txt";
+const IMAGEM_ICONE: &str = "icone.png";
+/// Imagem enviada pelo jogador: PNG pequeno (a tela já reduz para 128×128).
+const MAX_IMAGEM: usize = 512 * 1024;
 
 /// Forge antigo que o núcleo sabe instalar (instalador legado, 1.7–1.12.2).
 pub const VERSOES_FORGE: [&str; 3] = ["1.12.2", "1.8.9", "1.7.10"];
@@ -41,10 +46,16 @@ pub struct Instancia {
     pub criada_em: Option<String>,
     #[serde(default)]
     pub modpack: Option<Modpack>,
+    /// `bloco:<nome>` (desenhado pela tela) ou `imagem` (ver `icone_dados`).
+    #[serde(default, skip_deserializing)]
+    pub icone: String,
+    /// A imagem enviada, como data URL, quando `icone == "imagem"`.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub icone_dados: Option<String>,
 }
 
 fn fixas() -> [Instancia; 2] {
-    let f = |id: &str, nome: &str, versao: &str, loader: &str, descricao: &str| Instancia {
+    let f = |id: &str, nome: &str, versao: &str, loader: &str, descricao: &str, icone: &str| Instancia {
         id: id.into(),
         nome: nome.into(),
         versao: versao.into(),
@@ -53,10 +64,12 @@ fn fixas() -> [Instancia; 2] {
         fixa: true,
         criada_em: None,
         modpack: None,
+        icone: icone.into(),
+        icone_dados: None,
     };
     [
-        f("pvp-classico", "PvP clássico", "1.8.9", "forge", "Ligeirinho Client com seus mods Forge de PvP."),
-        f("mais-recente", "Mais recente", "26.3", "fabric", "A versão nova do jogo, com o Boost de desempenho."),
+        f("pvp-classico", "PvP clássico", "1.8.9", "forge", "Ligeirinho Client com seus mods Forge de PvP.", "bloco:obsidiana"),
+        f("mais-recente", "Mais recente", "26.3", "fabric", "A versão nova do jogo, com o Boost de desempenho.", "bloco:ametista"),
     ]
 }
 
@@ -69,10 +82,64 @@ fn ler(pasta: &Path) -> Option<Instancia> {
     serde_json::from_slice::<Instancia>(&bytes).ok()
 }
 
+/// Ícone padrão de quem nunca escolheu: um bloco que depende do id (sempre o mesmo).
+const BLOCOS_PADRAO: [&str; 8] = ["grama", "pedra", "madeira", "areia", "diamante", "esmeralda", "neve", "abobora"];
+
+fn com_icone(p: &Pastas, mut i: Instancia) -> Instancia {
+    let pasta = p.instancia(&i.id);
+    match std::fs::read_to_string(pasta.join(ARQUIVO_ICONE)).map(|t| t.trim().to_string()) {
+        Ok(t) if t == "imagem" => match std::fs::read(pasta.join(IMAGEM_ICONE)) {
+            Ok(png) => {
+                use base64::Engine;
+                i.icone = "imagem".into();
+                i.icone_dados = Some(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)));
+            }
+            Err(_) => {}
+        },
+        Ok(t) if bloco_valido(&t) => i.icone = t,
+        _ => {}
+    }
+    if i.icone.is_empty() {
+        let n = i.id.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+        i.icone = format!("bloco:{}", BLOCOS_PADRAO[n % BLOCOS_PADRAO.len()]);
+    }
+    i
+}
+
+fn bloco_valido(t: &str) -> bool {
+    t.strip_prefix("bloco:").is_some_and(|b| !b.is_empty() && b.len() <= 32 && b.chars().all(|c| c.is_ascii_lowercase() || c == '-'))
+}
+
+/// Troca o ícone: `bloco:<nome>`, ou `imagem` com um PNG em data URL (`data:image/png;base64,...`).
+pub fn definir_icone(p: &Pastas, id: &str, icone: &str, imagem: Option<&str>) -> Resultado<Instancia> {
+    let i = achar(p, id).ok_or_else(|| Erro::Validacao("Instância não encontrada.".into()))?;
+    let pasta = p.instancia(&i.id);
+    std::fs::create_dir_all(&pasta).map_err(|e| Erro::io(&pasta, e))?;
+    if icone == "imagem" {
+        use base64::Engine;
+        let dados = imagem.and_then(|d| d.strip_prefix("data:image/png;base64,")).ok_or_else(|| Erro::Validacao("Envie a imagem como PNG.".into()))?;
+        let png = base64::engine::general_purpose::STANDARD.decode(dados).map_err(|_| Erro::Validacao("Imagem inválida.".into()))?;
+        if png.len() > MAX_IMAGEM || !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err(Erro::Validacao("Use uma imagem PNG de até 512 KB.".into()));
+        }
+        let destino = pasta.join(IMAGEM_ICONE);
+        std::fs::write(&destino, png).map_err(|e| Erro::io(&destino, e))?;
+    } else if !bloco_valido(icone) {
+        return Err(Erro::Validacao("Ícone inválido.".into()));
+    } else {
+        let _ = std::fs::remove_file(pasta.join(IMAGEM_ICONE));
+    }
+    let destino = pasta.join(ARQUIVO_ICONE);
+    std::fs::write(&destino, icone).map_err(|e| Erro::io(&destino, e))?;
+    achar(p, id).ok_or_else(|| Erro::Validacao("Instância não encontrada.".into()))
+}
+
 fn gravar(p: &Pastas, i: &Instancia) -> Resultado<()> {
     let pasta = p.instancia(&i.id);
     std::fs::create_dir_all(&pasta).map_err(|e| Erro::io(&pasta, e))?;
-    let json = serde_json::to_vec_pretty(i).map_err(|e| Erro::Validacao(e.to_string()))?;
+    // O ícone mora em arquivo próprio; não vai para o JSON.
+    let limpa = Instancia { icone: String::new(), icone_dados: None, ..i.clone() };
+    let json = serde_json::to_vec_pretty(&limpa).map_err(|e| Erro::Validacao(e.to_string()))?;
     let destino = pasta.join(ARQUIVO);
     std::fs::write(&destino, json).map_err(|e| Erro::io(&destino, e))
 }
@@ -85,14 +152,14 @@ pub fn listar(p: &Pastas) -> Vec<Instancia> {
         .unwrap_or_default();
     proprias.sort_by(|a, b| b.criada_em.cmp(&a.criada_em));
     lista.extend(proprias);
-    lista
+    lista.into_iter().map(|i| com_icone(p, i)).collect()
 }
 
 pub fn achar(p: &Pastas, id: &str) -> Option<Instancia> {
     if !id_seguro(id) {
         return None;
     }
-    fixas().into_iter().find(|i| i.id == id).or_else(|| ler(&p.instancia(id)))
+    fixas().into_iter().find(|i| i.id == id).or_else(|| ler(&p.instancia(id))).map(|i| com_icone(p, i))
 }
 
 fn id_seguro(id: &str) -> bool {
@@ -157,6 +224,8 @@ pub fn criar(p: &Pastas, nome: &str, versao: &str, loader: &str, modpack: Option
         fixa: false,
         criada_em: Some(chrono::Utc::now().to_rfc3339()),
         modpack,
+        icone: String::new(),
+        icone_dados: None,
     };
     gravar(p, &i)?;
     Ok(i)
@@ -294,6 +363,27 @@ mod testes {
         assert!(!c.fixa && c.loader == "forge" && c.versao == "1.8.9");
         assert!(!p.instancia(&c.id).join("mods/ligeirinho.jar").exists());
         assert!(p.instancia(&c.id).join("mods/outro.jar").exists());
+    }
+
+    #[test]
+    fn icones() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Pastas::em(dir.path());
+        let i = criar(&p, "Teste", "26.3", "fabric", None).unwrap();
+        assert!(achar(&p, &i.id).unwrap().icone.starts_with("bloco:"));
+        assert_eq!(achar(&p, "pvp-classico").unwrap().icone, "bloco:obsidiana");
+        assert_eq!(definir_icone(&p, &i.id, "bloco:diamante", None).unwrap().icone, "bloco:diamante");
+        assert!(definir_icone(&p, &i.id, "bloco:../x", None).is_err());
+        assert!(definir_icone(&p, &i.id, "imagem", Some("data:image/png;base64,AAAA")).is_err());
+        use base64::Engine;
+        let png = [b"\x89PNG\r\n\x1a\n".as_slice(), &[0u8; 16]].concat();
+        let url = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&png));
+        let com = definir_icone(&p, "pvp-classico", "imagem", Some(&url)).unwrap();
+        assert_eq!(com.icone, "imagem");
+        assert_eq!(com.icone_dados.as_deref(), Some(url.as_str()));
+        // Duplicar leva o ícone junto.
+        let c = duplicar(&p, &i.id).unwrap();
+        assert_eq!(achar(&p, &c.id).unwrap().icone, "bloco:diamante");
     }
 
     #[test]

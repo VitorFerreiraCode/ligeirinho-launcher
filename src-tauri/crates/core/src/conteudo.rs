@@ -19,26 +19,74 @@ const INDICE: &str = "conteudo-ligeirinho.json";
 const DESATIVADO: &str = ".disabled";
 /// O mod do Ligeirinho é instalado pelo launcher e não pode ser mexido pela tela.
 const MOD_LIGEIRINHO: &str = "ligeirinho.jar";
-/// Boost de desempenho (Fabric): só mods que deixam o jogo mais leve sem mudar o visual.
-/// Sodium no padrão desenha igual ao vanilla; os outros otimizam lógica, memória, entidades
-/// escondidas e o FPS com a janela fora de foco. MoreCulling, C2ME e Krypton ficaram de fora
-/// (mudam o visual ou são instáveis).
-pub const BOOST: [&str; 7] = ["sodium", "lithium", "ferrite-core", "immediatelyfast", "entityculling", "dynamic-fps", "badoptimizations"];
+/// Boost de desempenho: só o que deixa o jogo mais leve sem mudar o visual (decisões em
+/// docs/boost.md). Fabric: Sodium no padrão desenha igual ao vanilla; os outros otimizam lógica,
+/// memória, entidades escondidas e o FPS com a janela fora de foco.
+pub const BOOST_FABRIC: [&str; 7] = ["sodium", "lithium", "ferrite-core", "immediatelyfast", "entityculling", "dynamic-fps", "badoptimizations"];
+/// 1.8.9 Forge: o EntityCulling tem versão própria. O resto do desempenho da 1.8.9 vem do mod do
+/// Ligeirinho (C6) e da JVM.
+pub const BOOST_FORGE_189: [&str; 1] = ["entityculling"];
 
-/// Opções do jogo que o Boost ajusta: pouco visível, ganho grande.
-/// - simulationDistance 8: entidades e plantações longe param de ser simuladas (não muda o que se vê);
-/// - biomeBlendRadius 1: transição de cor entre biomas um pouco mais curta, chunks carregam bem mais rápido.
-const OPCOES_BOOST: [(&str, &str); 2] = [("simulationDistance", "8"), ("biomeBlendRadius", "1")];
+/// Mods do Boost para esta instância (vazio = não há Boost para ela).
+pub fn mods_do_boost(alvo: &Alvo) -> &'static [&'static str] {
+    match (alvo.loader, alvo.versao.as_str()) {
+        ("fabric", _) => &BOOST_FABRIC,
+        ("forge", "1.8.9") => &BOOST_FORGE_189,
+        _ => &[],
+    }
+}
 
-/// G1 ajustado para cliente: pausas menores de coleta de lixo (menos travadinhas).
-pub const JVM_BOOST: [&str; 6] = [
+/// Opções do jogo que o Boost ajusta: invisíveis ou quase.
+fn opcoes_do_boost(alvo: &Alvo) -> &'static [(&'static str, &'static str)] {
+    match alvo.loader {
+        // simulationDistance 8: o que está longe continua aparecendo, só para de ser simulado.
+        // biomeBlendRadius 1: transição de cor entre biomas um pouco mais curta; chunks montam bem mais rápido.
+        "fabric" => &[("simulationDistance", "8"), ("biomeBlendRadius", "1")],
+        // useVbo: a placa de vídeo guarda a geometria dos chunks (só desempenho, imagem igual).
+        "forge" => &[("useVbo", "true")],
+        _ => &[],
+    }
+}
+
+/// Java com o Boost: G1 com pausas curtas (menos travadinhas) e sem as coletas forçadas por mods.
+/// Validadas no Java 8 (1.8.9) e no Java 25 (26.x).
+pub const JVM_BOOST: [&str; 9] = [
     "-XX:+UseG1GC",
     "-XX:+ParallelRefProcEnabled",
     "-XX:MaxGCPauseMillis=50",
     "-XX:+UnlockExperimentalVMOptions",
     "-XX:G1NewSizePercent=20",
     "-XX:G1ReservePercent=20",
+    "-XX:G1HeapRegionSize=8M",
+    "-XX:+PerfDisableSharedMem",
+    "-XX:+DisableExplicitGC",
 ];
+
+/// Dynamic FPS: o padrão do mod derruba para 1 FPS e abaixa o som para 25% quando você clica em
+/// outra janela (ex.: Discord), e baixa bibliotecas da internet para ler a bateria. No Boost:
+/// fora de foco 30 FPS com o som normal; minimizado 0 FPS com o som normal (para ouvir a fila do
+/// servidor); sem baixar nada.
+const DYNAMIC_FPS: &str = r#"{
+    "enabled": true,
+    "uncap_menu_frame_rate": false,
+    "ignore_initial_click": "disabled",
+    "idle": { "timeout": 300, "condition": "vanilla" },
+    "battery_tracker": {
+        "enabled": false, "critical_level": 10, "switch_states": false, "notifications": true, "show_when_debug": false,
+        "display": { "condition": "critical", "placement": "top_left" }
+    },
+    "volume_transition_speed": { "up": 1.0, "down": 0.5 },
+    "states": {
+        "hovered": { "frame_rate_target": 60, "enable_vsync": "false", "volume_multipliers": {}, "graphics_state": "default", "show_toasts": true, "run_garbage_collector": false },
+        "unfocused": { "frame_rate_target": 30, "enable_vsync": "false", "volume_multipliers": {}, "graphics_state": "default", "show_toasts": false, "run_garbage_collector": false },
+        "invisible": { "frame_rate_target": 0, "enable_vsync": "false", "volume_multipliers": {}, "graphics_state": "default", "show_toasts": false, "run_garbage_collector": false },
+        "unplugged": { "frame_rate_target": -1, "enable_vsync": "true", "volume_multipliers": {}, "graphics_state": "default", "show_toasts": true, "run_garbage_collector": false },
+        "abandoned": { "frame_rate_target": 10, "enable_vsync": "false", "volume_multipliers": {}, "graphics_state": "default", "show_toasts": false, "run_garbage_collector": false }
+    },
+    "download_natives": false,
+    "mock_battery_data": false
+}
+"#;
 
 /// Uma só operação de escrita por vez (o índice é um arquivo só por instância).
 static TRAVA: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -524,16 +572,18 @@ fn rotulo_loader(loader: &str) -> &'static str {
     }
 }
 
-/// Liga o Boost: instala o que falta e reativa o que estava desligado. Desligar só desativa
-/// (os arquivos ficam, para religar sem baixar de novo).
-pub async fn boost(http: &reqwest::Client, alvo: &Alvo, ligar: bool) -> Resultado<()> {
-    if alvo.loader != "fabric" {
-        return Err(Erro::Validacao("O Boost é para a versão mais recente (Fabric). Na 1.8.9, o desempenho vem do Patcher no modpack.".into()));
+/// Liga o Boost: instala o que falta, reativa o que estava desligado e aplica as configurações.
+/// Desligar só desativa os mods (os arquivos ficam, para religar sem baixar de novo).
+/// Devolve os mods que não existem para esta versão (o Boost liga sem eles).
+pub async fn boost(http: &reqwest::Client, alvo: &Alvo, ligar: bool) -> Resultado<Vec<String>> {
+    let mods = mods_do_boost(alvo);
+    if mods.is_empty() {
+        return Err(Erro::Validacao(format!("Ainda não há Boost para {} {}.", alvo.versao, rotulo_loader(alvo.loader))));
     }
     let trava = TRAVA.lock().await;
     let indice = ler_indice(&alvo.pasta);
     let pasta = alvo.pasta_tipo(Tipo::Mod);
-    let do_boost: Vec<String> = indice.arquivos.iter().filter(|(_, o)| BOOST.contains(&o.slug.as_str())).map(|(n, _)| n.clone()).collect();
+    let do_boost: Vec<String> = indice.arquivos.iter().filter(|(_, o)| mods.contains(&o.slug.as_str())).map(|(n, _)| n.clone()).collect();
     for nome in &do_boost {
         let (de, para) = if ligar { (format!("{nome}{DESATIVADO}"), nome.clone()) } else { (nome.clone(), format!("{nome}{DESATIVADO}")) };
         if pasta.join(&de).is_file() {
@@ -541,41 +591,64 @@ pub async fn boost(http: &reqwest::Client, alvo: &Alvo, ligar: bool) -> Resultad
         }
     }
     drop(trava);
+    let mut faltando = Vec::new();
     if ligar {
         let tem: HashSet<String> = indice.arquivos.values().map(|o| o.slug.clone()).collect();
-        for slug in BOOST.iter().filter(|s| !tem.contains(**s)) {
-            instalar(http, alvo, Tipo::Mod, slug).await?;
+        for slug in mods.iter().filter(|s| !tem.contains(**s)) {
+            match instalar(http, alvo, Tipo::Mod, slug).await {
+                Ok(_) => {}
+                Err(Erro::Validacao(_)) => faltando.push(slug.to_string()),
+                Err(e) => return Err(e),
+            }
         }
-        ajustar_opcoes(&alvo.pasta)?;
+        ajustar_opcoes(&alvo.pasta, opcoes_do_boost(alvo))?;
+        if mods.contains(&"dynamic-fps") {
+            configurar_se_faltar(&alvo.pasta.join("config").join("dynamic_fps.json"), DYNAMIC_FPS)?;
+        }
     }
-    Ok(())
+    Ok(faltando)
 }
 
-/// Boost ligado = todos os mods dele instalados e ativos.
+/// Boost ligado = o mod principal dele (o primeiro da lista) está instalado e nenhum mod do Boost
+/// está desligado. Mods que não existem para a versão não contam.
 pub fn boost_ativo(alvo: &Alvo) -> bool {
-    if alvo.loader != "fabric" {
-        return false;
-    }
+    let mods = mods_do_boost(alvo);
+    let Some(principal) = mods.first() else { return false };
     let indice = ler_indice(&alvo.pasta);
     let pasta = alvo.pasta_tipo(Tipo::Mod);
-    BOOST.iter().all(|slug| indice.arquivos.iter().any(|(nome, o)| o.slug == *slug && pasta.join(nome).is_file()))
+    let do_boost: Vec<(&String, &Origem)> = indice.arquivos.iter().filter(|(_, o)| mods.contains(&o.slug.as_str())).collect();
+    do_boost.iter().any(|(_, o)| o.slug == *principal) && do_boost.iter().all(|(nome, _)| pasta.join(nome).is_file())
 }
 
-/// Grava as opções do Boost no `options.txt`, mantendo o resto. Sem o arquivo, cria só com elas
-/// (o jogo completa o que faltar).
-fn ajustar_opcoes(pasta: &Path) -> Resultado<()> {
+/// Grava as opções no `options.txt`, mantendo o resto. Sem o arquivo, cria só com elas (o jogo
+/// completa o que faltar).
+fn ajustar_opcoes(pasta: &Path, opcoes: &[(&str, &str)]) -> Resultado<()> {
+    if opcoes.is_empty() {
+        return Ok(());
+    }
     let caminho = pasta.join("options.txt");
     let atual = std::fs::read_to_string(&caminho).unwrap_or_default();
     let mut linhas: Vec<String> = atual.lines().map(str::to_string).collect();
-    for (chave, valor) in OPCOES_BOOST {
+    for (chave, valor) in opcoes {
         let nova = format!("{chave}:{valor}");
-        match linhas.iter_mut().find(|l| l.split_once(':').is_some_and(|(k, _)| k == chave)) {
+        match linhas.iter_mut().find(|l| l.split_once(':').is_some_and(|(k, _)| k == *chave)) {
             Some(l) => *l = nova,
             None => linhas.push(nova),
         }
     }
     std::fs::create_dir_all(pasta).map_err(|e| Erro::io(pasta, e))?;
     std::fs::write(&caminho, linhas.join("\n") + "\n").map_err(|e| Erro::io(&caminho, e))
+}
+
+/// Config de mod: só cria se ainda não existir (nunca passa por cima do que o jogador mudou).
+fn configurar_se_faltar(caminho: &Path, conteudo: &str) -> Resultado<()> {
+    if caminho.exists() {
+        return Ok(());
+    }
+    if let Some(pai) = caminho.parent() {
+        std::fs::create_dir_all(pai).map_err(|e| Erro::io(pai, e))?;
+    }
+    std::fs::write(caminho, conteudo).map_err(|e| Erro::io(caminho, e))
 }
 
 #[cfg(test)]
@@ -659,6 +732,14 @@ mod testes {
         assert!(std::fs::read_to_string(dir.path().join("options.txt")).unwrap().contains("simulationDistance:8"));
         boost(&http, &a, false).await.unwrap();
         assert!(!boost_ativo(&a));
+        assert!(std::fs::read_to_string(dir.path().join("config/dynamic_fps.json")).unwrap().contains("\"download_natives\": false"));
+
+        // 1.8.9 Forge: EntityCulling + useVbo.
+        let pvp = tempfile::tempdir().unwrap();
+        let f = Alvo { pasta: pvp.path().to_path_buf(), loader: "forge", versao: "1.8.9".into() };
+        assert!(boost(&http, &f, true).await.unwrap().is_empty());
+        assert!(boost_ativo(&f));
+        assert!(std::fs::read_to_string(pvp.path().join("options.txt")).unwrap().contains("useVbo:true"));
         assert!(listar(&a, Tipo::Mod).unwrap().iter().any(|i| !i.ativo));
     }
 
@@ -666,9 +747,32 @@ mod testes {
     fn boost_ajusta_so_as_opcoes_dele() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("options.txt"), "renderDistance:12\nsimulationDistance:12\ngraphicsMode:1\n").unwrap();
-        ajustar_opcoes(dir.path()).unwrap();
+        let a = Alvo { pasta: dir.path().to_path_buf(), loader: "fabric", versao: "26.3".into() };
+        ajustar_opcoes(dir.path(), opcoes_do_boost(&a)).unwrap();
         let t = std::fs::read_to_string(dir.path().join("options.txt")).unwrap();
         assert_eq!(t, "renderDistance:12\nsimulationDistance:8\ngraphicsMode:1\nbiomeBlendRadius:1\n");
+    }
+
+    #[test]
+    fn dynamic_fps_do_boost_e_json_valido_e_nao_sobrescreve() {
+        let v: serde_json::Value = serde_json::from_str(DYNAMIC_FPS).unwrap();
+        assert_eq!(v["states"]["unfocused"]["frame_rate_target"], 30);
+        assert_eq!(v["download_natives"], false);
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path().join("config/dynamic_fps.json");
+        configurar_se_faltar(&c, DYNAMIC_FPS).unwrap();
+        std::fs::write(&c, "meu").unwrap();
+        configurar_se_faltar(&c, DYNAMIC_FPS).unwrap();
+        assert_eq!(std::fs::read_to_string(&c).unwrap(), "meu");
+    }
+
+    #[test]
+    fn boost_por_versao() {
+        let a = |l: &'static str, v: &str| Alvo { pasta: PathBuf::new(), loader: l, versao: v.into() };
+        assert_eq!(mods_do_boost(&a("fabric", "1.21.1")).len(), 7);
+        assert_eq!(mods_do_boost(&a("forge", "1.8.9")), &["entityculling"]);
+        assert!(mods_do_boost(&a("forge", "1.12.2")).is_empty());
+        assert!(mods_do_boost(&a("vanilla", "1.21.1")).is_empty());
     }
 
     #[tokio::test]

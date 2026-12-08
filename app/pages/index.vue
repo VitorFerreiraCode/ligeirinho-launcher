@@ -4,7 +4,7 @@ import { noTauri } from '~/composables/useNucleo'
 import { carregarInstancias, rotuloLoader, useInstancias } from '~/composables/useInstancias'
 
 const lista = useInstancias()
-const instancias = computed(() => lista.value.map((i) => ({ id: i.id, versao: i.versao, loader: rotuloLoader(i.loader), desc: i.nome })))
+const instancias = computed(() => lista.value.map((i) => ({ id: i.id, versao: i.versao, loader: rotuloLoader(i.loader), desc: i.nome, icone: i.icone, dados: i.iconeDados })))
 const jogo = useJogo()
 const escolhida = ref(jogo.value.instancia ?? 'pvp-classico')
 const atual = computed(() => instancias.value.find((i) => i.id === escolhida.value) ?? instancias.value[0]!)
@@ -41,9 +41,12 @@ watch(() => jogo.value.fase, (f) => { if (f === 'falhou') logAberto.value = true
         v-for="i in instancias" :key="i.id" type="button" role="radio" :aria-checked="escolhida === i.id"
         class="versao" :class="{ ativa: escolhida === i.id }" :disabled="ocupado" @click="escolhida = i.id"
       >
-        <span class="titulo numero">{{ i.versao }}</span>
-        <span class="loader">{{ i.loader }}</span>
-        <span class="apagado desc">{{ i.desc }}</span>
+        <IconeInstancia :icone="i.icone" :dados="i.dados" :tamanho="44" />
+        <span class="textos">
+          <span class="titulo numero">{{ i.versao }}</span>
+          <span class="loader">{{ i.loader }}</span>
+          <span class="apagado desc">{{ i.desc }}</span>
+        </span>
       </button>
     </div>
     <div class="jogar">
@@ -86,9 +89,10 @@ watch(() => jogo.value.fase, (f) => { if (f === 'falhou') logAberto.value = true
 .topo h2 { margin: 0; font-size: 56px; line-height: 1; }
 .topo p { margin: 6px 0 0; font-size: 16px; }
 .versoes { display: flex; gap: 16px; flex-wrap: wrap; }
-.versao { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 200px; padding: 18px 22px; text-align: left; color: var(--texto); background: var(--menu); border: 2px solid var(--borda); }
+.versao { display: flex; align-items: center; gap: 14px; min-width: 200px; padding: 18px 22px; text-align: left; color: var(--texto); background: var(--menu); border: 2px solid var(--borda); }
 .versao.ativa { background: var(--superficie-2); border-color: var(--roxo); }
 .versao:disabled { cursor: default; opacity: 0.7; }
+.textos { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .numero { font-size: 30px; line-height: 1; }
 .loader { font-weight: 600; font-size: 14px; }
 .desc { font-size: 13px; }
