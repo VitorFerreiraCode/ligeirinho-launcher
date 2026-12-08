@@ -46,18 +46,36 @@ sobrescreve.
 
 ## Forge 1.8.9
 
-- EntityCulling (versão Forge da 1.8.9).
+- EntityCulling (versão Forge da 1.8.9), **só sem o Ligeirinho**: o mod do Ligeirinho já tem culling de
+  entidades e de baús/placas, e os dois juntos fariam o mesmo trabalho duas vezes. Com o Ligeirinho, o Boost
+  não instala mod nenhum e só ajusta o jogo e o Java (a tela explica).
 - `useVbo:true`: a geometria dos chunks fica na placa de vídeo. Imagem igual.
 - O resto do desempenho da 1.8.9 vem do próprio Ligeirinho Client (C6 no plano do mod).
 
 Outras versões Forge (1.7.10, 1.12.2) e Vanilla ainda não têm Boost; a tela não mostra o cartão.
+
+## Modpacks
+
+- **Mod repetido:** o Boost lê o id de dentro de cada jar ligado (`fabric.mod.json` ou `mcmod.info`). O que o
+  modpack já trouxe (por exemplo, o Sodium de um `.mrpack`, que fica fora do índice do launcher) não é
+  instalado de novo, nem religado, porque dois iguais fecham o jogo.
+- **Incompatíveis:** com OptiFabric, VulkanMod ou Canvas ligados o Boost não liga e diz qual mod desligar
+  (`INCOMPATIVEIS_FABRIC`).
+- **Estado:** guardado em `<instância>/boost-ligeirinho.json`; instâncias antigas sem o arquivo seguem a regra
+  de antes (o mod principal instalado e nenhum do Boost desligado).
+
+## Memória (qualquer instância, com ou sem Boost)
+
+`memoria_recomendada`: ¼ da RAM (entre 2 e 4 GB), ou mais para modpacks grandes (2 GB + 40 MB por mod ligado,
+até 8 GB), sem nunca passar da metade da RAM do PC. Ex.: PC de 16 GB → 4 GB sem mods, ~6 GB com 100 mods,
+8 GB com 150.
 
 ## Java (com o Boost ligado, qualquer loader)
 
 Validadas no Java 8 (`jre-legacy`, 1.8.9) e no Java 25 (`java-runtime-epsilon`, 26.x):
 
 ```
--Xms<memória escolhida>M          memória inicial = máxima: sem pausas para crescer o heap
+-Xms<memória>M                    memória inicial = máxima (só em PC com 8 GB ou mais)
 -XX:+UseG1GC                       coletor G1
 -XX:+ParallelRefProcEnabled        processa referências em paralelo
 -XX:MaxGCPauseMillis=50            meta de pausa curta (menos travadinhas)
@@ -83,3 +101,9 @@ Validadas no Java 8 (`jre-legacy`, 1.8.9) e no Java 25 (`java-runtime-epsilon`, 
 | FoamFix "anarchy" | Quebra mods |
 | Mudar distância de renderização, partículas, nuvens, sombras | Mexe no visual: decisão do jogador, não do Boost |
 | Flags Aikar completas / ZGC | Feitas para servidor ou dependem da versão do Java; o conjunto acima é o que funciona igual no 8 e no 25 |
+
+## Medições
+
+Bancada no repositório do client (`mod/ferramentas/bancada-fabric`, `LEIAME.md`): Fabric 26.3 em 7 cenas,
+com e sem o Boost. Em 08/12/2026, a média com Boost ficou acima em todas (de ~1,25× no voo por terreno novo
+a ~3,2× no Nether); o 1% low melhorou em todas menos com 200 mobs andando (empate). G1 e ZGC empataram.

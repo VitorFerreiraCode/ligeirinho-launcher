@@ -359,8 +359,9 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
           {{ detalhesBoost ? 'Esconder o que ele faz' : 'Ver o que ele faz' }}
         </button>
         <div v-if="detalhesBoost" class="detalhes">
-          <h3>Mods</h3>
-          <ul>
+          <p v-if="estado.aviso">{{ estado.aviso }}</p>
+          <h3 v-if="estado.mods.length">Mods</h3>
+          <ul v-if="estado.mods.length">
             <li v-for="m in estado.mods" :key="m"><strong>{{ MODS_BOOST[m]?.nome ?? m }}</strong>: {{ MODS_BOOST[m]?.faz }}</li>
           </ul>
           <h3>Opções do jogo</h3>
@@ -373,7 +374,8 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
           </ul>
           <h3>Java</h3>
           <ul>
-            <li><strong>Memória fixa</strong>: começa com toda a memória escolhida em Configurações, sem perder tempo crescendo durante o jogo.</li>
+            <li><strong>Memória fixa</strong>: em PCs com 8 GB ou mais, o jogo já começa com toda a memória dele, sem perder tempo crescendo durante a partida.</li>
+            <li><strong>Mods repetidos e incompatíveis</strong>: o que o modpack já trouxe não é instalado de novo, e o Boost avisa se houver um mod que não funciona com ele (como o OptiFabric).</li>
             <li><strong>Coletor G1 para jogo</strong>: pausas de no máximo 50 ms, mais espaço para objetos novos e reserva contra picos. Menos travadinhas.</li>
             <li><strong>Sem coletas forçadas</strong>: mods que pedem limpeza de memória no meio da partida são ignorados.</li>
           </ul>

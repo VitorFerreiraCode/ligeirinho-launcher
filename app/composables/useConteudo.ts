@@ -46,7 +46,7 @@ export const ABAS: { tipo: TipoConteudo | 'modpack'; rotulo: string }[] = [
 ]
 
 /** Estado do Boost de uma instância (`conteudo_boost_estado`). */
-export interface EstadoBoost { disponivel: boolean; ativo: boolean; mods: string[] }
+export interface EstadoBoost { disponivel: boolean; ativo: boolean; mods: string[]; aviso?: string | null }
 
 /** Nome e o que cada mod do Boost faz, para a lista "o que o Boost faz". */
 export const MODS_BOOST: Record<string, { nome: string; faz: string }> = {

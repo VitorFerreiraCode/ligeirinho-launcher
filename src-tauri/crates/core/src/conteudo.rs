@@ -27,14 +27,90 @@ pub const BOOST_FABRIC: [&str; 7] = ["sodium", "lithium", "ferrite-core", "immed
 /// Ligeirinho (C6) e da JVM.
 pub const BOOST_FORGE_189: [&str; 1] = ["entityculling"];
 
-/// Mods do Boost para esta instância (vazio = não há Boost para ela).
+/// Há Boost para esta instância (Fabric de qualquer versão e Forge 1.8.9).
+pub fn boost_disponivel(alvo: &Alvo) -> bool {
+    matches!((alvo.loader, alvo.versao.as_str()), ("fabric", _) | ("forge", "1.8.9"))
+}
+
+/// Mods que o Boost instala nesta instância. Na 1.8.9 com o Ligeirinho o EntityCulling fica de fora:
+/// o Ligeirinho já tem culling próprio, e os dois juntos fariam o mesmo trabalho duas vezes.
 pub fn mods_do_boost(alvo: &Alvo) -> &'static [&'static str] {
     match (alvo.loader, alvo.versao.as_str()) {
         ("fabric", _) => &BOOST_FABRIC,
+        ("forge", "1.8.9") if tem_ligeirinho(alvo) => &[],
         ("forge", "1.8.9") => &BOOST_FORGE_189,
         _ => &[],
     }
 }
+
+fn tem_ligeirinho(alvo: &Alvo) -> bool {
+    alvo.pasta_tipo(Tipo::Mod).join(MOD_LIGEIRINHO).is_file()
+}
+
+/// Id do mod dentro do jar (o mesmo que o loader usa para achar mod repetido) para cada mod do Boost.
+fn id_do_mod(slug: &str) -> &str {
+    match slug {
+        "ferrite-core" => "ferritecore",
+        "dynamic-fps" => "dynamic_fps",
+        outro => outro,
+    }
+}
+
+/// Mods que não funcionam junto com os do Boost (id → nome para a mensagem). O Boost não liga com eles.
+const INCOMPATIVEIS_FABRIC: [(&str, &str); 3] = [
+    ("optifabric", "OptiFabric (OptiFine no Fabric)"),
+    ("vulkanmod", "VulkanMod"),
+    ("canvas", "Canvas"),
+];
+
+/// Ids dos mods ligados na pasta `mods/` (de dentro de cada jar), para achar o que o modpack já trouxe.
+fn ids_ligados(alvo: &Alvo) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    let Ok(entradas) = std::fs::read_dir(alvo.pasta_tipo(Tipo::Mod)) else { return ids };
+    for e in entradas.flatten() {
+        let caminho = e.path();
+        let ligado = caminho.extension().is_some_and(|x| x.eq_ignore_ascii_case("jar"));
+        if ligado && let Some(id) = id_do_jar(&caminho) {
+            ids.insert(id);
+        }
+    }
+    ids
+}
+
+/// `id` do `fabric.mod.json` ou `modid` do `mcmod.info`.
+fn id_do_jar(caminho: &Path) -> Option<String> {
+    let arquivo = std::fs::File::open(caminho).ok()?;
+    let mut zip = zip::ZipArchive::new(arquivo).ok()?;
+    let mut ler = |nome: &str| -> Option<serde_json::Value> {
+        let mut entrada = zip.by_name(nome).ok()?;
+        let mut texto = String::new();
+        entrada.read_to_string(&mut texto).ok()?;
+        serde_json::from_str(&texto).ok()
+    };
+    if let Some(v) = ler("fabric.mod.json") {
+        return v.get("id").and_then(|x| x.as_str()).map(str::to_string);
+    }
+    let v = ler("mcmod.info")?;
+    let primeiro = v.as_array().and_then(|l| l.first().cloned()).or_else(|| v.get("modList").and_then(|l| l.as_array()).and_then(|l| l.first().cloned()))?;
+    primeiro.get("modid").and_then(|x| x.as_str()).map(str::to_string)
+}
+
+/// Memória do jogo: ¼ da RAM (2 a 4 GB) e mais para modpacks grandes (cerca de 40 MB por mod, até
+/// 8 GB), sem nunca passar da metade da RAM do PC.
+pub fn memoria_recomendada(total_mb: u64, mods_ligados: usize) -> u32 {
+    let base = (total_mb / 4).clamp(2048, 4096);
+    let por_mods = (2048 + mods_ligados as u64 * 40).min(8192);
+    let teto = (total_mb / 2).max(2048);
+    base.max(por_mods).min(teto) as u32
+}
+
+/// Quantos mods estão ligados na instância (para a memória).
+pub fn quantos_mods_ligados(alvo: &Alvo) -> usize {
+    listar(alvo, Tipo::Mod).map(|l| l.iter().filter(|i| i.ativo).count()).unwrap_or(0)
+}
+
+/// Arquivo que guarda se o Boost está ligado (na 1.8.9 com o Ligeirinho ele não tem mod próprio).
+const MARCA_BOOST: &str = "boost-ligeirinho.json";
 
 /// Opções do jogo que o Boost ajusta: invisíveis ou quase.
 fn opcoes_do_boost(alvo: &Alvo) -> &'static [(&'static str, &'static str)] {
@@ -576,9 +652,20 @@ fn rotulo_loader(loader: &str) -> &'static str {
 /// Desligar só desativa os mods (os arquivos ficam, para religar sem baixar de novo).
 /// Devolve os mods que não existem para esta versão (o Boost liga sem eles).
 pub async fn boost(http: &reqwest::Client, alvo: &Alvo, ligar: bool) -> Resultado<Vec<String>> {
-    let mods = mods_do_boost(alvo);
-    if mods.is_empty() {
+    if !boost_disponivel(alvo) {
         return Err(Erro::Validacao(format!("Ainda não há Boost para {} {}.", alvo.versao, rotulo_loader(alvo.loader))));
+    }
+    let mods = mods_do_boost(alvo);
+    let ligados = ids_ligados(alvo);
+    if ligar && alvo.loader == "fabric" {
+        let ruins: Vec<&str> = INCOMPATIVEIS_FABRIC.iter().filter(|(id, _)| ligados.contains(*id)).map(|(_, nome)| *nome).collect();
+        if !ruins.is_empty() {
+            return Err(Erro::Validacao(format!(
+                "O Boost não liga com {} instalado: não funciona junto com o Sodium. Desligue {} e tente de novo.",
+                ruins.join(", "),
+                if ruins.len() > 1 { "esses mods" } else { "esse mod" }
+            )));
+        }
     }
     let trava = TRAVA.lock().await;
     let indice = ler_indice(&alvo.pasta);
@@ -586,6 +673,10 @@ pub async fn boost(http: &reqwest::Client, alvo: &Alvo, ligar: bool) -> Resultad
     let do_boost: Vec<String> = indice.arquivos.iter().filter(|(_, o)| mods.contains(&o.slug.as_str())).map(|(n, _)| n.clone()).collect();
     for nome in &do_boost {
         let (de, para) = if ligar { (format!("{nome}{DESATIVADO}"), nome.clone()) } else { (nome.clone(), format!("{nome}{DESATIVADO}")) };
+        // Religar a cópia do Boost quando o modpack já tem o mesmo mod ligado daria dois iguais.
+        if ligar && id_do_jar(&pasta.join(&de)).is_some_and(|id| ligados.contains(&id)) {
+            continue;
+        }
         if pasta.join(&de).is_file() {
             std::fs::rename(pasta.join(&de), pasta.join(&para)).map_err(|e| erro_em_uso(&pasta.join(&de), e))?;
         }
@@ -594,7 +685,10 @@ pub async fn boost(http: &reqwest::Client, alvo: &Alvo, ligar: bool) -> Resultad
     let mut faltando = Vec::new();
     if ligar {
         let tem: HashSet<String> = indice.arquivos.values().map(|o| o.slug.clone()).collect();
-        for slug in mods.iter().filter(|s| !tem.contains(**s)) {
+        // Mod que o modpack já trouxe (arquivo fora do índice) não é instalado de novo: dois iguais fecham o jogo.
+        let do_indice: HashSet<String> = do_boost.iter().filter_map(|n| id_do_jar(&pasta.join(n))).collect();
+        let ja_no_modpack = |s: &str| ligados.contains(id_do_mod(s)) && !do_indice.contains(id_do_mod(s));
+        for slug in mods.iter().filter(|s| !tem.contains(**s) && !ja_no_modpack(s)) {
             match instalar(http, alvo, Tipo::Mod, slug).await {
                 Ok(_) => {}
                 Err(Erro::Validacao(_)) => faltando.push(slug.to_string()),
@@ -606,12 +700,22 @@ pub async fn boost(http: &reqwest::Client, alvo: &Alvo, ligar: bool) -> Resultad
             configurar_se_faltar(&alvo.pasta.join("config").join("dynamic_fps.json"), DYNAMIC_FPS)?;
         }
     }
+    let marca = alvo.pasta.join(MARCA_BOOST);
+    std::fs::write(&marca, format!("{{ \"ligado\": {ligar} }}\n")).map_err(|e| Erro::io(&marca, e))?;
     Ok(faltando)
 }
 
 /// Boost ligado = o mod principal dele (o primeiro da lista) está instalado e nenhum mod do Boost
 /// está desligado. Mods que não existem para a versão não contam.
 pub fn boost_ativo(alvo: &Alvo) -> bool {
+    if let Some(ligado) = std::fs::read(alvo.pasta.join(MARCA_BOOST))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|v| v.get("ligado").and_then(|x| x.as_bool()))
+    {
+        return ligado && boost_disponivel(alvo);
+    }
+    // Instâncias de antes da marca: ligado = o mod principal está lá e nenhum do Boost desligado.
     let mods = mods_do_boost(alvo);
     let Some(principal) = mods.first() else { return false };
     let indice = ler_indice(&alvo.pasta);
@@ -764,6 +868,75 @@ mod testes {
         std::fs::write(&c, "meu").unwrap();
         configurar_se_faltar(&c, DYNAMIC_FPS).unwrap();
         assert_eq!(std::fs::read_to_string(&c).unwrap(), "meu");
+    }
+
+    /// Jar de mentira com o `fabric.mod.json` (ou `mcmod.info`) de um mod.
+    fn jar_falso(caminho: &Path, arquivo: &str, json: &str) {
+        let f = std::fs::File::create(caminho).unwrap();
+        let mut z = zip::ZipWriter::new(f);
+        z.start_file(arquivo, zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut z, json.as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+
+    #[test]
+    fn acha_os_ids_dos_mods_ligados() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = alvo(dir.path(), "fabric");
+        let mods = dir.path().join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        jar_falso(&mods.join("sodium-do-modpack.jar"), "fabric.mod.json", r#"{"id":"sodium","name":"Sodium"}"#);
+        jar_falso(&mods.join("lithium.jar.disabled"), "fabric.mod.json", r#"{"id":"lithium"}"#);
+        jar_falso(&mods.join("velho.jar"), "mcmod.info", r#"[{"modid":"entityculling","name":"EntityCulling"}]"#);
+        let ids = ids_ligados(&a);
+        assert!(ids.contains("sodium") && ids.contains("entityculling"));
+        assert!(!ids.contains("lithium"), "desligado não conta");
+        assert_eq!(id_do_mod("ferrite-core"), "ferritecore");
+        assert_eq!(id_do_mod("dynamic-fps"), "dynamic_fps");
+    }
+
+    #[tokio::test]
+    async fn boost_recusa_mod_incompativel() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = alvo(dir.path(), "fabric");
+        let mods = dir.path().join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        jar_falso(&mods.join("optifabric.jar"), "fabric.mod.json", r#"{"id":"optifabric"}"#);
+        let e = boost(&reqwest::Client::new(), &a, true).await.unwrap_err();
+        assert!(e.to_string().contains("OptiFabric"), "{e}");
+        assert!(!boost_ativo(&a));
+    }
+
+    #[tokio::test]
+    async fn boost_na_1_8_9_com_ligeirinho_nao_instala_entityculling() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = Alvo { pasta: dir.path().to_path_buf(), loader: "forge", versao: "1.8.9".into() };
+        assert_eq!(mods_do_boost(&a), &["entityculling"]);
+        std::fs::create_dir_all(dir.path().join("mods")).unwrap();
+        std::fs::write(dir.path().join("mods/ligeirinho.jar"), b"x").unwrap();
+        assert!(mods_do_boost(&a).is_empty());
+        assert!(boost_disponivel(&a));
+        // Sem mod para baixar: liga sem rede.
+        assert!(boost(&reqwest::Client::new(), &a, true).await.unwrap().is_empty());
+        assert!(boost_ativo(&a));
+        assert!(std::fs::read_to_string(dir.path().join("options.txt")).unwrap().contains("useVbo:true"));
+        boost(&reqwest::Client::new(), &a, false).await.unwrap();
+        assert!(!boost_ativo(&a));
+    }
+
+    #[test]
+    fn memoria_cresce_com_o_modpack() {
+        // PC de 16 GB: 4 GB sem mods; modpack de 150 mods ganha 8 GB.
+        assert_eq!(memoria_recomendada(16_000, 0), 4000);
+        assert_eq!(memoria_recomendada(16_000, 30), 4000);
+        assert_eq!(memoria_recomendada(16_000, 100), 6048);
+        assert_eq!(memoria_recomendada(16_000, 150), 8000);
+        assert_eq!(memoria_recomendada(32_000, 300), 8192);
+        // PC de 8 GB: nunca passa da metade.
+        assert_eq!(memoria_recomendada(8_000, 200), 4000);
+        // PC de 4 GB: mínimo de 2 GB.
+        assert_eq!(memoria_recomendada(4_000, 0), 2048);
+        assert_eq!(memoria_recomendada(4_000, 100), 2048);
     }
 
     #[test]

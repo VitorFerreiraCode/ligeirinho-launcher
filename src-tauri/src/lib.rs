@@ -141,15 +141,21 @@ async fn rodar(app: &AppHandle, loader: Loader, versao: &str, pasta: &str, sessa
     let preparada = iniciar::preparar(&http, &pastas, &id, progresso.clone()).await.map_err(|e| e.to_string())?;
     progresso(Etapa::Iniciando);
 
-    let memoria = (system::memoria_total_mb() / 4).clamp(2048, 4096) as u32;
+    // Memória pelo tamanho do modpack (mais mods, mais memória), sem passar da metade da RAM.
+    let total = system::memoria_total_mb();
+    let instancia = alvo(pasta).ok();
+    let memoria = conteudo::memoria_recomendada(total, instancia.as_ref().map(conteudo::quantos_mods_ligados).unwrap_or(0));
     let mut jvm_extra = Vec::new();
     // Boost ligado: G1 ajustado para cliente (menos travadinhas de coleta de lixo).
-    if let Ok(a) = alvo(pasta)
-        && conteudo::boost_ativo(&a)
+    if let Some(a) = &instancia
+        && conteudo::boost_ativo(a)
     {
         jvm_extra.extend(conteudo::JVM_BOOST.iter().map(|f| f.to_string()));
         // Memória inicial = máxima: o Java não perde tempo crescendo a memória durante o jogo.
-        jvm_extra.push(format!("-Xms{memoria}M"));
+        // Só em PC com 8 GB ou mais: com pouca RAM, separar tudo de uma vez tira memória do sistema.
+        if total >= 8192 {
+            jvm_extra.push(format!("-Xms{memoria}M"));
+        }
     }
     #[cfg(debug_assertions)]
     if pasta == "pvp-classico" {
@@ -365,7 +371,9 @@ async fn conteudo_boost(instancia: String, ligar: bool) -> Result<Vec<String>, S
 fn conteudo_boost_estado(instancia: String) -> Result<serde_json::Value, String> {
     let a = alvo(&instancia)?;
     let mods = conteudo::mods_do_boost(&a);
-    Ok(serde_json::json!({ "disponivel": !mods.is_empty(), "ativo": conteudo::boost_ativo(&a), "mods": mods }))
+    // 1.8.9 com o Ligeirinho: o Boost não instala mods (o culling já vem no Ligeirinho), só ajusta o jogo e o Java.
+    let aviso = (a.loader == "forge" && mods.is_empty()).then_some("O Ligeirinho já faz o culling de entidades e de baús; o Boost só ajusta o jogo e o Java.");
+    Ok(serde_json::json!({ "disponivel": conteudo::boost_disponivel(&a), "ativo": conteudo::boost_ativo(&a), "mods": mods, "aviso": aviso }))
 }
 
 /// Abre a pasta do tipo no gerenciador de arquivos (cria se não existir).
