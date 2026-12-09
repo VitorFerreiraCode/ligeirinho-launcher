@@ -77,3 +77,11 @@ Não há contas offline nem modo pirata em builds distribuídos. Jogar sem inter
 
 ## 0019 — Grátis e premium (07/12/2026)
 O launcher e todas as funções do mod (HUD, PvP, utilidades, desempenho) são grátis para sempre. O premium é só visual, nuvem e conveniência: assinatura **Ligeirinho+** e loja de cosméticos avulsos, pagos com Pix ou cartão. Há coleções grátis e itens de eventos grátis. Sem moedas virtuais e sem caixas de sorte. Os detalhes comerciais ficam no repositório privado do client.
+
+## 0020 — Client obrigatório, atualização automática e Railway (09/12/2026)
+Escolhas do Vitor: a nuvem vai para o Railway (troca o Cloudflare da decisão 0005); o mod é baixado pelo launcher por código, em segundo plano e de forma obrigatória; os instaladores ficam nos releases do GitHub.
+- **Ligeirinho Client:** `crates/core/src/client_mod.rs`. Ao abrir o launcher e no JOGAR do PvP clássico, lê o manifesto da API (`LIGEIRINHO_API_URL`), baixa o jar do canal (`LIGEIRINHO_CANAL`, padrão `alpha`), confere o SHA-256 e copia para `mods/ligeirinho.jar`, apagando outros jars do Ligeirinho. Sem internet, usa o último jar conferido.
+- **Atualização do launcher:** plugin updater do Tauri, assinado (chave pública no `tauri.conf.json`; a privada fica fora do repositório e no segredo `TAURI_SIGNING_PRIVATE_KEY`). O aviso aparece no topo do launcher; os comandos ficam no núcleo, sem dar permissão de plugin ao webview.
+- **Release:** `.github/workflows/release.yml`, tag `v*` → rascunho de release com Windows, Linux (AppImage e .deb) e macOS (Intel e Apple Silicon) e o `latest.json`. Não marca pré-release, porque o updater lê `/releases/latest`.
+- **Configurações:** memória (automática ou fixa), resolução, tela cheia, o que fazer quando o jogo abre (manter, minimizar, esconder) e argumentos do Java (`<dados>/config.json`, `crates/core/src/config.rs`).
+- Plano da nuvem no repositório privado (`client/docs/nuvem.md`).

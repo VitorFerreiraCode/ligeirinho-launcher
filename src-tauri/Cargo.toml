@@ -31,6 +31,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["sync", "time"] }
 open = "5"
 dirs = "6"
+tauri-plugin-updater = "2"
 
 [profile.release]
 codegen-units = 16

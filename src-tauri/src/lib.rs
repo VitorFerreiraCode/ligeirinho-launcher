@@ -3,6 +3,8 @@
 
 use std::sync::{Arc, Mutex};
 
+use ligeirinho_core::client_mod;
+use ligeirinho_core::config::{self, Config};
 use ligeirinho_core::contas::{CodigoDispositivo, Conta, Contas};
 use ligeirinho_core::conteudo::{self, Alvo, Instalado, Pagina};
 use ligeirinho_core::instancias::{self, Instancia};
@@ -15,7 +17,7 @@ use ligeirinho_core::paths::{self, Pastas};
 use ligeirinho_core::sessao::Sessao;
 use ligeirinho_core::{net, system};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::oneshot;
 
 #[derive(Serialize)]
@@ -61,6 +63,118 @@ enum EstadoJogo {
     Falhou { mensagem: String },
 }
 
+// --- Ligeirinho Client (mod fechado, obrigatório na instância PvP) -------
+
+/// Instância que leva o Ligeirinho Client.
+const INSTANCIA_PVP: &str = "pvp-classico";
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase", tag = "fase")]
+enum EstadoClient {
+    Verificando,
+    Baixando { feitos: u64, total: Option<u64> },
+    Pronto { versao: String, offline: bool, atualizou: bool },
+    Erro { mensagem: String },
+}
+
+/// Um download por vez; o último estado fica guardado para a tela que abrir depois.
+#[derive(Default)]
+struct ClientMod {
+    trava: tokio::sync::Mutex<()>,
+    estado: Mutex<Option<EstadoClient>>,
+}
+
+/// Em desenvolvimento, o PvP clássico usa o mod compilado em client/ (a menos que
+/// LIGEIRINHO_MOD_REMOTO=1 peça o fluxo de verdade, pela API).
+fn usa_mod_local() -> bool {
+    cfg!(debug_assertions) && std::env::var("LIGEIRINHO_MOD_REMOTO").is_err()
+}
+
+/// Garante o jar do canal no cache (baixa em segundo plano se preciso) e avisa a tela.
+async fn garantir_client(app: &AppHandle, client: &ClientMod) -> Result<client_mod::Pronto, String> {
+    let _vez = client.trava.lock().await;
+    let avisar = |e: EstadoClient| {
+        *client.estado.lock().unwrap() = Some(e.clone());
+        let _ = app.emit("client-estado", e);
+    };
+    avisar(EstadoClient::Verificando);
+    let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
+    let emissor = app.clone();
+    let ao_baixar: client_mod::AoBaixar = Arc::new(move |feitos, total| {
+        let _ = emissor.emit("client-estado", EstadoClient::Baixando { feitos, total });
+    });
+    match client_mod::garantir(&net::cliente(), &pastas, client_mod::API, client_mod::CANAL, Some(ao_baixar)).await {
+        Ok(p) => {
+            avisar(EstadoClient::Pronto { versao: p.versao.clone(), offline: p.offline, atualizou: p.atualizou });
+            Ok(p)
+        }
+        Err(e) => {
+            let mensagem = e.to_string();
+            avisar(EstadoClient::Erro { mensagem: mensagem.clone() });
+            Err(mensagem)
+        }
+    }
+}
+
+#[tauri::command]
+fn client_estado(client: State<'_, Arc<ClientMod>>) -> Option<EstadoClient> {
+    if usa_mod_local() {
+        return Some(EstadoClient::Pronto { versao: "dev (local)".into(), offline: false, atualizou: false });
+    }
+    client.estado.lock().unwrap().clone()
+}
+
+#[tauri::command]
+async fn client_verificar(app: AppHandle, client: State<'_, Arc<ClientMod>>) -> Result<(), String> {
+    if usa_mod_local() {
+        return Ok(());
+    }
+    garantir_client(&app, &client).await.map(|_| ())
+}
+
+// --- Atualização do próprio launcher (GitHub Releases, assinada) --------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Atualizacao {
+    versao: String,
+    notas: Option<String>,
+}
+
+#[tauri::command]
+async fn atualizacao_verificar(app: AppHandle) -> Result<Option<Atualizacao>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    // Em desenvolvimento não há release para comparar.
+    if cfg!(debug_assertions) {
+        return Ok(None);
+    }
+    let achada = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    Ok(achada.map(|u| Atualizacao { versao: u.version, notas: u.body }))
+}
+
+#[tauri::command]
+async fn atualizacao_instalar(app: AppHandle, jogo: State<'_, Arc<Jogo>>) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+    if jogo.fechar.lock().unwrap().is_some() {
+        return Err("Feche o jogo antes de atualizar o launcher.".into());
+    }
+    let Some(u) = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    let emissor = app.clone();
+    let mut feitos = 0u64;
+    u.download_and_install(
+        move |pedaco, total| {
+            feitos += pedaco as u64;
+            let _ = emissor.emit("atualizacao-progresso", (feitos, total));
+        },
+        || {},
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    app.restart();
+}
+
 /// Loader, versão e id (= pasta) de uma instância, pronta ou criada pelo jogador.
 fn instancia(id: &str) -> Option<(Loader, String, String)> {
     let pastas = Pastas::padrao().ok()?;
@@ -90,11 +204,11 @@ async fn sessao_atual(contas: &Contas) -> Result<Sessao, String> {
 }
 
 #[tauri::command]
-fn jogar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, contas: State<'_, Arc<Contas>>, id: String) -> Result<(), String> {
-    comecar(app, jogo.inner().clone(), contas.inner().clone(), &id)
+fn jogar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, contas: State<'_, Arc<Contas>>, client: State<'_, Arc<ClientMod>>, id: String) -> Result<(), String> {
+    comecar(app, jogo.inner().clone(), contas.inner().clone(), client.inner().clone(), &id)
 }
 
-fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, id: &str) -> Result<(), String> {
+fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<ClientMod>, id: &str) -> Result<(), String> {
     let (loader, versao, pasta) = instancia(id).ok_or("instância desconhecida")?;
     let (tx, rx) = oneshot::channel();
     {
@@ -110,7 +224,7 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, id: &str) -> Re
         };
         estado(EstadoJogo::Preparando);
         let resultado = match sessao_atual(&contas).await {
-            Ok(sessao) => rodar(&app, loader, &versao, &pasta, &sessao, rx).await,
+            Ok(sessao) => rodar(&app, &client, loader, &versao, &pasta, &sessao, rx).await,
             Err(e) => Err(e),
         };
         jogo.fechar.lock().unwrap().take();
@@ -122,7 +236,15 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, id: &str) -> Re
     Ok(())
 }
 
-async fn rodar(app: &AppHandle, loader: Loader, versao: &str, pasta: &str, sessao: &Sessao, fechar: oneshot::Receiver<()>) -> Result<Option<i32>, String> {
+async fn rodar(
+    app: &AppHandle,
+    client: &ClientMod,
+    loader: Loader,
+    versao: &str,
+    pasta: &str,
+    sessao: &Sessao,
+    fechar: oneshot::Receiver<()>,
+) -> Result<Option<i32>, String> {
     let http = net::cliente();
     let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
     let emissor = app.clone();
@@ -141,11 +263,15 @@ async fn rodar(app: &AppHandle, loader: Loader, versao: &str, pasta: &str, sessa
     let preparada = iniciar::preparar(&http, &pastas, &id, progresso.clone()).await.map_err(|e| e.to_string())?;
     progresso(Etapa::Iniciando);
 
-    // Memória pelo tamanho do modpack (mais mods, mais memória), sem passar da metade da RAM.
+    // Memória pelo tamanho do modpack (mais mods, mais memória), sem passar da metade da RAM,
+    // a menos que o jogador tenha escolhido um valor nas Configurações.
     let total = system::memoria_total_mb();
+    let cfg = config::ler(&pastas, total);
     let instancia = alvo(pasta).ok();
-    let memoria = conteudo::memoria_recomendada(total, instancia.as_ref().map(conteudo::quantos_mods_ligados).unwrap_or(0));
-    let mut jvm_extra = Vec::new();
+    let memoria = cfg
+        .memoria_mb
+        .unwrap_or_else(|| conteudo::memoria_recomendada(total, instancia.as_ref().map(conteudo::quantos_mods_ligados).unwrap_or(0)));
+    let mut jvm_extra = cfg.argumentos_jvm();
     // Boost ligado: G1 ajustado para cliente (menos travadinhas de coleta de lixo).
     if let Some(a) = &instancia
         && conteudo::boost_ativo(a)
@@ -157,15 +283,34 @@ async fn rodar(app: &AppHandle, loader: Loader, versao: &str, pasta: &str, sessa
             jvm_extra.push(format!("-Xms{memoria}M"));
         }
     }
-    #[cfg(debug_assertions)]
-    if pasta == "pvp-classico" {
-        let _ = app.emit("jogo-log", dev_local::instalar_mod(&pastas.instancia(pasta)));
-        jvm_extra.push(format!("-Dligeirinho.api={}", dev_local::API));
+    if pasta == INSTANCIA_PVP {
+        jvm_extra.push(format!("-Dligeirinho.canal={}", client_mod::CANAL));
+        if usa_mod_local() {
+            #[cfg(debug_assertions)]
+            {
+                let _ = app.emit("jogo-log", dev_local::instalar_mod(&pastas.instancia(pasta)));
+                jvm_extra.push(format!("-Dligeirinho.api={}", dev_local::API));
+            }
+        } else {
+            // Obrigatório: sem o client conferido, a instância PvP não abre.
+            let pronto = garantir_client(app, client).await?;
+            client_mod::instalar(&pronto, &pastas.instancia(pasta)).map_err(|e| e.to_string())?;
+            let origem = if pronto.offline { " (sem internet, última versão baixada)" } else { "" };
+            let _ = app.emit("jogo-log", format!("[Ligeirinho] client {}{origem}", pronto.versao));
+        }
+        #[cfg(debug_assertions)]
         if sessao.tipo != "msa" {
             jvm_extra.push("-Dligeirinho.loginDev=true".into());
         }
     }
-    let op = Opcoes { memoria_mb: memoria, pasta_jogo: pastas.instancia(pasta), largura: Some(1280), altura: Some(720), jvm_extra };
+    let op = Opcoes {
+        memoria_mb: memoria,
+        pasta_jogo: pastas.instancia(pasta),
+        largura: Some(cfg.largura),
+        altura: Some(cfg.altura),
+        jvm_extra,
+        tela_cheia: cfg.tela_cheia,
+    };
     let conversor = Arc::new(Mutex::new(Conversor::default()));
     let emissor = app.clone();
     let mut filho = iniciar::iniciar(
@@ -181,13 +326,55 @@ async fn rodar(app: &AppHandle, loader: Loader, versao: &str, pasta: &str, sessa
     )
     .map_err(|e| e.to_string())?;
     let _ = app.emit("jogo-estado", EstadoJogo::Rodando);
-    tokio::select! {
+    let janela = app.get_webview_window("main");
+    if let Some(j) = &janela {
+        match cfg.ao_jogar.as_str() {
+            "minimizar" => drop(j.minimize()),
+            "esconder" => drop(j.hide()),
+            _ => {}
+        }
+    }
+    let resultado = tokio::select! {
         status = filho.wait() => Ok(status.map_err(|e| e.to_string())?.code()),
         _ = fechar => {
             let _ = filho.kill().await;
             Ok(None)
         }
+    };
+    // O jogo fechou: o launcher volta para a frente.
+    if let Some(j) = &janela
+        && cfg.ao_jogar != "manter"
+    {
+        let _ = j.show();
+        let _ = j.unminimize();
+        let _ = j.set_focus();
     }
+    resultado
+}
+
+// --- Configurações ------------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigTela {
+    config: Config,
+    memoria_total_mb: u64,
+    memoria_automatica_mb: u32,
+}
+
+#[tauri::command]
+fn config_ler() -> Result<ConfigTela, String> {
+    let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
+    let total = system::memoria_total_mb();
+    Ok(ConfigTela { config: config::ler(&pastas, total), memoria_total_mb: total, memoria_automatica_mb: conteudo::memoria_recomendada(total, 0) })
+}
+
+#[tauri::command]
+fn config_gravar(config: Config) -> Result<Config, String> {
+    let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
+    let c = config.normalizar(system::memoria_total_mb());
+    config::gravar(&pastas, &c).map_err(|e| e.to_string())?;
+    Ok(c)
 }
 
 #[tauri::command]
@@ -488,28 +675,45 @@ pub fn run() {
     let pastas = Pastas::padrao().expect("pasta de dados do sistema");
     let contas = Arc::new(Contas::new(pastas, net::cliente()));
     let cosmeticos = Arc::new(Cosmeticos::new(cosmeticos::API_URL, net::cliente()));
+    let client = Arc::new(ClientMod::default());
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(jogo.clone())
+        .manage(client.clone())
         .manage(contas.clone())
         .manage(cosmeticos)
         .setup(move |app| {
+            // Baixa ou confere o Ligeirinho Client logo ao abrir, em segundo plano.
+            if !usa_mod_local() {
+                let handle = app.handle().clone();
+                let c = client.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = garantir_client(&handle, &c).await;
+                });
+            }
             // Só em desenvolvimento: LIGEIRINHO_AUTOJOGAR=pvp-classico inicia o jogo sozinho (teste sem clicar).
             #[cfg(debug_assertions)]
             if let Ok(id) = std::env::var("LIGEIRINHO_AUTOJOGAR") {
                 let app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-                    if let Err(e) = comecar(app, jogo, contas, &id) {
+                    if let Err(e) = comecar(app, jogo, contas, client, &id) {
                         eprintln!("autojogar: {e}");
                     }
                 });
             }
             #[cfg(not(debug_assertions))]
-            let _ = (app, jogo, contas);
+            let _ = (jogo, contas);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             info_app,
+            client_estado,
+            client_verificar,
+            atualizacao_verificar,
+            atualizacao_instalar,
+            config_ler,
+            config_gravar,
             jogar,
             fechar_jogo,
             listar_contas,

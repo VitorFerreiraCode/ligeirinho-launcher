@@ -1,0 +1,104 @@
+//! Configurações gerais do launcher (`<dados>/config.json`). Valem para todas as instâncias.
+
+use serde::{Deserialize, Serialize};
+
+use crate::paths::Pastas;
+use crate::{Erro, Resultado};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Config {
+    /// None = automático (pelo tamanho do modpack e pela RAM do PC).
+    pub memoria_mb: Option<u32>,
+    pub largura: u32,
+    pub altura: u32,
+    pub tela_cheia: bool,
+    /// Argumentos extras do Java, separados por espaço.
+    pub jvm_extra: String,
+    /// O que o launcher faz quando o jogo abre: "manter", "minimizar" ou "esconder" (volta quando o jogo fecha).
+    pub ao_jogar: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { memoria_mb: None, largura: 1280, altura: 720, tela_cheia: false, jvm_extra: String::new(), ao_jogar: "manter".into() }
+    }
+}
+
+/// Argumentos que o launcher já controla ou que abrem brecha: ficam de fora.
+const PROIBIDOS: [&str; 6] = ["-Xmx", "-Xms", "-Djava.library.path", "-cp", "-classpath", "-javaagent"];
+
+impl Config {
+    /// Corrige valores fora do lugar (arquivo editado à mão).
+    pub fn normalizar(mut self, memoria_total_mb: u64) -> Self {
+        let teto = (memoria_total_mb.saturating_sub(1024)).max(1024) as u32;
+        self.memoria_mb = self.memoria_mb.map(|m| m.clamp(1024, teto));
+        self.largura = self.largura.clamp(640, 7680);
+        self.altura = self.altura.clamp(480, 4320);
+        if !matches!(self.ao_jogar.as_str(), "manter" | "minimizar" | "esconder") {
+            self.ao_jogar = "manter".into();
+        }
+        self.jvm_extra = self.jvm_extra.chars().take(2000).collect();
+        self
+    }
+
+    /// Argumentos extras válidos (os proibidos são ignorados).
+    pub fn argumentos_jvm(&self) -> Vec<String> {
+        self.jvm_extra
+            .split_whitespace()
+            .filter(|a| a.starts_with('-') && !PROIBIDOS.iter().any(|p| a.starts_with(p)))
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+fn caminho(pastas: &Pastas) -> std::path::PathBuf {
+    pastas.raiz.join("config.json")
+}
+
+pub fn ler(pastas: &Pastas, memoria_total_mb: u64) -> Config {
+    std::fs::read_to_string(caminho(pastas))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Config>(&t).ok())
+        .unwrap_or_default()
+        .normalizar(memoria_total_mb)
+}
+
+pub fn gravar(pastas: &Pastas, c: &Config) -> Resultado<()> {
+    let destino = caminho(pastas);
+    let temp = destino.with_extension("tmp");
+    std::fs::write(&temp, serde_json::to_vec_pretty(c).unwrap_or_default()).map_err(|e| Erro::io(&temp, e))?;
+    std::fs::rename(&temp, &destino).map_err(|e| Erro::io(&destino, e))
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn normaliza_e_filtra() {
+        let c = Config {
+            memoria_mb: Some(999_999),
+            largura: 10,
+            altura: 10,
+            ao_jogar: "explodir".into(),
+            jvm_extra: "-XX:+UseG1GC -Xmx64G -javaagent:x.jar lixo -Dfoo=1".into(),
+            ..Default::default()
+        }
+        .normalizar(8192);
+        assert_eq!(c.memoria_mb, Some(7168));
+        assert_eq!((c.largura, c.altura), (640, 480));
+        assert_eq!(c.ao_jogar, "manter");
+        assert_eq!(c.argumentos_jvm(), vec!["-XX:+UseG1GC", "-Dfoo=1"]);
+    }
+
+    #[test]
+    fn grava_e_le() {
+        let d = tempfile::tempdir().unwrap();
+        let p = Pastas::em(d.path());
+        assert_eq!(ler(&p, 8192), Config::default());
+        let c = Config { memoria_mb: Some(4096), tela_cheia: true, ..Default::default() };
+        gravar(&p, &c).unwrap();
+        assert_eq!(ler(&p, 8192), c);
+    }
+}

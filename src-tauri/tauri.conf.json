@@ -47,12 +47,35 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["appimage", "deb", "nsis", "dmg"],
+    "targets": [
+      "appimage",
+      "deb",
+      "nsis",
+      "dmg"
+    ],
     "category": "Game",
     "shortDescription": "Launcher de Minecraft: Java Edition",
     "longDescription": "Launcher de Minecraft: Java Edition para Linux, Windows e macOS, com client próprio. Não é um produto oficial do Minecraft.",
     "homepage": "https://github.com/VitorFerreiraCode/ligeirinho-launcher",
     "license": "GPL-3.0-only",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlGRUQyQTAxODBEQzM1REIKUldUYk5keUFBU3J0bjlQcXBNT1ZocU9MWEJ0T2ZCQUFmbDllV216M0RQRmR3cTJFM0NRUDMwNXkK",
+      "endpoints": [
+        "https://github.com/VitorFerreiraCode/ligeirinho-launcher/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

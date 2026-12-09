@@ -2,6 +2,7 @@
   <div class="janela">
     <MenuLateral />
     <main class="conteudo">
+      <AvisoAtualizacao />
       <NuxtPage />
     </main>
   </div>

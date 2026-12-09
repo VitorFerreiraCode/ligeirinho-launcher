@@ -2,6 +2,10 @@
 import { fecharJogo, jogar, porcentagem, textoEtapa, useJogo } from '~/composables/useJogo'
 import { noTauri } from '~/composables/useNucleo'
 import { carregarInstancias, rotuloLoader, useInstancias } from '~/composables/useInstancias'
+import { textoClient, useClient, verificarClient } from '~/composables/useClient'
+
+const client = useClient()
+const ehPvp = computed(() => escolhida.value === 'pvp-classico')
 
 const lista = useInstancias()
 const instancias = computed(() => lista.value.map((i) => ({ id: i.id, versao: i.versao, loader: rotuloLoader(i.loader), desc: i.nome, icone: i.icone, dados: i.iconeDados })))
@@ -62,6 +66,11 @@ watch(() => jogo.value.fase, (f) => { if (f === 'falhou') logAberto.value = true
     <div v-if="jogo.fase === 'preparando'" class="barra" role="progressbar" :aria-valuenow="pct" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso do download">
       <div :style="{ width: pct + '%' }" />
     </div>
+    <p v-if="noApp && ehPvp && jogo.fase !== 'rodando'" class="estado-client" :class="client?.fase" aria-live="polite">
+      <span class="ponto" aria-hidden="true" />
+      {{ textoClient(client) }}
+      <button v-if="client?.fase === 'erro'" type="button" class="link" @click="verificarClient()">Tentar de novo</button>
+    </p>
     <p v-if="jogo.fase === 'falhou' || jogo.mensagem" class="erro" role="alert">{{ jogo.fase === 'falhou' ? 'Não deu para abrir o jogo: ' : '' }}{{ jogo.mensagem }}</p>
   </section>
 
@@ -83,6 +92,12 @@ watch(() => jogo.value.fase, (f) => { if (f === 'falhou') logAberto.value = true
 </template>
 
 <style scoped>
+.estado-client { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; color: var(--apagado); position: relative; }
+.estado-client .ponto { width: 7px; height: 7px; border-radius: 50%; background: var(--lilas); }
+.estado-client.pronto .ponto { background: #4ade80; }
+.estado-client.erro { color: #fca5a5; }
+.estado-client.erro .ponto { background: #f87171; }
+.estado-client .link { background: none; border: 0; color: var(--lilas-claro); text-decoration: underline; padding: 0; font-size: 13px; }
 .destaque { position: relative; overflow: hidden; padding: 40px; display: flex; flex-direction: column; gap: 28px; }
 .gato { position: absolute; right: 40px; top: 16px; pointer-events: none; }
 .topo, .versoes, .jogar, .barra, .erro { position: relative; }

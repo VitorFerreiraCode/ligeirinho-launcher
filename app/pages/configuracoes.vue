@@ -1,14 +1,152 @@
 <script setup lang="ts">
-import { infoApp, type InfoApp } from '~/composables/useNucleo'
+import { invoke } from '@tauri-apps/api/core'
+import { infoApp, noTauri, type InfoApp } from '~/composables/useNucleo'
+import { textoClient, useClient, verificarClient } from '~/composables/useClient'
+
+interface Config {
+  memoriaMb: number | null
+  largura: number
+  altura: number
+  telaCheia: boolean
+  jvmExtra: string
+  aoJogar: 'manter' | 'minimizar' | 'esconder'
+}
+interface ConfigTela {
+  config: Config
+  memoriaTotalMb: number
+  memoriaAutomaticaMb: number
+}
+
 const info = ref<InfoApp | null>(null)
+const tela = ref<ConfigTela | null>(null)
+const cfg = ref<Config | null>(null)
 const erro = ref('')
+const salvo = ref(false)
+const client = useClient()
+
+const RESOLUCOES: [number, number][] = [[854, 480], [1280, 720], [1600, 900], [1920, 1080], [2560, 1440]]
+
 onMounted(async () => {
-  try { info.value = await infoApp() } catch (e) { erro.value = String(e) }
+  if (!noTauri()) return
+  try {
+    info.value = await infoApp()
+    tela.value = await invoke<ConfigTela>('config_ler')
+    cfg.value = { ...tela.value.config }
+  } catch (e) {
+    erro.value = String(e)
+  }
 })
+
+const automatica = computed({
+  get: () => cfg.value?.memoriaMb == null,
+  set: (v: boolean) => {
+    if (!cfg.value || !tela.value) return
+    cfg.value.memoriaMb = v ? null : tela.value.memoriaAutomaticaMb
+  },
+})
+const tetoMemoria = computed(() => (tela.value ? Math.max(1024, tela.value.memoriaTotalMb - 1024) : 8192))
+const resolucao = computed({
+  get: () => (cfg.value ? `${cfg.value.largura}x${cfg.value.altura}` : ''),
+  set: (v: string) => {
+    if (!cfg.value) return
+    const [l, a] = v.split('x').map(Number)
+    cfg.value.largura = l!
+    cfg.value.altura = a!
+  },
+})
+
+let temporizador: ReturnType<typeof setTimeout> | undefined
+watch(
+  cfg,
+  (c, antes) => {
+    if (!c || !antes) return
+    clearTimeout(temporizador)
+    temporizador = setTimeout(async () => {
+      try {
+        await invoke('config_gravar', { config: c })
+        salvo.value = true
+        setTimeout(() => (salvo.value = false), 1500)
+      } catch (e) {
+        erro.value = String(e)
+      }
+    }, 400)
+  },
+  { deep: true },
+)
+const gb = (mb: number) => `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
 </script>
 
 <template>
-  <Cabecalho titulo="Configurações" sub="Valem para todas as instâncias, a menos que uma instância mude algo." />
+  <Cabecalho titulo="Configurações" sub="Valem para todas as instâncias. Salvas na hora." />
+  <p v-if="!noTauri()" class="apagado">Abra pelo app (pnpm app:dev) para mudar as configurações.</p>
+  <p v-if="erro" class="erro" role="alert">{{ erro }}</p>
+
+  <template v-if="cfg && tela">
+    <section class="cartao secao">
+      <div class="linha-titulo">
+        <h2 class="titulo">Jogo</h2>
+        <span v-if="salvo" class="salvo" aria-live="polite">Salvo</span>
+      </div>
+
+      <div class="campo">
+        <div class="rotulo-campo">
+          <span>Memória do jogo</span>
+          <small class="apagado">O PC tem {{ gb(tela.memoriaTotalMb) }}. No automático, a memória cresce com o número de mods.</small>
+        </div>
+        <label class="marcar"><input v-model="automatica" type="checkbox"> Automático</label>
+      </div>
+      <div v-if="!automatica" class="deslizar">
+        <input v-model.number="cfg.memoriaMb" type="range" min="1024" :max="tetoMemoria" step="512" aria-label="Memória do jogo">
+        <strong>{{ gb(cfg.memoriaMb ?? 0) }}</strong>
+      </div>
+
+      <div class="campo">
+        <div class="rotulo-campo">
+          <span>Resolução da janela</span>
+          <small class="apagado">Tamanho da janela quando o jogo abre.</small>
+        </div>
+        <select v-model="resolucao" :disabled="cfg.telaCheia">
+          <option v-for="[l, a] in RESOLUCOES" :key="`${l}x${a}`" :value="`${l}x${a}`">{{ l }} × {{ a }}</option>
+          <option v-if="!RESOLUCOES.some(([l, a]) => l === cfg!.largura && a === cfg!.altura)" :value="resolucao">{{ cfg.largura }} × {{ cfg.altura }}</option>
+        </select>
+      </div>
+      <div class="campo">
+        <div class="rotulo-campo"><span>Tela cheia</span><small class="apagado">Abre o jogo em tela cheia.</small></div>
+        <label class="marcar"><input v-model="cfg.telaCheia" type="checkbox"> Ligada</label>
+      </div>
+
+      <div class="campo">
+        <div class="rotulo-campo">
+          <span>Quando o jogo abrir</span>
+          <small class="apagado">O launcher volta sozinho quando o jogo fechar.</small>
+        </div>
+        <select v-model="cfg.aoJogar">
+          <option value="manter">Deixar o launcher aberto</option>
+          <option value="minimizar">Minimizar o launcher</option>
+          <option value="esconder">Esconder o launcher</option>
+        </select>
+      </div>
+
+      <details class="avancado">
+        <summary>Avançado</summary>
+        <label class="rotulo-campo" for="jvm">
+          <span>Argumentos do Java</span>
+          <small class="apagado">Separados por espaço, por exemplo <code>-XX:+UseG1GC</code>. Memória (-Xmx/-Xms), classpath e agentes são ignorados.</small>
+        </label>
+        <input id="jvm" v-model="cfg.jvmExtra" type="text" class="texto" spellcheck="false" placeholder="-XX:+UseG1GC">
+      </details>
+    </section>
+
+    <section class="cartao secao">
+      <h2 class="titulo">Ligeirinho Client</h2>
+      <p class="apagado">O client da instância PvP clássico é baixado e atualizado sozinho, e é obrigatório nela. Os arquivos são conferidos antes de entrar.</p>
+      <div class="campo">
+        <span>{{ textoClient(client) }}</span>
+        <button type="button" class="botao-2" :disabled="client?.fase === 'baixando' || client?.fase === 'verificando'" @click="verificarClient()">Procurar atualização</button>
+      </div>
+    </section>
+  </template>
+
   <section class="cartao secao">
     <h2 class="titulo">Sobre</h2>
     <dl v-if="info">
@@ -17,16 +155,30 @@ onMounted(async () => {
       <dt>Memória do PC</dt><dd>{{ (info.memoriaTotalMb / 1024).toFixed(1) }} GB</dd>
       <dt>Pasta de dados</dt><dd><code>{{ info.pastaDados }}</code></dd>
     </dl>
-    <p v-else-if="erro" class="apagado">Não foi possível falar com o núcleo: {{ erro }}</p>
-    <p v-else class="apagado">Abra pelo app (pnpm app:dev) para ver os dados do núcleo.</p>
     <p>Software livre sob a licença GPL-3.0 · <a href="https://github.com/VitorFerreiraCode/ligeirinho-launcher" target="_blank" rel="noopener">código-fonte no GitHub</a></p>
-    <p class="apagado aviso">NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</p>
+    <p class="apagado aviso">NÃO É UM PRODUTO OFICIAL DO MINECRAFT. NÃO É APROVADO PELA MOJANG OU PELA MICROSOFT NEM ASSOCIADO A ELAS.</p>
   </section>
 </template>
 
 <style scoped>
-.secao { padding: 28px; display: flex; flex-direction: column; gap: 16px; max-width: 760px; }
+.secao { padding: 28px; display: flex; flex-direction: column; gap: 18px; max-width: 760px; }
 h2 { margin: 0; font-size: 20px; font-weight: 800; }
+.linha-titulo { display: flex; align-items: center; justify-content: space-between; }
+.salvo { font-size: 13px; color: #4ade80; }
+.campo { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+.rotulo-campo { display: flex; flex-direction: column; gap: 2px; }
+.rotulo-campo small { font-size: 13px; }
+.marcar { display: flex; align-items: center; gap: 8px; white-space: nowrap; cursor: pointer; }
+.marcar input { accent-color: var(--roxo); width: 16px; height: 16px; }
+.deslizar { display: flex; align-items: center; gap: 16px; margin-top: -8px; }
+.deslizar input { flex: 1; accent-color: var(--roxo); }
+select, .texto {
+  background: var(--fundo); color: var(--texto); border: 1px solid var(--borda-forte); padding: 9px 12px; font: inherit; font-size: 14px; min-width: 220px;
+}
+select:disabled { opacity: 0.5; }
+.texto { width: 100%; font-family: ui-monospace, monospace; margin-top: 8px; }
+.avancado summary { cursor: pointer; color: var(--lilas-claro); font-weight: 600; margin-bottom: 12px; }
+.erro { color: #fca5a5; margin: 0; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; margin: 0; }
 dt { color: var(--apagado); }
 dd { margin: 0; }

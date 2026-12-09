@@ -49,6 +49,7 @@ pub struct Opcoes {
     pub altura: Option<u32>,
     /// Argumentos extras da JVM (ex.: `-Dligeirinho.api=...` em desenvolvimento).
     pub jvm_extra: Vec<String>,
+    pub tela_cheia: bool,
 }
 
 fn lote(f: &AoAvancar, etapa: fn(ProgressoLote) -> Etapa) -> AoProgredir {
@@ -252,6 +253,9 @@ pub fn argumentos(p: &Preparada, pastas: &Pastas, sessao: &Sessao, op: &Opcoes) 
             }
         }
         _ => {}
+    }
+    if op.tela_cheia {
+        args.push("--fullscreen".into());
     }
     args
 }
