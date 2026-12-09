@@ -4,7 +4,9 @@
 //! (https://github.com/PwiePixel/Cubiq-launcher, GPL-3.0-only, © PwiePixel); cada
 //! arquivo portado diz de onde veio. Veja o arquivo NOTICE na raiz do repositório.
 
+pub mod amigos;
 pub mod assets;
+pub mod backup;
 pub mod client_mod;
 pub mod config;
 pub mod contas;

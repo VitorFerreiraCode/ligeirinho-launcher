@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { carregarAmigos, textoAmigo, useAmigos } from '~/composables/useAmigos'
 import { fecharJogo, jogar, porcentagem, textoEtapa, useJogo } from '~/composables/useJogo'
 import { noTauri } from '~/composables/useNucleo'
 import { carregarInstancias, rotuloLoader, useInstancias } from '~/composables/useInstancias'
@@ -30,6 +31,9 @@ watch(
   },
 )
 watch(() => jogo.value.fase, (f) => { if (f === 'falhou') logAberto.value = true })
+const amigos = useAmigos()
+const amigosOnline = computed(() => (amigos.value?.amigos ?? []).filter((a) => a.online).slice(0, 6))
+onMounted(() => void carregarAmigos())
 </script>
 
 <template>
@@ -82,7 +86,11 @@ watch(() => jogo.value.fase, (f) => { if (f === 'falhou') logAberto.value = true
   <div class="paineis">
     <section class="cartao painel">
       <h2 class="titulo">Amigos online</h2>
-      <p class="apagado">Quem estiver jogando com o Ligeirinho aparece aqui, com o servidor e um botão para entrar junto.</p>
+      <p v-if="!amigosOnline.length" class="apagado">{{ amigos ? 'Nenhum amigo online agora.' : 'Adicione amigos e veja aqui quem está jogando.' }}</p>
+      <ul v-else class="amigos-on">
+        <li v-for="a in amigosOnline" :key="a.uuid"><strong>{{ a.nome }}</strong> <span class="apagado">{{ textoAmigo(a) }}</span></li>
+      </ul>
+      <NuxtLink to="/amigos" class="ver-amigos">Ver amigos</NuxtLink>
     </section>
     <section class="cartao painel">
       <h2 class="titulo">Servidores da galera</h2>
@@ -124,4 +132,6 @@ watch(() => jogo.value.fase, (f) => { if (f === 'falhou') logAberto.value = true
 .painel h2 { margin: 0 0 12px; font-size: 20px; font-weight: 800; }
 .painel p { margin: 0; line-height: 1.5; font-size: 14px; }
 @media (max-width: 1100px) { .gato { opacity: 0.25; } }
+.amigos-on { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.ver-amigos { color: var(--lilas-claro); font-size: 14px; }
 </style>

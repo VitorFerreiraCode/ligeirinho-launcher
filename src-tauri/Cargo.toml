@@ -32,6 +32,7 @@ tokio = { version = "1", features = ["sync", "time"] }
 open = "5"
 dirs = "6"
 tauri-plugin-updater = "2"
+discord-rich-presence = "1"
 
 [profile.release]
 codegen-units = 16
@@ -39,3 +40,6 @@ lto = "thin"
 opt-level = "s"
 panic = "abort"
 strip = true
+
+[dev-dependencies]
+tempfile = "3"

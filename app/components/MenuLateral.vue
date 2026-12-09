@@ -3,6 +3,8 @@ const principais = [
   { para: '/', rotulo: 'Início', icone: 'inicio' },
   { para: '/instancias', rotulo: 'Instâncias', icone: 'instancias' },
   { para: '/conteudo', rotulo: 'Mods e conteúdo', icone: 'conteudo' },
+  { para: '/mundos', rotulo: 'Mundos', icone: 'mundos' },
+  { para: '/amigos', rotulo: 'Amigos', icone: 'amigos' },
   { para: '/cosmeticos', rotulo: 'Cosméticos', icone: 'cosmeticos' },
 ] as const
 const rodape = [

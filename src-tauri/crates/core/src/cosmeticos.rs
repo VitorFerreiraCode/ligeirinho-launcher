@@ -343,7 +343,28 @@ impl Cosmeticos {
         if !(200..300).contains(&status) {
             return Err(Erro::Api(mensagem_erro(status, &corpo)));
         }
-        serde_json::from_slice(&corpo).map_err(|e| Erro::Api(format!("Resposta inválida do servidor de cosméticos ({e}).")))
+        // 204 sem corpo vira `null` (serve para T = () ou Option).
+        let corpo: &[u8] = if corpo.is_empty() { b"null" } else { &corpo };
+        serde_json::from_slice(corpo).map_err(|e| Erro::Api(format!("Resposta inválida do servidor do Ligeirinho ({e}).")))
+    }
+
+    /// Pedido autenticado genérico (amigos, presença), com o mesmo login dos cosméticos.
+    pub async fn chamar<T: serde::de::DeserializeOwned>(
+        &self,
+        contas: &Contas,
+        metodo: reqwest::Method,
+        caminho: &str,
+        corpo: Option<serde_json::Value>,
+    ) -> Resultado<T> {
+        let url = self.url(caminho)?;
+        self.autenticado(contas, |token| {
+            let p = self.http.request(metodo.clone(), &url).bearer_auth(token);
+            match &corpo {
+                Some(c) => p.json(c),
+                None => p,
+            }
+        })
+        .await
     }
 
     async fn quem(&self, contas: &Contas) -> Resultado<Quem> {

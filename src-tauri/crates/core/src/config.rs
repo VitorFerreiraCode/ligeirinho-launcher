@@ -17,11 +17,27 @@ pub struct Config {
     pub jvm_extra: String,
     /// O que o launcher faz quando o jogo abre: "manter", "minimizar" ou "esconder" (volta quando o jogo fecha).
     pub ao_jogar: String,
+    /// Backup automático dos mundos antes de abrir o jogo (no máximo um por dia por mundo).
+    pub backup_automatico: bool,
+    /// Discord Rich Presence ligado.
+    pub discord: bool,
+    /// Mostrar o servidor no Discord e para os amigos.
+    pub mostrar_servidor: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { memoria_mb: None, largura: 1280, altura: 720, tela_cheia: false, jvm_extra: String::new(), ao_jogar: "manter".into() }
+        Self {
+            memoria_mb: None,
+            largura: 1280,
+            altura: 720,
+            tela_cheia: false,
+            jvm_extra: String::new(),
+            ao_jogar: "manter".into(),
+            backup_automatico: true,
+            discord: true,
+            mostrar_servidor: true,
+        }
     }
 }
 

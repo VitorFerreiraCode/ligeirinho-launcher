@@ -10,6 +10,9 @@ interface Config {
   telaCheia: boolean
   jvmExtra: string
   aoJogar: 'manter' | 'minimizar' | 'esconder'
+  backupAutomatico: boolean
+  discord: boolean
+  mostrarServidor: boolean
 }
 interface ConfigTela {
   config: Config
@@ -127,6 +130,14 @@ const gb = (mb: number) => `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
         </select>
       </div>
 
+      <div class="campo">
+        <div class="rotulo-campo">
+          <span>Backup automático dos mundos</span>
+          <small class="apagado">Antes de abrir o jogo, guarda os mundos que mudaram (um por dia, ficam os 10 últimos). Veja em Mundos.</small>
+        </div>
+        <label class="marcar"><input v-model="cfg.backupAutomatico" type="checkbox"> Ligado</label>
+      </div>
+
       <details class="avancado">
         <summary>Avançado</summary>
         <label class="rotulo-campo" for="jvm">
@@ -135,6 +146,24 @@ const gb = (mb: number) => `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
         </label>
         <input id="jvm" v-model="cfg.jvmExtra" type="text" class="texto" spellcheck="false" placeholder="-XX:+UseG1GC">
       </details>
+    </section>
+
+    <section class="cartao secao">
+      <h2 class="titulo">Discord e amigos</h2>
+      <div class="campo">
+        <div class="rotulo-campo">
+          <span>Mostrar no Discord</span>
+          <small class="apagado">O seu perfil no Discord mostra que você está no Ligeirinho, a instância e há quanto tempo. Só funciona com o Discord aberto.</small>
+        </div>
+        <label class="marcar"><input v-model="cfg.discord" type="checkbox"> Ligado</label>
+      </div>
+      <div class="campo">
+        <div class="rotulo-campo">
+          <span>Mostrar o servidor</span>
+          <small class="apagado">Mostra o endereço do servidor em que você está no Discord e para os seus amigos. Desligado, aparece só "Jogando".</small>
+        </div>
+        <label class="marcar"><input v-model="cfg.mostrarServidor" type="checkbox"> Ligado</label>
+      </div>
     </section>
 
     <section class="cartao secao">

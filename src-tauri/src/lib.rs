@@ -1,8 +1,12 @@
 // Ligeirinho Launcher — GPL-3.0-only
 // Camada Tauri fina: a lógica fica em `ligeirinho-core`, e o webview só fala com ela por comandos e eventos.
 
+mod presenca;
+
 use std::sync::{Arc, Mutex};
 
+use ligeirinho_core::amigos::{self, ListaAmigos};
+use ligeirinho_core::backup::{self, Backup, Mundo};
 use ligeirinho_core::client_mod;
 use ligeirinho_core::config::{self, Config};
 use ligeirinho_core::contas::{CodigoDispositivo, Conta, Contas};
@@ -44,6 +48,8 @@ fn info_app() -> Result<InfoApp, String> {
 #[derive(Default)]
 struct Jogo {
     fechar: Mutex<Option<oneshot::Sender<()>>>,
+    /// Jogo aberto agora: nome da instância, pasta e início (ms), para a presença.
+    atual: Mutex<Option<(String, String, i64)>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -224,10 +230,11 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
         };
         estado(EstadoJogo::Preparando);
         let resultado = match sessao_atual(&contas).await {
-            Ok(sessao) => rodar(&app, &client, loader, &versao, &pasta, &sessao, rx).await,
+            Ok(sessao) => rodar(&app, &jogo, &client, loader, &versao, &pasta, &sessao, rx).await,
             Err(e) => Err(e),
         };
         jogo.fechar.lock().unwrap().take();
+        jogo.atual.lock().unwrap().take();
         match resultado {
             Ok(codigo) => estado(EstadoJogo::Fechado { codigo }),
             Err(mensagem) => estado(EstadoJogo::Falhou { mensagem }),
@@ -236,8 +243,10 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn rodar(
     app: &AppHandle,
+    jogo: &Jogo,
     client: &ClientMod,
     loader: Loader,
     versao: &str,
@@ -272,6 +281,15 @@ async fn rodar(
         .memoria_mb
         .unwrap_or_else(|| conteudo::memoria_recomendada(total, instancia.as_ref().map(conteudo::quantos_mods_ligados).unwrap_or(0)));
     let mut jvm_extra = cfg.argumentos_jvm();
+    // Backup dos mundos antes de abrir (é no JOGAR que o client e os mods se atualizam).
+    if cfg.backup_automatico {
+        let (p, inst) = (pastas.clone(), pasta.to_string());
+        match tauri::async_runtime::spawn_blocking(move || backup::automatico(&p, &inst)).await {
+            Ok(Ok(n)) if n > 0 => drop(app.emit("jogo-log", format!("[Ligeirinho] backup automático de {n} mundo(s) feito"))),
+            Ok(Err(e)) => drop(app.emit("jogo-log", format!("[Ligeirinho] não deu para fazer o backup dos mundos: {e}"))),
+            _ => {}
+        }
+    }
     // Boost ligado: G1 ajustado para cliente (menos travadinhas de coleta de lixo).
     if let Some(a) = &instancia
         && conteudo::boost_ativo(a)
@@ -326,6 +344,8 @@ async fn rodar(
     )
     .map_err(|e| e.to_string())?;
     let _ = app.emit("jogo-estado", EstadoJogo::Rodando);
+    let nome = instancias::achar(&pastas, pasta).map(|i| i.nome).unwrap_or_else(|| pasta.to_string());
+    *jogo.atual.lock().unwrap() = Some((nome, pasta.to_string(), chrono_ms()));
     let janela = app.get_webview_window("main");
     if let Some(j) = &janela {
         match cfg.ao_jogar.as_str() {
@@ -350,6 +370,119 @@ async fn rodar(
         let _ = j.set_focus();
     }
     resultado
+}
+
+fn chrono_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+// --- Presença (Discord e amigos) ----------------------------------------
+
+/// API de amigos e presença (a mesma do manifesto do client), com o login da Mojang.
+struct ApiAmigos(Cosmeticos);
+
+/// A cada 5 s, vê o que o jogador está fazendo e avisa o Discord quando muda; a cada 30 s
+/// (ou quando muda), avisa os amigos.
+fn iniciar_presenca(jogo: Arc<Jogo>, contas: Arc<Contas>, api: Arc<ApiAmigos>) {
+    let discord = presenca::Discord::iniciar();
+    tauri::async_runtime::spawn(async move {
+        let mut anterior: Option<(presenca::Estado, bool, bool)> = None;
+        let mut ultimo_envio = std::time::Instant::now() - std::time::Duration::from_secs(3600);
+        loop {
+            let pastas = Pastas::padrao().ok();
+            let cfg = pastas.as_ref().map(|p| config::ler(p, system::memoria_total_mb())).unwrap_or_default();
+            let atual = jogo.atual.lock().unwrap().clone();
+            let estado = match (atual, &pastas) {
+                (Some((nome, pasta, desde)), Some(p)) => {
+                    presenca::Estado::Jogando { instancia: nome, desde_ms: desde, onde: presenca::ler_estado_mod(&p.instancia(&pasta)) }
+                }
+                _ => presenca::Estado::Launcher,
+            };
+            let agora = (estado.clone(), cfg.discord, cfg.mostrar_servidor);
+            let mudou = anterior.as_ref() != Some(&agora);
+            if mudou {
+                if cfg.discord {
+                    discord.mostrar(&estado, cfg.mostrar_servidor);
+                } else {
+                    discord.limpar();
+                }
+                anterior = Some(agora);
+            }
+            if mudou || ultimo_envio.elapsed() >= std::time::Duration::from_secs(30) {
+                ultimo_envio = std::time::Instant::now();
+                let (status, instancia, servidor) = estado.para_amigos(cfg.mostrar_servidor);
+                // Sem conta ou sem internet: tenta de novo na próxima volta, sem avisar ninguém.
+                let _ = amigos::presenca(&api.0, &contas, status, instancia.as_deref(), servidor.as_deref(), cfg.mostrar_servidor).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+    });
+}
+
+#[tauri::command]
+async fn amigos_listar(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<ListaAmigos, String> {
+    amigos::listar(&api.0, &contas).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn amigos_pedir(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>, nome: String) -> Result<(), String> {
+    amigos::pedir(&api.0, &contas, &nome).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn amigos_responder(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>, uuid: String, aceitar: bool) -> Result<(), String> {
+    if aceitar { amigos::aceitar(&api.0, &contas, &uuid).await } else { amigos::recusar(&api.0, &contas, &uuid).await }.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn amigos_remover(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>, uuid: String) -> Result<(), String> {
+    amigos::remover(&api.0, &contas, &uuid).await.map_err(|e| e.to_string())
+}
+
+// --- Backup de mundos ---------------------------------------------------
+
+fn pastas_ou_erro() -> Result<Pastas, String> {
+    Pastas::padrao().map_err(|e| e.to_string())
+}
+
+async fn bloqueante<T: Send + 'static>(f: impl FnOnce(Pastas) -> ligeirinho_core::Resultado<T> + Send + 'static) -> Result<T, String> {
+    let p = pastas_ou_erro()?;
+    tauri::async_runtime::spawn_blocking(move || f(p)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn backup_mundos(instancia: String) -> Result<Vec<Mundo>, String> {
+    bloqueante(move |p| backup::listar_mundos(&p, &instancia)).await
+}
+
+#[tauri::command]
+async fn backup_listar(instancia: String, mundo: String) -> Result<Vec<Backup>, String> {
+    bloqueante(move |p| backup::listar_backups(&p, &instancia, &mundo)).await
+}
+
+#[tauri::command]
+async fn backup_criar(instancia: String, mundo: String) -> Result<Backup, String> {
+    bloqueante(move |p| backup::criar(&p, &instancia, &mundo, backup::Motivo::Manual)).await
+}
+
+#[tauri::command]
+async fn backup_restaurar(jogo: State<'_, Arc<Jogo>>, instancia: String, mundo: String, arquivo: String) -> Result<(), String> {
+    if jogo.fechar.lock().unwrap().is_some() {
+        return Err("Feche o jogo antes de restaurar um mundo.".into());
+    }
+    bloqueante(move |p| backup::restaurar(&p, &instancia, &mundo, &arquivo)).await
+}
+
+#[tauri::command]
+async fn backup_apagar(instancia: String, mundo: String, arquivo: String) -> Result<(), String> {
+    bloqueante(move |p| backup::apagar(&p, &instancia, &mundo, &arquivo)).await
+}
+
+#[tauri::command]
+fn backup_abrir_pasta(instancia: String) -> Result<(), String> {
+    let pasta = backup::pasta(&pastas_ou_erro()?, &instancia);
+    std::fs::create_dir_all(&pasta).map_err(|e| e.to_string())?;
+    open::that_detached(&pasta).map_err(|e| e.to_string())
 }
 
 // --- Configurações ------------------------------------------------------
@@ -676,13 +809,16 @@ pub fn run() {
     let contas = Arc::new(Contas::new(pastas, net::cliente()));
     let cosmeticos = Arc::new(Cosmeticos::new(cosmeticos::API_URL, net::cliente()));
     let client = Arc::new(ClientMod::default());
+    let api_amigos = Arc::new(ApiAmigos(Cosmeticos::new(client_mod::API, net::cliente())));
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(jogo.clone())
         .manage(client.clone())
+        .manage(api_amigos.clone())
         .manage(contas.clone())
         .manage(cosmeticos)
         .setup(move |app| {
+            iniciar_presenca(jogo.clone(), contas.clone(), api_amigos.clone());
             // Baixa ou confere o Ligeirinho Client logo ao abrir, em segundo plano.
             if !usa_mod_local() {
                 let handle = app.handle().clone();
@@ -714,6 +850,16 @@ pub fn run() {
             atualizacao_instalar,
             config_ler,
             config_gravar,
+            amigos_listar,
+            amigos_pedir,
+            amigos_responder,
+            amigos_remover,
+            backup_mundos,
+            backup_listar,
+            backup_criar,
+            backup_restaurar,
+            backup_apagar,
+            backup_abrir_pasta,
             jogar,
             fechar_jogo,
             listar_contas,

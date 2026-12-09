@@ -30,6 +30,8 @@ jobs:
       LIGEIRINHO_MSA_CLIENT_ID: ${{ vars.LIGEIRINHO_MSA_CLIENT_ID }}
       LIGEIRINHO_API_URL: ${{ vars.LIGEIRINHO_API_URL }}
       LIGEIRINHO_CANAL: ${{ vars.LIGEIRINHO_CANAL || 'alpha' }}
+      LIGEIRINHO_DISCORD_ID: ${{ vars.LIGEIRINHO_DISCORD_ID }}
+      LIGEIRINHO_SITE_URL: ${{ vars.LIGEIRINHO_SITE_URL }}
     steps:
       - uses: actions/checkout@v4
 
