@@ -459,6 +459,8 @@ export function montarCosmetico(modelo: Modelo, imagem: HTMLImageElement | HTMLC
   const geos: THREE.BufferGeometry[] = []
   const porOsso = { cabeca: new THREE.Group(), corpo: new THREE.Group() }
   const topo: ParteMontada[] = []
+  // Antebraços das asas (filhas): dobram atrasados em relação ao bater, como no mod.
+  const pontas: ParteMontada[] = []
 
   const montar = (p: Parte, pai: THREE.Object3D, pivoPai: THREE.Vector3) => {
     const ancora = new THREE.Group()
@@ -470,7 +472,10 @@ export function montarCosmetico(modelo: Modelo, imagem: HTMLImageElement | HTMLC
       ancora.add(new THREE.Mesh(geo, material))
     }
     // O pivô dos filhos é relativo ao da pai.
-    for (const f of p.filhos ?? []) montar(f, ancora, new THREE.Vector3(0, 0, 0))
+    for (const f of p.filhos ?? []) {
+      const filha = montar(f, ancora, new THREE.Vector3(0, 0, 0))
+      if (f.nome === 'ponta-esquerda' || f.nome === 'ponta-direita') pontas.push({ nome: f.nome, ancora: filha, yBase: filha.position.y, rotacao: f.rotacao })
+    }
     pai.add(ancora)
     return ancora
   }
@@ -501,12 +506,20 @@ export function montarCosmetico(modelo: Modelo, imagem: HTMLImageElement | HTMLC
           const sinal = Math.cos(ry * RAD) < 0 ? -1 : 1
           girar(p.ancora, [rx + sinal * (7 + 4 * Math.sin(t * 1.7)), ry, rz])
         } else if (modelo.animacao === 'asas') {
-          const bater = 20 * Math.sin(t * 2.4)
+          const bater = 20 * Math.sin(t * RITMO_ASAS)
           if (p.nome === 'asa-esquerda') girar(p.ancora, [rx, ry + bater, rz])
           else if (p.nome === 'asa-direita') girar(p.ancora, [rx, ry - bater, rz])
         } else if (modelo.animacao === 'flutuar') {
           p.ancora.position.y = p.yBase + Math.sin((t * Math.PI * 2) / 2)
           girar(p.ancora, [rx, ry + ((t * 0.6) / RAD) % 360, rz])
+        }
+      }
+      if (modelo.animacao === 'asas') {
+        // Mesmo atraso (0,9 rad) e amplitude parada (16°) do DesenhoCosmetico do mod.
+        const dobra = 16 * Math.sin(t * RITMO_ASAS - 0.9)
+        for (const p of pontas) {
+          const [rx, ry, rz] = p.rotacao
+          girar(p.ancora, [rx, p.nome === 'ponta-esquerda' ? ry + dobra : ry - dobra, rz])
         }
       }
       particulas?.animar(t, dt)
@@ -519,6 +532,9 @@ export function montarCosmetico(modelo: Modelo, imagem: HTMLImageElement | HTMLC
     },
   }
 }
+
+/** Batidas das asas por segundo × 2π na prévia (o mod acelera com o movimento; aqui o boneco está parado). */
+const RITMO_ASAS = 2.4
 
 /** Pose parada para `prefers-reduced-motion` e miniaturas: capa um pouco afastada do corpo. */
 export function poseParada(c: Cosmetico) {
