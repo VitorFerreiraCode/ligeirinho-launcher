@@ -27,6 +27,15 @@ const erro = ref('')
 const salvo = ref(false)
 const client = useClient()
 
+/** Estágio pela versão (decisão 0007 do client): 0.0.N pré-alpha, -alpha.N, -beta.N, -rc.N, sem sufixo estável. */
+function estagio(v: string): string {
+  if (v.startsWith('0.0.')) return 'pré-alpha'
+  if (v.includes('-alpha')) return 'alpha'
+  if (v.includes('-beta')) return 'beta'
+  if (v.includes('-rc')) return 'release candidate'
+  return 'estável'
+}
+
 const RESOLUCOES: [number, number][] = [[854, 480], [1280, 720], [1600, 900], [1920, 1080], [2560, 1440]]
 
 onMounted(async () => {
@@ -179,7 +188,7 @@ const gb = (mb: number) => `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
   <section class="cartao secao">
     <h2 class="titulo">Sobre</h2>
     <dl v-if="info">
-      <dt>Versão</dt><dd>{{ info.versao }}</dd>
+      <dt>Versão</dt><dd>{{ info.versao }} ({{ estagio(info.versao) }})</dd>
       <dt>Sistema</dt><dd>{{ info.sistema }}</dd>
       <dt>Memória do PC</dt><dd>{{ (info.memoriaTotalMb / 1024).toFixed(1) }} GB</dd>
       <dt>Pasta de dados</dt><dd><code>{{ info.pastaDados }}</code></dd>

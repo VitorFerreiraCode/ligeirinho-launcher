@@ -1,0 +1,32 @@
+# Etapas e versões
+
+Cada etapa concluída sobe a versão do projeto que mudou (pedido de 10/12/2026). No pré-alpha a versão é `0.0.N` (decisão 0007 do client). O launcher e o mod têm cada um a sua contagem.
+
+Etapas que dependem de contas e segredos (Railway, client ID do Azure, id do Discord) ou da aprovação da Mojang ficam no fim, em "Depende do Vitor".
+
+| Etapa | Entrega | Fase | Launcher | Situação |
+|---|---|---|---|---|
+| E0 | versão por etapa, estágio ao lado da versão em Configurações | — | 0.0.2 | ✅ 10/12 |
+| E1 | offline permitido estilo Prism | 1.5 | 0.0.3 | |
+| E2 | asas articuladas na prévia do boneco | 2 | 0.0.4 | |
+| E3 | continuar jogando e Ctrl+K | 4 | 0.0.5 | |
+| E4 | bandeja e atalhos | 4 | 0.0.6 | |
+| E5 | primeira execução guiada | 4 | 0.0.7 | |
+| E6 | visualizador de logs, verificar e reparar | 4 | 0.0.8 | |
+| E7 | downloads paralelos com retomada | 4 | 0.0.9 | |
+| E8 | Java por versão e GPU dedicada | 4 | 0.0.10 | |
+| E9 | relatório de crash opcional e página de privacidade | 4 | 0.0.11 | |
+| E10 | inglês | 4 | 0.0.12 | |
+| E11 | atualizar mods em lote, importar de outros launchers, checagem de malware | 5 | 0.0.13 | |
+| E12 | servidores BR com ping e entrar com um clique | 6 | 0.0.14 | |
+
+## Depende do Vitor
+
+- Railway: projeto, API, Postgres, bucket e segredos (`client/docs/nuvem.md`).
+- `LIGEIRINHO_MSA_CLIENT_ID` (Azure) e aprovação da Mojang, depois o teste real do login.
+- `LIGEIRINHO_DISCORD_ID` (Discord Developer Portal, imagem `logo`).
+- Testes na mão: HUD e telas novas, OptiFine pelo launcher, `.exe` com um amigo.
+
+## Mod (chat dos mods)
+
+Fica no plano do client (`client/docs/planejamento.md`): amigos dentro do jogo e convites, camada Fabric 26.x (beta, decisão 0007).
