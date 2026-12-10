@@ -2,24 +2,8 @@
 import { invoke } from '@tauri-apps/api/core'
 import { infoApp, noTauri, type InfoApp } from '~/composables/useNucleo'
 import { textoClient, useClient, verificarClient } from '~/composables/useClient'
+import type { Config, ConfigTela } from '~/composables/useConfig'
 
-interface Config {
-  memoriaMb: number | null
-  largura: number
-  altura: number
-  telaCheia: boolean
-  jvmExtra: string
-  aoJogar: 'manter' | 'minimizar' | 'esconder'
-  backupAutomatico: boolean
-  discord: boolean
-  mostrarServidor: boolean
-  bandeja: boolean
-}
-interface ConfigTela {
-  config: Config
-  memoriaTotalMb: number
-  memoriaAutomaticaMb: number
-}
 
 const info = ref<InfoApp | null>(null)
 const tela = ref<ConfigTela | null>(null)

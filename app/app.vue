@@ -6,6 +6,7 @@
       <NuxtPage />
     </main>
     <Paleta />
+    <GuiaInicial />
   </div>
 </template>
 

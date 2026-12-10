@@ -25,6 +25,8 @@ pub struct Config {
     pub mostrar_servidor: bool,
     /// Fechar a janela deixa o launcher na bandeja do sistema (Sair pelo menu da bandeja).
     pub bandeja: bool,
+    /// Guia da primeira execução concluído ou pulado.
+    pub guia_concluido: bool,
 }
 
 impl Default for Config {
@@ -40,6 +42,7 @@ impl Default for Config {
             discord: true,
             mostrar_servidor: true,
             bandeja: true,
+            guia_concluido: false,
         }
     }
 }
