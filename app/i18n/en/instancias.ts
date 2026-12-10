@@ -84,12 +84,10 @@ export default {
   'Os mods, as configurações e os <strong>mundos</strong> desta instância são apagados do PC. Isso não tem volta.': "This instance's mods, settings and <strong>worlds</strong> will be deleted from your PC. This can't be undone.",
 
   // Tela Mundos
-  'Seus mundos de cada instância. Antes de abrir o jogo, o launcher faz um backup dos que mudaram (um por dia).': 'Your worlds in each instance. Before the game opens, the launcher backs up the ones that changed (once a day).',
   'Abrir pasta dos backups': 'Open backups folder',
   'Abra pelo app (pnpm app:dev) para ver os mundos.': 'Open it through the app (pnpm app:dev) to see your worlds.',
   'Nenhum mundo ainda': 'No worlds yet',
   'Crie um mundo em Um jogador e ele aparece aqui, com backup automático.': 'Create a world in Singleplayer and it shows up here, with automatic backups.',
-  'jogado em {data}': 'last played {data}',
   'último backup: {data}': 'last backup: {data}',
   'nunca': 'never',
   'Fazendo backup…': 'Backing up…',
@@ -139,4 +137,8 @@ export default {
   'Importando…': 'Importing…',
   'Importar': 'Import',
   'Minecraft oficial': 'Official launcher',
+  'Todas as instâncias': 'All instances',
+  'Todos os mundos, o jogado por último primeiro. Backup automático antes de jogar.': 'Every world, most recently played first. Automatic backup before you play.',
+  'A foto aparece depois de sair do mundo pelo menu do jogo.': 'The picture shows up after you leave the world from the game menu.',
+  'Jogado por último': 'Last played',
 }

@@ -490,7 +490,7 @@ pub async fn login_minecraft(http: &reqwest::Client, token_ms: &str) -> Resultad
 }
 
 /// A Mojang manda `http://textures.minecraft.net/...`; aceita só esse host e devolve em HTTPS.
-fn skin_segura(url: &str) -> Option<String> {
+pub(crate) fn skin_segura(url: &str) -> Option<String> {
     let resto = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://"))?;
     let (host, caminho) = resto.split_once('/')?;
     let caminho_ok = caminho.chars().all(|c| c.is_ascii_alphanumeric() || c == '/');

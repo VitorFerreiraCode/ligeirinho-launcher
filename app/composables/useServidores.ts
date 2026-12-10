@@ -7,6 +7,8 @@ export interface Status { online: number; max: number; versao: string; motd: str
 /** Resultado do ping de cada endereço: status, erro, ou `undefined` enquanto mede. */
 export type Medicao = { status: Status } | { erro: string }
 
+export interface Ultimo { endereco: string; instancia: string; em: string }
+export const ultimoServidor = () => invoke<Ultimo | null>('servidores_ultimo')
 export const listarServidores = () => invoke<Servidor[]>('servidores_listar')
 export const pingServidor = (endereco: string) => invoke<Status>('servidores_ping', { endereco })
 export const adicionarServidor = (nome: string, endereco: string) => invoke<Servidor>('servidores_adicionar', { nome, endereco })

@@ -52,6 +52,12 @@ impl Motivo {
 pub struct Mundo {
     /// Nome da pasta em `saves/` (é o id do mundo).
     pub pasta: String,
+    /// Nome que o jogador deu (o `LevelName` do level.dat); a pasta quando não dá para ler.
+    pub nome: String,
+    /// Foto do mundo (`icon.png`, que o jogo grava ao sair) como `data:image/png;base64,...`.
+    pub icone: Option<String>,
+    /// Id da instância dona do mundo.
+    pub instancia: String,
     pub tamanho: u64,
     pub modificado: Option<DateTime<Utc>>,
     pub backups: usize,
@@ -151,6 +157,9 @@ pub fn listar_mundos(pastas: &Pastas, instancia: &str) -> Resultado<Vec<Mundo>> 
         mundos.push(Mundo {
             ultimo_backup: backups.first().map(|b| b.data),
             backups: backups.len(),
+            nome: nome_do_mundo(&e.path()).unwrap_or_else(|| pasta.clone()),
+            icone: foto_do_mundo(&e.path()),
+            instancia: instancia.to_string(),
             pasta,
             tamanho,
             modificado: modificado.map(DateTime::<Utc>::from),
@@ -158,6 +167,38 @@ pub fn listar_mundos(pastas: &Pastas, instancia: &str) -> Resultado<Vec<Mundo>> 
     }
     mundos.sort_by(|a, b| b.modificado.cmp(&a.modificado));
     Ok(mundos)
+}
+
+/// Mundos de várias instâncias juntos, o jogado por último primeiro.
+pub fn listar_mundos_de(pastas: &Pastas, instancias: &[String]) -> Vec<Mundo> {
+    let mut todos: Vec<Mundo> = instancias.iter().filter_map(|i| listar_mundos(pastas, i).ok()).flatten().collect();
+    todos.sort_by(|a, b| b.modificado.cmp(&a.modificado));
+    todos
+}
+
+/// `LevelName` do level.dat (NBT comprimido com gzip): procura a tag de texto pelo nome,
+/// sem ler o NBT inteiro. Mundos de 1.8 a 26.x guardam igual.
+fn nome_do_mundo(pasta: &Path) -> Option<String> {
+    let f = std::fs::File::open(pasta.join("level.dat")).ok()?;
+    let mut dados = Vec::new();
+    flate2::read::GzDecoder::new(f).take(4 * 1024 * 1024).read_to_end(&mut dados).ok()?;
+    nome_no_nbt(&dados)
+}
+
+fn nome_no_nbt(dados: &[u8]) -> Option<String> {
+    // TAG_String (8) + tamanho do nome (u16 BE) + "LevelName" + tamanho do valor (u16 BE) + valor em UTF-8.
+    let agulha = [&[8u8, 0, 9][..], b"LevelName"].concat();
+    let i = dados.windows(agulha.len()).position(|j| j == agulha)? + agulha.len();
+    let n = u16::from_be_bytes([*dados.get(i)?, *dados.get(i + 1)?]) as usize;
+    let nome = String::from_utf8_lossy(dados.get(i + 2..i + 2 + n)?).trim().to_string();
+    (!nome.is_empty()).then_some(nome)
+}
+
+/// `icon.png` do mundo, só se for um PNG pequeno (o do jogo tem 64×64).
+fn foto_do_mundo(pasta: &Path) -> Option<String> {
+    use base64::Engine;
+    let b = std::fs::read(pasta.join("icon.png")).ok()?;
+    (b.len() <= 256 * 1024 && b.starts_with(b"\x89PNG")).then(|| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b)))
 }
 
 /// Compacta a pasta do mundo (sem o `session.lock`, que o jogo segura aberto).
@@ -321,6 +362,25 @@ pub fn pasta(pastas: &Pastas, instancia: &str) -> PathBuf {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn le_o_nome_do_mundo_no_level_dat() {
+        let mut nbt = vec![10u8, 0, 0, 10, 0, 4];
+        nbt.extend(b"Data");
+        nbt.extend([8, 0, 9]);
+        nbt.extend(b"LevelName");
+        let nome = "Mundo do Vitor çé";
+        nbt.extend((nome.len() as u16).to_be_bytes());
+        nbt.extend(nome.as_bytes());
+        assert_eq!(nome_no_nbt(&nbt).as_deref(), Some(nome));
+        assert_eq!(nome_no_nbt(b"sem nada"), None);
+        // level.dat de verdade é gzip
+        let d = tempfile::tempdir().unwrap();
+        let mut gz = flate2::write::GzEncoder::new(std::fs::File::create(d.path().join("level.dat")).unwrap(), flate2::Compression::default());
+        std::io::Write::write_all(&mut gz, &nbt).unwrap();
+        gz.finish().unwrap();
+        assert_eq!(nome_do_mundo(d.path()).as_deref(), Some(nome));
+    }
 
     fn mundo_teste(pastas: &Pastas, nome: &str, conteudo: &[u8]) {
         let m = saves(pastas, "inst").join(nome);

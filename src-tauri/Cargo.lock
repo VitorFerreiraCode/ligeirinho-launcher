@@ -2542,7 +2542,7 @@ dependencies = [
 
 [[package]]
 name = "ligeirinho-core"
-version = "0.0.16"
+version = "0.0.17"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
@@ -2571,7 +2571,7 @@ dependencies = [
 
 [[package]]
 name = "ligeirinho-launcher"
-version = "0.0.16"
+version = "0.0.17"
 dependencies = [
  "dirs 6.0.0",
  "discord-rich-presence",

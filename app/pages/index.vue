@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { listarServidores, pingServidor, type Servidor, type Status } from '~/composables/useServidores'
-import { carregarAmigos, textoAmigo, useAmigos } from '~/composables/useAmigos'
+import { carregarAmigos, skinDe, textoAmigo, useAmigos } from '~/composables/useAmigos'
 import { enviarCrash, fecharJogo, jogar, porcentagem, textoEtapa, useJogo } from '~/composables/useJogo'
 import { lerConfig } from '~/composables/useConfig'
 import { noTauri } from '~/composables/useNucleo'
@@ -175,7 +175,7 @@ onMounted(async () => {
       <h2 class="titulo">{{ t('Amigos online') }}</h2>
       <p v-if="!amigosOnline.length" class="apagado">{{ amigos ? t('Nenhum amigo online agora.') : t('Adicione amigos e veja aqui quem está jogando.') }}</p>
       <ul v-else class="amigos-on">
-        <li v-for="a in amigosOnline" :key="a.uuid"><strong>{{ a.nome }}</strong> <span class="apagado">{{ textoAmigo(a) }}</span></li>
+        <li v-for="a in amigosOnline" :key="a.uuid" class="com-icone"><CabecaSkin :skin="skinDe(a.uuid)" :tamanho="24" /><strong>{{ a.nome }}</strong> <span class="apagado">{{ textoAmigo(a) }}</span></li>
       </ul>
       <NuxtLink to="/amigos" class="ver-amigos">{{ t('Ver amigos') }}</NuxtLink>
     </section>
@@ -183,7 +183,11 @@ onMounted(async () => {
       <h2 class="titulo">{{ t('Servidores da galera') }}</h2>
       <p v-if="!servidores.length" class="apagado">{{ t('Ping e jogadores online, entrar com um clique.') }}</p>
       <ul v-else class="amigos-on">
-        <li v-for="s in servidores" :key="s.endereco"><strong>{{ s.nome }}</strong> <span class="apagado">{{ textoPing(s.endereco) }}</span></li>
+        <li v-for="s in servidores" :key="s.endereco" class="com-icone">
+          <img v-if="pings[s.endereco]?.icone" :src="pings[s.endereco]!.icone!" alt="" width="24" height="24" class="icone-servidor">
+          <span v-else class="icone-servidor vazio" aria-hidden="true"><Icone nome="servidores" :tamanho="14" /></span>
+          <strong>{{ s.nome }}</strong> <span class="apagado">{{ textoPing(s.endereco) }}</span>
+        </li>
       </ul>
       <NuxtLink to="/servidores" class="ver-amigos">{{ t('Ver servidores') }}</NuxtLink>
     </section>
@@ -226,6 +230,9 @@ onMounted(async () => {
 .painel p { margin: 0; line-height: 1.5; font-size: 14px; }
 @media (max-width: 1100px) { .gato { opacity: 0.25; } }
 .amigos-on { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.com-icone { display: flex; align-items: center; gap: 8px; }
+.icone-servidor { width: 24px; height: 24px; flex: none; image-rendering: pixelated; }
+.icone-servidor.vazio { display: grid; place-items: center; background: var(--superficie-2); color: var(--apagado); }
 .crash { padding: 24px; border-color: #7f1d1d; display: flex; flex-direction: column; gap: 10px; }
 .crash h2 { margin: 0; font-size: 22px; color: #fca5a5; }
 .crash p { margin: 0; }

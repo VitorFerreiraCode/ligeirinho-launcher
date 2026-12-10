@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // Servidores com ping e jogadores online; "Entrar" abre a instância já conectando nele.
 import { noTauri } from '~/composables/useNucleo'
-import { carregarInstancias, nomeInstancia, useInstancias } from '~/composables/useInstancias'
+import { carregarInstancias, haQuanto, nomeInstancia, useInstancias } from '~/composables/useInstancias'
 import { jogar, useJogo } from '~/composables/useJogo'
 import {
-  adicionarServidor, instanciaPara, listarServidores, nivelPing, pingServidor, removerServidor, type Medicao, type Servidor,
+  adicionarServidor, instanciaPara, listarServidores, nivelPing, pingServidor, removerServidor, ultimoServidor, type Medicao, type Servidor, type Ultimo,
 } from '~/composables/useServidores'
 
 const noApp = ref(false)
@@ -21,6 +21,14 @@ const adicionando = ref(false)
 const novoNome = ref('')
 const novoEndereco = ref('')
 const removendo = ref<Servidor | null>(null)
+const ultimo = ref<Ultimo | null>(null)
+/** O último jogado como um servidor da lista (com o nome salvo, se estiver nela). */
+const ultimoNaLista = computed<Servidor | null>(() => {
+  const u = ultimo.value
+  if (!u) return null
+  return lista.value.find((s) => s.endereco.toLowerCase() === u.endereco) ?? { nome: u.endereco, endereco: u.endereco, versao: null, destaque: false }
+})
+const instanciaUltimo = computed(() => instancias.value.find((i) => i.id === ultimo.value?.instancia))
 
 async function medir(s: Servidor) {
   delete medicoes.value[s.endereco]
@@ -35,8 +43,12 @@ const medirTodos = () => Promise.all(lista.value.map(medir))
 async function carregar() {
   try {
     lista.value = await listarServidores()
+    ultimo.value = await ultimoServidor().catch(() => null)
     for (const s of lista.value) escolha.value[s.endereco] ??= instanciaPara(s, instancias.value)
+    // O último jogado entra pela mesma instância de antes.
+    if (ultimo.value && instanciaUltimo.value) escolha.value[ultimo.value.endereco] = ultimo.value.instancia
     void medirTodos()
+    if (ultimoNaLista.value && !lista.value.some((s) => s.endereco === ultimoNaLista.value!.endereco)) void medir(ultimoNaLista.value)
   } catch (e) {
     erro.value = String(e)
   }
@@ -98,6 +110,20 @@ const falha = (s: Servidor) => { const m = medicao(s); return m && 'erro' in m ?
       <button type="button" class="botao-2" @click="medirTodos">{{ t('Atualizar ping') }}</button>
       <button type="button" class="botao" @click="adicionando = true">{{ t('Adicionar servidor') }}</button>
     </div>
+
+    <section v-if="ultimoNaLista && ultimo" class="cartao ultimo">
+      <img v-if="status(ultimoNaLista)?.icone" class="icone" :src="status(ultimoNaLista)!.icone!" alt="" width="48" height="48">
+      <div v-else class="icone vazio" aria-hidden="true"><Icone nome="servidores" /></div>
+      <div class="info">
+        <span class="rotulo">{{ t('Último servidor') }}</span>
+        <strong>{{ ultimoNaLista.nome }}</strong>
+        <span class="apagado pequeno">
+          {{ instanciaUltimo ? nomeInstancia(instanciaUltimo) : ultimo.instancia }} · {{ haQuanto(ultimo.em) }}
+          <template v-if="status(ultimoNaLista)"> · {{ t('{online} de {max} online', { online: status(ultimoNaLista)!.online.toLocaleString(localidade()), max: status(ultimoNaLista)!.max.toLocaleString(localidade()) }) }}</template>
+        </span>
+      </div>
+      <button type="button" class="botao" :disabled="ocupado || !instanciaUltimo" @click="entrar(ultimoNaLista)">{{ t('Entrar de novo') }}</button>
+    </section>
 
     <ul class="servidores">
       <li v-for="s in lista" :key="s.endereco" class="cartao servidor">
@@ -173,6 +199,9 @@ const falha = (s: Servidor) => { const m = medicao(s); return m && 'erro' in m ?
 .ping.ruim { color: #f87171; }
 .acoes { display: flex; gap: 8px; align-items: center; }
 .acoes select { min-height: 40px; max-width: 200px; }
+.ultimo { display: flex; align-items: center; gap: 16px; padding: 16px; margin-bottom: 16px; border-left: 3px solid var(--roxo); }
+.ultimo .icone { width: 48px; height: 48px; }
+.ultimo .info { display: flex; flex-direction: column; gap: 2px; flex: 1; }
 .form { display: flex; flex-direction: column; gap: 12px; }
 .form label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
 .form input { min-height: 40px; padding: 0 12px; }

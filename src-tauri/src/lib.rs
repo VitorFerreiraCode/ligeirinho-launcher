@@ -218,6 +218,9 @@ async fn sessao_atual(contas: &Contas) -> Result<Sessao, String> {
 fn jogar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, contas: State<'_, Arc<Contas>>, client: State<'_, Arc<ClientMod>>, id: String, servidor: Option<String>) -> Result<(), String> {
     if let Some(s) = &servidor {
         ligeirinho_core::servidores::validar_endereco(s).map_err(|e| e.to_string())?;
+        if let Ok(p) = Pastas::padrao() {
+            let _ = ligeirinho_core::servidores::registrar_ultimo(&p.raiz, s, &id);
+        }
     }
     comecar(app, jogo.inner().clone(), contas.inner().clone(), client.inner().clone(), &id, servidor)
 }
@@ -461,6 +464,12 @@ fn iniciar_presenca(jogo: Arc<Jogo>, contas: Arc<Contas>, api: Arc<ApiAmigos>) {
             };
             let agora = (estado.clone(), cfg.discord, cfg.mostrar_servidor);
             let mudou = anterior.as_ref() != Some(&agora);
+            // Entrou num servidor pelo próprio jogo: vira o "último servidor" da tela Servidores.
+            if mudou
+                && let (presenca::Estado::Jogando { onde: Some(presenca::Onde::Servidor(s)), .. }, Some(p), Some((_, pasta, _))) = (&estado, &pastas, jogo.atual.lock().unwrap().clone())
+            {
+                let _ = ligeirinho_core::servidores::registrar_ultimo(&p.raiz, s, &pasta);
+            }
             if mudou {
                 if cfg.discord {
                     discord.mostrar(&estado, cfg.mostrar_servidor);
@@ -562,6 +571,16 @@ fn pastas_ou_erro() -> Result<Pastas, String> {
 async fn bloqueante<T: Send + 'static>(f: impl FnOnce(Pastas) -> ligeirinho_core::Resultado<T> + Send + 'static) -> Result<T, String> {
     let p = pastas_ou_erro()?;
     tauri::async_runtime::spawn_blocking(move || f(p)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+/// Mundos de todas as instâncias (a tela Mundos filtra por instância no navegador).
+#[tauri::command]
+async fn backup_mundos_todos() -> Result<Vec<Mundo>, String> {
+    bloqueante(move |p| {
+        let ids: Vec<String> = instancias::listar(&p).into_iter().map(|i| i.id).collect();
+        Ok(backup::listar_mundos_de(&p, &ids))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -870,6 +889,17 @@ use ligeirinho_core::servidores;
 #[tauri::command]
 fn servidores_listar() -> Result<Vec<servidores::Servidor>, String> {
     Ok(servidores::listar(&pastas()?.raiz))
+}
+
+/// Skin de outro jogador (amigos), para mostrar a cabeça.
+#[tauri::command]
+async fn skin_de(uuid: String) -> Option<String> {
+    ligeirinho_core::skins::de(&net::cliente(), &uuid).await
+}
+
+#[tauri::command]
+fn servidores_ultimo() -> Result<Option<servidores::Ultimo>, String> {
+    Ok(servidores::ultimo(&pastas()?.raiz))
 }
 
 #[tauri::command]
@@ -1203,6 +1233,9 @@ pub fn run() {
             importar_procurar,
             servidores_listar,
             servidores_ping,
+            servidores_ultimo,
+            skin_de,
+            backup_mundos_todos,
             servidores_adicionar,
             servidores_remover,
             importar_instancia,

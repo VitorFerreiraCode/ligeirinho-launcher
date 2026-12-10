@@ -17,4 +17,6 @@ export default {
   '{online} online · {ms} ms': '{online} online · {ms} ms',
   'Ver servidores': 'See servers',
   'Fora do ar': 'Offline',
+  'Último servidor': 'Last server',
+  'Entrar de novo': 'Join again',
 }

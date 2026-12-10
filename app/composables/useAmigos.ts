@@ -48,3 +48,14 @@ export function textoAmigo(a: Amigo) {
   return t('No launcher')
 }
 
+
+// Skins dos amigos (cabeça na lista). Cache por sessão; o núcleo também guarda por 6 h.
+const skins = reactive(new Map<string, string | null>())
+/** URL da skin do jogador, ou null enquanto busca / sem skin. Busca uma vez por UUID. */
+export function skinDe(uuid: string): string | null {
+  if (!skins.has(uuid)) {
+    skins.set(uuid, null)
+    if (noTauri()) void invoke<string | null>('skin_de', { uuid }).then((u) => skins.set(uuid, u)).catch(() => {})
+  }
+  return skins.get(uuid) ?? null
+}

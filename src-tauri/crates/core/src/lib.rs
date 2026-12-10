@@ -30,6 +30,7 @@ pub mod paths;
 pub mod platform;
 pub mod servidores;
 pub mod sessao;
+pub mod skins;
 pub mod system;
 pub mod verificacao;
 

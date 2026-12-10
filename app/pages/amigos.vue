@@ -2,7 +2,7 @@
 // Amigos: quem usa o Ligeirinho, online ou não, e o que está jogando.
 import { invoke } from '@tauri-apps/api/core'
 import { noTauri } from '~/composables/useNucleo'
-import { carregarAmigos, textoAmigo, useAmigos, useErroAmigos, type Amigo } from '~/composables/useAmigos'
+import { carregarAmigos, textoAmigo, useAmigos, useErroAmigos, type Amigo, skinDe } from '~/composables/useAmigos'
 
 const lista = useAmigos()
 const erro = useErroAmigos()
@@ -75,7 +75,7 @@ onBeforeUnmount(() => clearInterval(timer))
     <h2 class="titulo">{{ t('Pedidos recebidos') }}</h2>
     <ul class="pessoas">
       <li v-for="p in lista.recebidos" :key="p.uuid">
-        <span class="inicial" aria-hidden="true">{{ p.nome[0] }}</span>
+        <span class="inicial" aria-hidden="true"><CabecaSkin :skin="skinDe(p.uuid)" :tamanho="34" /></span>
         <span class="nome">{{ p.nome }}</span>
         <span class="espaco" />
         <button type="button" class="botao" @click="responder(p.uuid, true)">{{ t('Aceitar') }}</button>
@@ -89,7 +89,7 @@ onBeforeUnmount(() => clearInterval(timer))
     <p v-if="lista && !lista.amigos.length" class="apagado">{{ t('Ainda nenhum. Mande um pedido pelo nick acima.') }}</p>
     <ul class="pessoas">
       <li v-for="a in lista?.amigos ?? []" :key="a.uuid" :class="{ off: !a.online }">
-        <span class="inicial" aria-hidden="true">{{ a.nome[0] }}<i class="bolinha" :class="a.online ? (a.status === 'jogando' ? 'jogando' : 'on') : ''" /></span>
+        <span class="inicial" aria-hidden="true"><CabecaSkin :skin="skinDe(a.uuid)" :tamanho="34" /><i class="bolinha" :class="a.online ? (a.status === 'jogando' ? 'jogando' : 'on') : ''" /></span>
         <span class="dados">
           <span class="nome">{{ a.nome }}</span>
           <span class="apagado">{{ textoAmigo(a) }}</span>
@@ -104,7 +104,7 @@ onBeforeUnmount(() => clearInterval(timer))
     <h2 class="titulo">{{ t('Pedidos enviados') }}</h2>
     <ul class="pessoas">
       <li v-for="p in lista.enviados" :key="p.uuid">
-        <span class="inicial" aria-hidden="true">{{ p.nome[0] }}</span>
+        <span class="inicial" aria-hidden="true"><CabecaSkin :skin="skinDe(p.uuid)" :tamanho="34" /></span>
         <span class="nome">{{ p.nome }}</span>
         <span class="espaco" />
         <button type="button" class="link" @click="cancelar(p.uuid)">{{ t('Cancelar') }}</button>
@@ -129,7 +129,7 @@ onBeforeUnmount(() => clearInterval(timer))
 .pessoas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .pessoas li { display: flex; align-items: center; gap: 12px; }
 .pessoas li.off { opacity: 0.6; }
-.inicial { position: relative; width: 34px; height: 34px; flex: none; display: grid; place-items: center; background: var(--superficie-2); border: 1px solid var(--borda-forte); font-weight: 700; text-transform: uppercase; color: var(--lilas-claro); }
+.inicial { position: relative; width: 34px; height: 34px; flex: none; display: grid; place-items: center; }
 .bolinha { position: absolute; right: -4px; bottom: -4px; width: 11px; height: 11px; border-radius: 50%; background: #5b5670; border: 2px solid var(--superficie); }
 .bolinha.on { background: #4ade80; }
 .bolinha.jogando { background: var(--roxo, #7c3aed); }

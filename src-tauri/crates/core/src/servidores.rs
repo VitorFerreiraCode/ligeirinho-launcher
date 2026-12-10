@@ -110,6 +110,32 @@ pub fn remover(dados: &Path, endereco: &str) -> Resultado<()> {
     gravar(dados, &l)
 }
 
+// --- Último servidor jogado ---------------------------------------------------
+
+const ULTIMO: &str = "ultimo-servidor-ligeirinho.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Ultimo {
+    pub endereco: String,
+    /// Id da instância em que jogou.
+    pub instancia: String,
+    pub em: String,
+}
+
+/// Guarda onde o jogador entrou por último (pelo "Entrar" do launcher ou pelo aviso do mod).
+pub fn registrar_ultimo(dados: &Path, endereco: &str, instancia: &str) -> Resultado<()> {
+    validar_endereco(endereco)?;
+    let u = Ultimo { endereco: endereco.trim().to_ascii_lowercase(), instancia: instancia.into(), em: chrono::Utc::now().to_rfc3339() };
+    std::fs::create_dir_all(dados).map_err(|e| Erro::io(dados, e))?;
+    let c = dados.join(ULTIMO);
+    std::fs::write(&c, serde_json::to_vec(&u).expect("json")).map_err(|e| Erro::io(&c, e))
+}
+
+pub fn ultimo(dados: &Path) -> Option<Ultimo> {
+    std::fs::read(dados.join(ULTIMO)).ok().and_then(|b| serde_json::from_slice(&b).ok())
+}
+
 // --- Endereço (SRV) -------------------------------------------------------------
 
 /// Para onde conectar: com porta, direto; sem porta, o SRV `_minecraft._tcp` ou a 25565.
@@ -290,6 +316,9 @@ mod testes {
         assert!(adicionar(d.path(), "Mush 2", "mush.com.br").is_err());
         assert_eq!(listar(d.path()).len(), destaques().len() + 1);
         remover(d.path(), "meu.servidor.com:25570").unwrap();
+        assert!(ultimo(d.path()).is_none());
+        registrar_ultimo(d.path(), "Mush.com.br", "pvp-classico").unwrap();
+        assert_eq!(ultimo(d.path()).map(|u| (u.endereco, u.instancia)), Some(("mush.com.br".into(), "pvp-classico".into())));
         assert!(salvos(d.path()).is_empty());
     }
 
