@@ -31,10 +31,29 @@ Etapas que dependem de contas e segredos (Railway, client ID do Azure, id do Dis
 
 ## Depende do Vitor
 
-- Railway: projeto, API, Postgres, bucket e segredos (`client/docs/nuvem.md`).
-- `LIGEIRINHO_MSA_CLIENT_ID` (Azure) e aprovação da Mojang, depois o teste real do login.
-- `LIGEIRINHO_DISCORD_ID` (Discord Developer Portal, imagem `logo`).
-- Testes na mão: HUD e telas novas, OptiFine pelo launcher, `.exe` com um amigo.
+Situação em 10/12/2026 (noite). Detalhes dos comandos em `docs/release.md`.
+
+**Já feito**
+- Aprovação da Mojang chegou em 10/12 (app ID na allow list).
+- Client ID do Azure: `0fcdd087-49fe-4aad-8b07-1d15a25009c5` (único app da conta, criado 07/12; não é segredo).
+- GitHub do launcher: variáveis `LIGEIRINHO_MSA_CLIENT_ID` e `LIGEIRINHO_CANAL=beta`; secret `TAURI_SIGNING_PRIVATE_KEY`.
+
+**Falta, em ordem**
+1. [ ] Secret da senha da chave do updater (sem ela a release falha ao gerar o `latest.json`). O comando pede a senha escondida:
+   `gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD -R VitorFerreiraCode/ligeirinho-launcher`
+   Em outro computador: a chave cifrada já está no GitHub; só a senha precisa ser digitada.
+2. [ ] Teste real do login Microsoft. No primeiro teste (10/12) Microsoft e Xbox passaram, mas `login_with_xbox` ainda respondeu 403 (liberação da Mojang não propagada). Tentar de novo mais tarde com
+   `LIGEIRINHO_MSA_CLIENT_ID=0fcdd087-49fe-4aad-8b07-1d15a25009c5 pnpm app:dev`
+   e conferir: perfil e skin carregam, posse do Minecraft Java confirmada, jogo abre logado. Se após 24–48 h ainda der 403, falar com a Mojang.
+3. [ ] Railway: projeto, API, Postgres, bucket e segredos (`client/docs/nuvem.md`). Depois:
+   `gh variable set LIGEIRINHO_API_URL -R VitorFerreiraCode/ligeirinho-launcher --body "https://<api>"` e
+   `gh variable set LIGEIRINHO_SITE_URL -R VitorFerreiraCode/ligeirinho-launcher --body "https://<site>"`.
+   Sem a API, amigos, cosméticos e Premium só funcionam na máquina de desenvolvimento.
+4. [ ] `LIGEIRINHO_DISCORD_ID`: criar o app no Discord Developer Portal (imagem `logo`) e
+   `gh variable set LIGEIRINHO_DISCORD_ID -R VitorFerreiraCode/ligeirinho-launcher --body "<Application ID>"`.
+5. [ ] Primeira release beta: com o item 1 feito já dá (sem 3 e 4 sai sem recursos online):
+   `git tag v0.0.23 && git push origin v0.0.23`, conferir o rascunho e o `latest.json` (4 plataformas) e publicar.
+6. [ ] Testes na mão: HUD e telas novas, OptiFine pelo launcher, `.exe` com um amigo, atualização automática N → N+1.
 
 ## Mod (chat dos mods)
 
