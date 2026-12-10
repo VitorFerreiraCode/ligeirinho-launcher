@@ -1,6 +1,7 @@
 // Ligeirinho Launcher — GPL-3.0-only
 // Camada Tauri fina: a lógica fica em `ligeirinho-core`, e o webview só fala com ela por comandos e eventos.
 
+mod bandeja;
 mod presenca;
 
 use std::sync::{Arc, Mutex};
@@ -818,6 +819,25 @@ async fn modpack_exportar(id: String) -> Result<String, String> {
     Ok(arq.display().to_string())
 }
 
+#[tauri::command]
+fn instancias_atalho(id: String) -> Result<String, String> {
+    let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
+    bandeja::criar_atalho(&pastas, &id).map(|p| p.display().to_string())
+}
+
+/// Joga a instância pedida (atalho, bandeja) ou a última jogada, avisando a tela.
+fn jogar_de_fora(app: &AppHandle, id: Option<String>) {
+    let Ok(pastas) = Pastas::padrao() else { return };
+    let Some(id) = id.or_else(|| bandeja::ultima_instancia(&pastas)) else { return };
+    let (jogo, contas, client) =
+        (app.state::<Arc<Jogo>>().inner().clone(), app.state::<Arc<Contas>>().inner().clone(), app.state::<Arc<ClientMod>>().inner().clone());
+    // A tela acompanha o progresso pelo evento; ela já sabe qual instância é.
+    let _ = app.emit("jogo-externo", id.clone());
+    if let Err(e) = comecar(app.clone(), jogo, contas, client, &id) {
+        let _ = app.emit("jogo-estado", EstadoJogo::Falhou { mensagem: e });
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let jogo = Arc::new(Jogo::default());
@@ -827,7 +847,16 @@ pub fn run() {
     let client = Arc::new(ClientMod::default());
     let api_amigos = Arc::new(ApiAmigos(Cosmeticos::new(client_mod::API, net::cliente())));
     tauri::Builder::default()
+        // Precisa vir primeiro: um segundo launcher (atalho com --jogar) entrega os argumentos
+        // para o que já está aberto e fecha.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            bandeja::mostrar(app);
+            if let Some(id) = bandeja::instancia_dos_argumentos(&args) {
+                jogar_de_fora(app, Some(id));
+            }
+        }))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .on_window_event(bandeja::ao_fechar_janela)
         .manage(jogo.clone())
         .manage(client.clone())
         .manage(api_amigos.clone())
@@ -835,6 +864,27 @@ pub fn run() {
         .manage(cosmeticos)
         .setup(move |app| {
             iniciar_presenca(jogo.clone(), contas.clone(), api_amigos.clone());
+            if let Err(e) = bandeja::criar(
+                app.handle(),
+                jogar_de_fora,
+                |app| {
+                    if let Some(tx) = app.state::<Arc<Jogo>>().fechar.lock().unwrap().take() {
+                        let _ = tx.send(());
+                    }
+                },
+            ) {
+                // Sem bandeja (ambiente sem suporte): fechar a janela fecha o launcher.
+                eprintln!("[bandeja] não deu para criar: {e}");
+            }
+            // Aberto por um atalho: `--jogar <id>`. Espera a tela montar para ver o progresso.
+            let args: Vec<String> = std::env::args().collect();
+            if let Some(id) = bandeja::instancia_dos_argumentos(&args) {
+                let app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    jogar_de_fora(&app, Some(id));
+                });
+            }
             // Baixa ou confere o Ligeirinho Client logo ao abrir, em segundo plano.
             if !usa_mod_local() {
                 let handle = app.handle().clone();
@@ -905,6 +955,7 @@ pub fn run() {
             instancias_remover,
             instancias_abrir_pasta,
             instancias_icone,
+            instancias_atalho,
             modpack_buscar,
             modpack_instalar,
             modpack_importar,

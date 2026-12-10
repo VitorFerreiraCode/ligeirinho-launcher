@@ -23,6 +23,8 @@ pub struct Config {
     pub discord: bool,
     /// Mostrar o servidor no Discord e para os amigos.
     pub mostrar_servidor: bool,
+    /// Fechar a janela deixa o launcher na bandeja do sistema (Sair pelo menu da bandeja).
+    pub bandeja: bool,
 }
 
 impl Default for Config {
@@ -37,6 +39,7 @@ impl Default for Config {
             backup_automatico: true,
             discord: true,
             mostrar_servidor: true,
+            bandeja: true,
         }
     }
 }

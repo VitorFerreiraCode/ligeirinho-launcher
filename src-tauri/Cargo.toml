@@ -3,7 +3,7 @@ members = [".", "crates/core"]
 resolver = "3"
 
 [workspace.package]
-version = "0.0.5"
+version = "0.0.6"
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false
@@ -25,13 +25,14 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 ligeirinho-core = { path = "crates/core" }
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["sync", "time"] }
 open = "5"
 dirs = "6"
 tauri-plugin-updater = "2"
+tauri-plugin-single-instance = "2"
 discord-rich-presence = "1"
 
 [profile.release]

@@ -31,6 +31,12 @@ export default defineNuxtPlugin(async () => {
     })
   })
 
+  // Jogo aberto pela bandeja ou por um atalho (--jogar): a tela vai para o Início e acompanha.
+  await listen<string>('jogo-externo', ({ payload }) => {
+    jogo.value = { ...jogo.value, fase: 'preparando', instancia: payload, etapa: 'versao', feitos: 0, total: 0, mensagem: '', log: [] }
+    void navigateTo('/')
+  })
+
   await listen<EventoEstado>('jogo-estado', ({ payload }) => {
     if (payload.fase === 'preparando') jogo.value.fase = 'preparando'
     else if (payload.fase === 'rodando') {

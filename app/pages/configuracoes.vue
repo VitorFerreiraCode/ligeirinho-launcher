@@ -13,6 +13,7 @@ interface Config {
   backupAutomatico: boolean
   discord: boolean
   mostrarServidor: boolean
+  bandeja: boolean
 }
 interface ConfigTela {
   config: Config
@@ -137,6 +138,14 @@ const gb = (mb: number) => `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
           <option value="minimizar">Minimizar o launcher</option>
           <option value="esconder">Esconder o launcher</option>
         </select>
+      </div>
+
+      <div class="campo">
+        <div class="rotulo-campo">
+          <span>Fechar para a bandeja</span>
+          <small class="apagado">Fechar a janela deixa o Ligeirinho perto do relógio, com Jogar e Sair no menu. Desligado, fechar a janela fecha o launcher.</small>
+        </div>
+        <label class="marcar"><input v-model="cfg.bandeja" type="checkbox"> Ligado</label>
       </div>
 
       <div class="campo">

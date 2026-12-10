@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {
-  abrirPastaInstancia, carregarInstancias, definirIcone, duplicarInstancia, exportarModpack, importarModpack,
+  abrirPastaInstancia, carregarInstancias, criarAtalho, definirIcone, duplicarInstancia, exportarModpack, importarModpack,
   removerInstancia, renomearInstancia, rotuloLoader, useInstancias, type Instancia,
 } from '~/composables/useInstancias'
 import { jogar, useJogo } from '~/composables/useJogo'
@@ -124,6 +124,13 @@ async function duplicar(i: Instancia) {
   })
   trabalhando.value = ''
 }
+async function atalho(i: Instancia) {
+  menuAberto.value = null
+  await tentar(async () => {
+    const caminho = await criarAtalho(i.id)
+    avisar(`Atalho criado em ${caminho}. Ele abre o Ligeirinho já jogando ${i.nome}.`)
+  })
+}
 async function exportar(i: Instancia) {
   menuAberto.value = null
   trabalhando.value = `Exportando ${i.nome}…`
@@ -220,6 +227,7 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
             <button v-if="!i.fixa" type="button" role="menuitem" @click="abrirRenomear(i)">Renomear</button>
             <button type="button" role="menuitem" @click="duplicar(i)">Duplicar</button>
             <button type="button" role="menuitem" @click="exportar(i)">Exportar .mrpack</button>
+            <button type="button" role="menuitem" @click="atalho(i)">Criar atalho na área de trabalho</button>
             <button v-if="!i.fixa" type="button" role="menuitem" class="perigo" @click="menuAberto = null; removendo = i">Apagar</button>
           </div>
         </div>

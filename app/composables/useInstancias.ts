@@ -101,6 +101,8 @@ export async function definirIcone(id: string, icone: string, imagem?: string) {
   await carregarInstancias()
 }
 export const abrirPastaInstancia = (id: string) => invoke<void>('instancias_abrir_pasta', { id })
+/** Atalho na área de trabalho que abre o launcher já jogando esta instância. Devolve o caminho. */
+export const criarAtalho = (id: string) => invoke<string>('instancias_atalho', { id })
 
 export const buscarModpacks = (termo: string, ordem: string, offset: number) => invoke<Pagina>('modpack_buscar', { termo, ordem, offset })
 export async function instalarModpack(projeto: string) {

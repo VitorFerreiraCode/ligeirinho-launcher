@@ -31,6 +31,8 @@ let tocou = false
 watch(ordenadas, (o) => {
   if (!tocou && !jogo.value.instancia && o[0]) escolhida.value = o[0].id
 })
+// Jogo aberto pela bandeja, por atalho ou pelo Ctrl+K: o cartão acompanha.
+watch(() => jogo.value.instancia, (i) => { if (i) escolhida.value = i })
 function escolher(id: string) {
   tocou = true
   escolhida.value = id
