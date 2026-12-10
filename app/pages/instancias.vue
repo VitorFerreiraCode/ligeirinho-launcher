@@ -87,13 +87,20 @@ function fecharMenuFora(e: MouseEvent) {
 }
 
 // --- Criar ---------------------------------------------------------------------------
-const criando = ref(false)
+// ?criar=1 (vindo dos primeiros passos): abre a criação e, ao criar, segue direto para os mods.
+const rota = useRoute()
+const montando = rota.query.criar === '1'
+const criando = ref(montando)
 const erroModal = ref('')
 function abrirCriar() {
   criando.value = true
 }
 function criada(i: Instancia) {
   criando.value = false
+  if (montando) {
+    void navigateTo({ path: '/conteudo', query: { instancia: i.id } })
+    return
+  }
   avisar(t('{nome} criada. Adicione mods em Mods e conteúdo ou exporte como .mrpack para mandar aos amigos.', { nome: i.nome }))
 }
 

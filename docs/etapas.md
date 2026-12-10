@@ -20,7 +20,7 @@ Etapas que dependem de contas e segredos (Railway, client ID do Azure, id do Dis
 | E11 | atualizar mods em lote, importar de outros launchers, checagem de malware | 5 | 0.0.13 | ✅ 10/12 |
 | E12 | servidores BR com ping e entrar com um clique | 6 | 0.0.14 | ✅ 10/12 |
 | E13 | ajustes do teste de 10/12: aviso duplicado, selects no visual do launcher, memória com barra de arrastar, Configurações com submenu de categorias | 4 | 0.0.15 | ✅ 10/12 |
-| E14 | primeiros passos com a escolha PvP clássico, Mais recente ou montar um modpack | 4 | 0.0.16 | |
+| E14 | primeiros passos com a escolha PvP clássico, Mais recente ou montar um modpack | 4 | 0.0.16 | ✅ 10/12 |
 | E15 | Mundos com foto, última instância jogada e filtro (todas por padrão); último servidor jogado; Início com ícone dos servidores e cabeça da skin dos amigos | 4 | 0.0.17 | |
 | E16 | atualização automática do launcher | 4 | 0.0.18 | |
 | E17 | Premium por keys (beta, vitalícia, dev, admin, owner), trocar por uma melhor, vínculo com e-mail, em Configurações | 7 | 0.0.19 | |

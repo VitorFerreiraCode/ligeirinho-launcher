@@ -144,4 +144,6 @@ export default {
   'O padrão já escolhe o melhor para cada versão. O de desempenho deixa os quadros mais constantes em PCs com pouca memória.': 'The default already picks the best for each version. Performance keeps frame times steadier on PCs with little memory.',
   'Padrão do Ligeirinho': 'Ligeirinho default',
   'Personalizado': 'Custom',
+  'O guia da primeira vez: conta, preferências e onde começar.': 'The first-time guide: account, preferences and where to start.',
+  'Rever': 'Show again',
 }

@@ -12,7 +12,7 @@ const passo = ref(0)
 const contas = useContas()
 const ativa = computed(() => contaAtiva(contas.value))
 const jogo = useJogo()
-const onde = ref<'pvp-classico' | 'mais-recente'>('pvp-classico')
+const onde = ref<'pvp-classico' | 'mais-recente' | 'montar'>('pvp-classico')
 
 const PASSOS = [_t('Boas-vindas'), _t('Conta'), _t('Do seu jeito'), _t('Onde jogar')] as const
 
@@ -42,10 +42,17 @@ async function concluir() {
 }
 
 async function terminar() {
-  // A escolha vira a instância marcada no Início.
-  if (!jogo.value.instancia) jogo.value.instancia = onde.value
   await concluir()
+  // Montar: cria uma instância nova e vai direto escolher os mods.
+  if (onde.value === 'montar') return navigateTo({ path: '/instancias', query: { criar: '1' } })
+  // As prontas viram a instância marcada no Início.
+  if (!jogo.value.instancia) jogo.value.instancia = onde.value
   await navigateTo('/')
+}
+
+async function modpackPronto() {
+  await concluir()
+  await navigateTo({ path: '/conteudo', query: { aba: 'modpack' } })
 }
 </script>
 
@@ -97,7 +104,12 @@ async function terminar() {
           <IconeInstancia icone="bloco:ametista" :tamanho="40" />
           <span><strong>{{ t('Mais recente') }}</strong><small class="apagado">{{ t('A versão nova do jogo, com o Boost de desempenho.') }}</small></span>
         </button>
+        <button type="button" role="radio" :aria-checked="onde === 'montar'" class="opcao" :class="{ ativa: onde === 'montar' }" @click="onde = 'montar'">
+          <IconeInstancia icone="bloco:tabuas" :tamanho="40" />
+          <span><strong>{{ t('Montar o meu modpack') }}</strong><small class="apagado">{{ t('Escolha a versão e o loader e adicione os mods que quiser do Modrinth.') }}</small></span>
+        </button>
       </div>
+      <p class="apagado">{{ t('Prefere um pronto?') }} <button type="button" class="link" @click="modpackPronto">{{ t('Instalar um modpack do Modrinth') }}</button></p>
       <p class="apagado">{{ textoDica[0] }}<kbd>Ctrl</kbd> <kbd>K</kbd>{{ textoDica[1] }}</p>
     </div>
 
@@ -123,9 +135,10 @@ async function terminar() {
 .erro { color: #fca5a5; }
 .marcar { display: flex; gap: 10px; align-items: center; }
 .campo-linha { display: flex; flex-direction: column; gap: 6px; }
-select { align-self: flex-start; background: var(--fundo); color: var(--texto); border: 1px solid var(--borda-forte); padding: 9px 12px; font: inherit; font-size: 14px; min-width: 260px; }
 .marcar input { accent-color: var(--roxo); }
-.opcoes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.opcoes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.opcao { flex-direction: column; align-items: flex-start; }
+.link { background: none; border: 0; padding: 0; color: var(--lilas-claro); text-decoration: underline; font-size: inherit; }
 .opcao { display: flex; gap: 12px; align-items: center; text-align: left; padding: 14px; background: var(--menu); border: 2px solid var(--borda); color: var(--texto); font: inherit; cursor: pointer; }
 .opcao.ativa { border-color: var(--roxo); background: var(--superficie-2); }
 .opcao span { display: flex; flex-direction: column; gap: 4px; }

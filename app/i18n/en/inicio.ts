@@ -119,4 +119,8 @@ export default {
   'Lembrar depois': 'Remind me later',
   'Em construção': 'Under construction',
   'Esta tela entra na {fase}. O desenho aprovado está no canvas de identidade visual.': 'This screen arrives in {fase}. The approved design is on the visual identity canvas.',
+  'Montar o meu modpack': 'Build my own modpack',
+  'Escolha a versão e o loader e adicione os mods que quiser do Modrinth.': 'Pick the version and loader and add any mods you want from Modrinth.',
+  'Prefere um pronto?': 'Prefer a ready-made one?',
+  'Instalar um modpack do Modrinth': 'Install a modpack from Modrinth',
 }

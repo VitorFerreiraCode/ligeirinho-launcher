@@ -98,6 +98,14 @@ onMounted(async () => {
   }
 })
 
+/** Mostra o guia de novo: desmarca e recarrega o app no Início. */
+async function reverGuia() {
+  if (!cfg.value) return
+  cfg.value.guiaConcluido = false
+  await invoke('config_gravar', { config: cfg.value }).catch(() => {})
+  reloadNuxtApp({ path: '/' })
+}
+
 let temporizador: ReturnType<typeof setTimeout> | undefined
 watch(
   cfg,
@@ -159,6 +167,13 @@ watch(
               <small class="apagado">{{ t('Fechar a janela deixa o Ligeirinho perto do relógio, com Jogar e Sair no menu. Desligado, fechar a janela fecha o launcher.') }}</small>
             </div>
             <label class="marcar"><input v-model="cfg.bandeja" type="checkbox"> {{ t('Ligado') }}</label>
+          </div>
+          <div class="campo">
+            <div class="rotulo-campo">
+              <span>{{ t('Primeiros passos') }}</span>
+              <small class="apagado">{{ t('O guia da primeira vez: conta, preferências e onde começar.') }}</small>
+            </div>
+            <button type="button" class="botao-2" @click="reverGuia">{{ t('Rever') }}</button>
           </div>
         </template>
       </section>
