@@ -844,6 +844,13 @@ async fn instancias_reparar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, id: Stri
     iniciar::reparar(&http, &pastas, &id_versao, progresso).await.map_err(|e| e.to_string())
 }
 
+/// Tira do cache de downloads o que nenhuma instância usa mais. Devolve os bytes liberados.
+#[tauri::command]
+async fn cache_limpar() -> Result<u64, String> {
+    let p = pastas_ou_erro()?;
+    tauri::async_runtime::spawn_blocking(move || ligeirinho_core::download::limpar_cache(&p.raiz)).await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn logs_listar(instancia: String) -> Result<Vec<logs::ArquivoLog>, String> {
     let (_, _, pasta) = self::instancia(&instancia).ok_or("instância desconhecida")?;
@@ -885,6 +892,7 @@ fn jogar_de_fora(app: &AppHandle, id: Option<String>) {
 pub fn run() {
     let jogo = Arc::new(Jogo::default());
     let pastas = Pastas::padrao().expect("pasta de dados do sistema");
+    ligeirinho_core::download::usar_cache(&pastas.raiz);
     let contas = Arc::new(Contas::new(pastas, net::cliente()));
     let cosmeticos = Arc::new(Cosmeticos::new(cosmeticos::API_URL, net::cliente()));
     let client = Arc::new(ClientMod::default());
@@ -1001,6 +1009,7 @@ pub fn run() {
             instancias_atalho,
             instancias_reparar,
             logs_listar,
+            cache_limpar,
             logs_ler,
             logs_publicar,
             modpack_buscar,

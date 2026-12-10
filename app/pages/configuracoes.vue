@@ -10,6 +10,19 @@ const tela = ref<ConfigTela | null>(null)
 const cfg = ref<Config | null>(null)
 const erro = ref('')
 const salvo = ref(false)
+const limpando = ref(false)
+const limpeza = ref('')
+async function limparCache() {
+  limpando.value = true
+  try {
+    const b = await invoke<number>('cache_limpar')
+    limpeza.value = b ? `${(b / 1024 / 1024).toFixed(1)} MB liberados.` : 'Nada para limpar: tudo no cache ainda é usado por alguma instância.'
+  } catch (e) {
+    limpeza.value = String(e)
+  } finally {
+    limpando.value = false
+  }
+}
 const client = useClient()
 
 /** Estágio pela versão (decisão 0007 do client): 0.0.N pré-alpha, -alpha.N, -beta.N, -rc.N, sem sufixo estável. */
@@ -166,6 +179,18 @@ const gb = (mb: number) => `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
         </div>
         <label class="marcar"><input v-model="cfg.mostrarServidor" type="checkbox"> Ligado</label>
       </div>
+    </section>
+
+    <section class="cartao secao">
+      <h2 class="titulo">Downloads</h2>
+      <div class="campo">
+        <div class="rotulo-campo">
+          <span>Cache compartilhado</span>
+          <small class="apagado">Um mod baixado para uma instância é reaproveitado pelas outras, sem baixar de novo nem ocupar espaço. Downloads que caem continuam de onde pararam.</small>
+        </div>
+        <button type="button" class="botao-2" :disabled="limpando" @click="limparCache">{{ limpando ? 'Limpando…' : 'Limpar o que não é usado' }}</button>
+      </div>
+      <p v-if="limpeza" class="apagado" role="status">{{ limpeza }}</p>
     </section>
 
     <section class="cartao secao">

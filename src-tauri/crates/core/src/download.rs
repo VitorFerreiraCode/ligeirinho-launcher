@@ -1,8 +1,14 @@
-//! Downloads em paralelo com checagem de SHA-1, novas tentativas e progresso.
+//! Downloads em paralelo com checagem de SHA-1, novas tentativas, retomada e progresso.
+//!
+//! - **Retomada:** o arquivo parcial fica em `<destino>.baixando`; a próxima tentativa (ou o
+//!   próximo JOGAR) pede só o resto com `Range`. Se o servidor ignora o `Range`, começa do zero.
+//! - **Cache compartilhado:** arquivos de instâncias (mods, modpacks) com SHA-1 conhecido ficam
+//!   também em `<dados>/cache/sha1/`, ligados por hardlink. A segunda instância com o mesmo mod
+//!   não baixa de novo nem ocupa espaço. Bibliotecas, assets e Java já são uma pasta só.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use futures::StreamExt;
 use sha1::{Digest, Sha1};
@@ -27,6 +33,80 @@ pub struct ProgressoLote {
 }
 
 pub type AoProgredir = Arc<dyn Fn(ProgressoLote) + Send + Sync>;
+
+/// Pasta de dados do launcher, para o cache compartilhado (ver [`usar_cache`]).
+static RAIZ_CACHE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Liga o cache compartilhado para arquivos de `<raiz>/instancias/`. Chamado uma vez ao abrir.
+pub fn usar_cache(raiz: &Path) {
+    let _ = RAIZ_CACHE.set(raiz.to_path_buf());
+}
+
+fn pasta_cache(raiz: &Path) -> PathBuf {
+    raiz.join("cache").join("sha1")
+}
+
+/// Onde o arquivo ficaria no cache, se ele entra no cache.
+fn no_cache(t: &Tarefa) -> Option<PathBuf> {
+    let raiz = RAIZ_CACHE.get()?;
+    let sha1 = t.sha1.as_ref().filter(|h| h.len() == 40 && h.chars().all(|c| c.is_ascii_hexdigit()))?.to_ascii_lowercase();
+    if !t.caminho.starts_with(raiz.join("instancias")) {
+        return None;
+    }
+    Some(pasta_cache(raiz).join(&sha1[..2]).join(sha1))
+}
+
+/// Hardlink (sem gastar espaço) ou, se o sistema não deixar, cópia.
+fn ligar(de: &Path, para: &Path) -> std::io::Result<()> {
+    if let Some(p) = para.parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    let _ = std::fs::remove_file(para);
+    std::fs::hard_link(de, para).or_else(|_| std::fs::copy(de, para).map(|_| ()))
+}
+
+/// Pega do cache, se estiver lá e bater o SHA-1.
+fn do_cache(t: &Tarefa) -> bool {
+    let Some(c) = no_cache(t) else { return false };
+    let Some(esperado) = &t.sha1 else { return false };
+    if !sha1_arquivo(&c).is_ok_and(|h| h.eq_ignore_ascii_case(esperado)) {
+        return false;
+    }
+    ligar(&c, &t.caminho).is_ok()
+}
+
+/// Guarda no cache o que acabou de baixar (falhar aqui não atrapalha o download).
+fn guardar_no_cache(t: &Tarefa) {
+    if let Some(c) = no_cache(t)
+        && !c.exists()
+    {
+        let _ = ligar(&t.caminho, &c);
+    }
+}
+
+/// Tira do cache o que nenhuma instância usa mais (só sobrou o link do próprio cache).
+/// Devolve os bytes liberados. No Windows o número de links não é exposto: lá não apaga nada.
+pub fn limpar_cache(raiz: &Path) -> u64 {
+    let mut liberados = 0;
+    let Ok(pastas) = std::fs::read_dir(pasta_cache(raiz)) else { return 0 };
+    for p in pastas.flatten() {
+        let Ok(arquivos) = std::fs::read_dir(p.path()) else { continue };
+        for a in arquivos.flatten() {
+            let Ok(m) = a.metadata() else { continue };
+            #[cfg(unix)]
+            let sozinho = {
+                use std::os::unix::fs::MetadataExt;
+                m.nlink() <= 1
+            };
+            #[cfg(not(unix))]
+            let sozinho = false;
+            if sozinho && std::fs::remove_file(a.path()).is_ok() {
+                liberados += m.len();
+            }
+        }
+    }
+    liberados
+}
 
 const PARALELOS: usize = 16;
 const TENTATIVAS: usize = 3;
@@ -56,11 +136,27 @@ async fn baixar_um(http: &reqwest::Client, t: &Tarefa, bytes: &AtomicU64) -> Res
     }
     let temp = t.caminho.with_extension("baixando");
     let erro_rede = |fonte| Erro::Rede { url: t.url.clone(), fonte };
-    let resp = http.get(&t.url).send().await.and_then(|r| r.error_for_status()).map_err(erro_rede)?;
-    let mut arquivo = tokio::fs::File::create(&temp).await.map_err(|e| Erro::io(&temp, e))?;
+    // Retomada: o que já veio numa tentativa anterior (menor que o tamanho esperado, se souber).
+    let ja_tem = tokio::fs::metadata(&temp).await.map(|m| m.len()).unwrap_or(0);
+    let ja_tem = if t.tamanho.is_some_and(|s| ja_tem >= s) { 0 } else { ja_tem };
+    let mut pedido = http.get(&t.url);
+    if ja_tem > 0 {
+        pedido = pedido.header(reqwest::header::RANGE, format!("bytes={ja_tem}-"));
+    }
+    let resp = pedido.send().await.and_then(|r| r.error_for_status()).map_err(erro_rede)?;
+    let continuando = ja_tem > 0 && resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
     let mut hash = Sha1::new();
+    let mut arquivo = if continuando {
+        // O SHA-1 precisa ver o arquivo inteiro: primeiro o pedaço que já estava no disco.
+        let parcial = tokio::fs::read(&temp).await.map_err(|e| Erro::io(&temp, e))?;
+        hash.update(&parcial);
+        tokio::fs::OpenOptions::new().append(true).open(&temp).await.map_err(|e| Erro::io(&temp, e))?
+    } else {
+        tokio::fs::File::create(&temp).await.map_err(|e| Erro::io(&temp, e))?
+    };
     let mut corpo = resp.bytes_stream();
     while let Some(pedaco) = corpo.next().await {
+        // Caiu no meio: o `.baixando` fica para a próxima tentativa continuar.
         let pedaco = pedaco.map_err(erro_rede)?;
         hash.update(&pedaco);
         bytes.fetch_add(pedaco.len() as u64, Ordering::Relaxed);
@@ -74,12 +170,26 @@ async fn baixar_um(http: &reqwest::Client, t: &Tarefa, bytes: &AtomicU64) -> Res
         let _ = tokio::fs::remove_file(&temp).await;
         return Err(Erro::HashDiferente { caminho: t.caminho.clone() });
     }
-    tokio::fs::rename(&temp, &t.caminho).await.map_err(|e| Erro::io(&t.caminho, e))
+    tokio::fs::rename(&temp, &t.caminho).await.map_err(|e| Erro::io(&t.caminho, e))?;
+    guardar_no_cache(t);
+    Ok(())
 }
 
 /// Baixa o que falta, até 16 por vez, com até 3 tentativas por arquivo.
 pub async fn baixar_todos(http: &reqwest::Client, tarefas: Vec<Tarefa>, ao_progredir: Option<AoProgredir>) -> Resultado<()> {
-    let faltando: Vec<Tarefa> = tokio::task::spawn_blocking(move || tarefas.into_iter().filter(|t| !ja_existe(t)).collect())
+    let faltando: Vec<Tarefa> = tokio::task::spawn_blocking(move || {
+        tarefas
+            .into_iter()
+            .filter(|t| {
+                if ja_existe(t) {
+                    // Instalado antes do cache existir: entra nele agora (hardlink, sem custo).
+                    guardar_no_cache(t);
+                    return false;
+                }
+                !do_cache(t)
+            })
+            .collect()
+    })
         .await
         .map_err(|e| Erro::Validacao(e.to_string()))?;
     let total = faltando.len();
@@ -109,4 +219,99 @@ pub async fn baixar_todos(http: &reqwest::Client, tarefas: Vec<Tarefa>, ao_progr
         .collect();
     let resultados: Vec<Resultado<()>> = futures::stream::iter(trabalhos).buffer_unordered(PARALELOS).collect().await;
     resultados.into_iter().collect()
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use std::sync::Mutex;
+    use tokio::io::AsyncReadExt;
+
+    /// Servidor HTTP mínimo que respeita `Range` e anota os pedidos.
+    async fn servidor(corpo: Vec<u8>) -> (String, Arc<Mutex<Vec<String>>>) {
+        let ouvinte = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/arquivo.jar", ouvinte.local_addr().unwrap());
+        let pedidos = Arc::new(Mutex::new(Vec::new()));
+        let anotados = pedidos.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = ouvinte.accept().await else { return };
+                let corpo = corpo.clone();
+                let anotados = anotados.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = s.read(&mut buf).await.unwrap_or(0);
+                    let pedido = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                    let inicio = pedido.lines().find_map(|l| l.strip_prefix("range: bytes=")).and_then(|r| r.trim_end_matches('-').trim_end_matches("-\r").split('-').next()?.trim().parse::<usize>().ok());
+                    anotados.lock().unwrap().push(pedido.lines().find(|l| l.starts_with("range")).unwrap_or("").to_string());
+                    let (status, parte) = match inicio {
+                        Some(i) if i < corpo.len() => ("206 Partial Content", &corpo[i..]),
+                        _ => ("200 OK", &corpo[..]),
+                    };
+                    let cab = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", parte.len());
+                    let _ = s.write_all(cab.as_bytes()).await;
+                    let _ = s.write_all(parte).await;
+                });
+            }
+        });
+        (url, pedidos)
+    }
+
+    fn sha1_de(b: &[u8]) -> String {
+        hex::encode(Sha1::digest(b))
+    }
+
+    #[tokio::test]
+    async fn continua_de_onde_parou() {
+        let corpo: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+        let (url, pedidos) = servidor(corpo.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let destino = dir.path().join("mod.jar");
+        // Metade já veio numa tentativa que caiu.
+        std::fs::write(destino.with_extension("baixando"), &corpo[..40_000]).unwrap();
+        let t = Tarefa { url, caminho: destino.clone(), sha1: Some(sha1_de(&corpo)), tamanho: Some(corpo.len() as u64) };
+        baixar_todos(&reqwest::Client::new(), vec![t], None).await.unwrap();
+        assert_eq!(std::fs::read(&destino).unwrap(), corpo);
+        assert!(pedidos.lock().unwrap()[0].contains("bytes=40000-"), "{:?}", pedidos.lock().unwrap());
+    }
+
+    #[tokio::test]
+    async fn parcial_estragado_recomeca() {
+        let corpo = b"conteudo certo do arquivo".to_vec();
+        let (url, _) = servidor(corpo.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let destino = dir.path().join("a.jar");
+        // O parcial não bate com o começo do arquivo: o SHA-1 falha, a tentativa seguinte começa do zero.
+        std::fs::write(destino.with_extension("baixando"), b"lixo").unwrap();
+        let t = Tarefa { url, caminho: destino.clone(), sha1: Some(sha1_de(&corpo)), tamanho: Some(corpo.len() as u64) };
+        baixar_todos(&reqwest::Client::new(), vec![t], None).await.unwrap();
+        assert_eq!(std::fs::read(&destino).unwrap(), corpo);
+    }
+
+    #[tokio::test]
+    async fn segunda_instancia_usa_o_cache() {
+        let corpo = b"mod compartilhado".to_vec();
+        let (url, pedidos) = servidor(corpo.clone()).await;
+        let raiz = Box::leak(Box::new(tempfile::tempdir().unwrap())).path().to_path_buf();
+        usar_cache(&raiz);
+        let tarefa = |inst: &str| Tarefa {
+            url: url.clone(),
+            caminho: raiz.join("instancias").join(inst).join("mods/x.jar"),
+            sha1: Some(sha1_de(&corpo)),
+            tamanho: Some(corpo.len() as u64),
+        };
+        let http = reqwest::Client::new();
+        baixar_todos(&http, vec![tarefa("a")], None).await.unwrap();
+        baixar_todos(&http, vec![tarefa("b")], None).await.unwrap();
+        assert_eq!(pedidos.lock().unwrap().len(), 1, "a segunda veio do cache");
+        assert_eq!(std::fs::read(raiz.join("instancias/b/mods/x.jar")).unwrap(), corpo);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(std::fs::metadata(raiz.join("instancias/b/mods/x.jar")).unwrap().nlink(), 3);
+            // Apagando as duas instâncias, o cache fica sozinho e sai na limpeza.
+            std::fs::remove_dir_all(raiz.join("instancias")).unwrap();
+            assert_eq!(limpar_cache(&raiz), corpo.len() as u64);
+        }
+    }
 }
