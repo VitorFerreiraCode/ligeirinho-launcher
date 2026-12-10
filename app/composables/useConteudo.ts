@@ -123,12 +123,12 @@ export const adicionar = (instancia: string, tipo: TipoConteudo, caminhos: strin
 /** Liga ou desliga; devolve os mods do Boost que não existem para esta versão. */
 export const boost = (instancia: string, ligar: boolean) => invoke<string[]>('conteudo_boost', { instancia, ligar })
 export const estadoBoost = (instancia: string) => invoke<EstadoBoost>('conteudo_boost_estado', { instancia })
-export interface Atualizacao { arquivo: string; projeto: string; titulo: string; atual: string; nova: string }
+export interface AtualizacaoMod { arquivo: string; projeto: string; titulo: string; atual: string; nova: string }
 export type EstadoChecagem = 'perigoso' | 'modrinth' | 'ligeirinho' | 'naoConferido'
 export interface Checagem { arquivo: string; estado: EstadoChecagem; motivo: string | null }
 export interface Verificacao { mods: Checagem[]; rastros: string[] }
 
-export const atualizacoes = (instancia: string, tipo: TipoConteudo) => invoke<Atualizacao[]>('conteudo_atualizacoes', { instancia, tipo })
+export const atualizacoes = (instancia: string, tipo: TipoConteudo) => invoke<AtualizacaoMod[]>('conteudo_atualizacoes', { instancia, tipo })
 export const atualizarTodos = (instancia: string, tipo: TipoConteudo) =>
   invoke<{ feitos: string[]; falhas: { titulo: string; erro: string }[] }>('conteudo_atualizar_todos', { instancia, tipo })
 export const verificarMods = (instancia: string) => invoke<Verificacao>('conteudo_verificar', { instancia })

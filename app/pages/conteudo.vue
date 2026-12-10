@@ -2,7 +2,7 @@
 import {
   ABAS, MODS_BOOST, abrirPasta, adicionar, alternar, boost, buscar, categoria, categoriaPrincipal, downloads, estadoBoost, instalar, listar, remover,
   type EstadoBoost, type Instalado, type Ordem, type ResultadoBusca, type TipoConteudo,
-  atualizacoes, atualizarTodos, verificarMods, type Atualizacao, type Verificacao,
+  atualizacoes, atualizarTodos, verificarMods, type AtualizacaoMod, type Verificacao,
 } from '~/composables/useConteudo'
 import { useJogo } from '~/composables/useJogo'
 import { buscarModpacks, carregarInstancias, instalarModpack, nomeInstancia, rotuloInstancia, rotuloLoader, useInstancias, type Instancia } from '~/composables/useInstancias'
@@ -76,7 +76,7 @@ async function carregarInstalados() {
 }
 
 // --- Atualizações em lote e checagem de malware -----------------------------
-const novas = ref<Atualizacao[]>([])
+const novas = ref<AtualizacaoMod[]>([])
 const novaDe = computed(() => new Map(novas.value.map((a) => [a.arquivo, a])))
 const atualizando = ref(false)
 const verificacao = ref<Verificacao | null>(null)
@@ -449,11 +449,7 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
           <button type="button" :aria-pressed="modo === 'instalados'" @click="modo = 'instalados'">{{ t('Instalados ({n})', { n: instalados.length }) }}</button>
         </div>
         <label v-if="modo === 'explorar'" class="campo linha">{{ t('Ordenar') }}
-          <select v-model="ordem">
-            <option value="relevance">{{ t('Relevância') }}</option>
-            <option value="downloads">{{ t('Mais baixados') }}</option>
-            <option value="updated">{{ t('Atualizados') }}</option>
-          </select>
+          <Seletor v-model="ordem" :opcoes="[{ valor: 'relevance', rotulo: t('Relevância') }, { valor: 'downloads', rotulo: t('Mais baixados') }, { valor: 'updated', rotulo: t('Atualizados') }]" />
         </label>
         <button v-else type="button" class="botao-2" @click="abrirPasta(instancia, tipo!)">{{ t('Abrir a pasta') }}</button>
       </div>

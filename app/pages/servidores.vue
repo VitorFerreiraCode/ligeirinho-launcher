@@ -119,9 +119,7 @@ const falha = (s: Servidor) => { const m = medicao(s); return m && 'erro' in m ?
           <span class="apagado pequeno">{{ status(s)!.versao }}</span>
         </div>
         <div class="acoes">
-          <select v-model="escolha[s.endereco]" :aria-label="t('Instância para {nome}', { nome: s.nome })">
-            <option v-for="i in instancias" :key="i.id" :value="i.id">{{ nomeInstancia(i) }} · {{ i.versao }}</option>
-          </select>
+          <Seletor v-model="escolha[s.endereco]!" :rotulo="t('Instância para {nome}', { nome: s.nome })" :opcoes="instancias.map((i) => ({ valor: i.id, rotulo: nomeInstancia(i), detalhe: i.versao }))" />
           <button type="button" class="botao" :disabled="ocupado" @click="entrar(s)">{{ t('Entrar') }}</button>
           <button v-if="!s.destaque" type="button" class="botao-2" :aria-label="t('Remover {nome}', { nome: s.nome })" @click="removendo = s">{{ t('Remover') }}</button>
         </div>

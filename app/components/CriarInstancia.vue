@@ -81,10 +81,7 @@ async function confirmar() {
         <span class="apagado dica">{{ t(LOADERS.find((l) => l.id === loader)?.dica ?? '') }}</span>
       </fieldset>
       <label class="campo">{{ t('Versão do jogo') }}
-        <select v-model="versao" :disabled="carregando || !lista.length">
-          <option v-if="carregando" value="">{{ t('Carregando…') }}</option>
-          <option v-for="v in lista" :key="v" :value="v">{{ v }}</option>
-        </select>
+        <Seletor v-model="versao" :desativado="carregando || !lista.length" :vazio="carregando ? t('Carregando…') : ''" :opcoes="lista.map((v) => ({ valor: v, rotulo: v }))" />
       </label>
       <fieldset class="campo">
         <legend>{{ t('Ícone') }}</legend>

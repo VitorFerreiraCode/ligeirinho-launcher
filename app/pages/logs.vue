@@ -112,9 +112,7 @@ onMounted(async () => {
 
 <template>
   <Cabecalho :titulo="t('Logs')" :sub="t('O que o jogo escreveu: útil quando algo dá errado.')">
-    <select v-model="instancia" :aria-label="t('Instância')" class="seletor">
-      <option v-for="i in lista" :key="i.id" :value="i.id">{{ nomeInstancia(i) }} · {{ i.versao }}</option>
-    </select>
+    <Seletor v-model="instancia" :rotulo="t('Instância')" :opcoes="lista.map((i) => ({ valor: i.id, rotulo: nomeInstancia(i), detalhe: i.versao }))" />
   </Cabecalho>
 
   <div class="grade">

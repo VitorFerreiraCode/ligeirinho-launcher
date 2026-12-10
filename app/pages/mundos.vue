@@ -117,9 +117,7 @@ onMounted(async () => {
   <div class="topo">
     <label class="escolher">
       <span class="apagado">{{ t('Instância') }}</span>
-      <select v-model="instancia">
-        <option v-for="i in instancias" :key="i.id" :value="i.id">{{ rotuloInstancia(i) }}</option>
-      </select>
+      <Seletor v-model="instancia" :opcoes="instancias.map((i) => ({ valor: i.id, rotulo: rotuloInstancia(i) }))" />
     </label>
     <button type="button" class="botao-2" :disabled="!noApp" @click="invoke('backup_abrir_pasta', { instancia })">{{ t('Abrir pasta dos backups') }}</button>
   </div>

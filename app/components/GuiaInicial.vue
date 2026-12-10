@@ -82,11 +82,7 @@ async function terminar() {
       <label class="marcar"><input v-model="cfg.discord" type="checkbox"> {{ t('Mostrar no Discord que estou jogando') }}</label>
       <label class="campo-linha">
         {{ t('Quando o jogo abrir') }}
-        <select v-model="cfg.aoJogar">
-          <option value="manter">{{ t('Deixar o launcher aberto') }}</option>
-          <option value="minimizar">{{ t('Minimizar o launcher') }}</option>
-          <option value="esconder">{{ t('Esconder o launcher') }}</option>
-        </select>
+        <Seletor v-model="cfg.aoJogar" :opcoes="[{ valor: 'manter', rotulo: t('Deixar o launcher aberto') }, { valor: 'minimizar', rotulo: t('Minimizar o launcher') }, { valor: 'esconder', rotulo: t('Esconder o launcher') }]" />
       </label>
     </div>
 
