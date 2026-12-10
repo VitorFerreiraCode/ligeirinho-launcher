@@ -26,6 +26,7 @@ Etapas que dependem de contas e segredos (Railway, client ID do Azure, id do Dis
 | E17 | Premium por keys (beta, vitalícia, dev, admin, owner), trocar por uma melhor, vínculo com e-mail, em Configurações | 7 | 0.0.19 | ✅ 10/12 |
 | E18 | conta em até 2 computadores e um ativo por vez, key presa à conta do Minecraft (e-mail opcional), skin do personagem trocada na conta oficial, placa de vídeo sempre automática | 4 | 0.0.20 | ✅ 10/12 |
 | E19 | launcher mais leve (memória, CPU e disco medidos antes e depois) | 4 | 0.0.21 | ✅ 10/12 |
+| E20 | preparo do beta: instaladores sem certificado (macOS ad-hoc), roteiro de release, site com Como instalar, privacidade e termos atualizados | 4 | 0.0.22 | ✅ 10/12 |
 
 ## Depende do Vitor
 
