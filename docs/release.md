@@ -30,7 +30,9 @@ da sua máquina). Sem a chave do updater, o CI falha ao gerar o `latest.json`.
 1. A versão já sobe a cada etapa (`0.0.N` em package.json, tauri.conf.json, Cargo.toml).
 2. `git push origin main`, depois `git tag v0.0.N && git push origin v0.0.N`.
 3. O workflow `release.yml` compila Windows, Linux e macOS (Intel e Apple) e cria um **rascunho** de release.
-4. Confira os arquivos no rascunho e clique em **Publish release**. Só release publicada (não rascunho, não
+4. Confira os arquivos no rascunho: o `latest.json` precisa ter `windows-x86_64`, `linux-x86_64`,
+   `darwin-x86_64` e `darwin-aarch64`. O macOS só entra com o alvo `app` em `bundle.targets` (é dele que sai o
+   `.app.tar.gz` de atualização; só `dmg` não basta). Depois confira e clique em **Publish release**. Só release publicada (não rascunho, não
    pré-release) entra em `releases/latest/download/latest.json`, que é onde o launcher procura atualização.
 
 ## Primeiro teste da atualização automática
