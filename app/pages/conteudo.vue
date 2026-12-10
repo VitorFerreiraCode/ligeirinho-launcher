@@ -2,6 +2,7 @@
 import {
   ABAS, MODS_BOOST, abrirPasta, adicionar, alternar, boost, buscar, categoria, categoriaPrincipal, downloads, estadoBoost, instalar, listar, remover,
   type EstadoBoost, type Instalado, type Ordem, type ResultadoBusca, type TipoConteudo,
+  atualizacoes, atualizarTodos, verificarMods, type Atualizacao, type Verificacao,
 } from '~/composables/useConteudo'
 import { useJogo } from '~/composables/useJogo'
 import { buscarModpacks, carregarInstancias, instalarModpack, nomeInstancia, rotuloInstancia, rotuloLoader, useInstancias, type Instancia } from '~/composables/useInstancias'
@@ -71,6 +72,57 @@ async function carregarInstalados() {
   } catch (e) {
     erroLista.value = String(e)
   }
+  void procurarAtualizacoes()
+}
+
+// --- Atualizações em lote e checagem de malware -----------------------------
+const novas = ref<Atualizacao[]>([])
+const novaDe = computed(() => new Map(novas.value.map((a) => [a.arquivo, a])))
+const atualizando = ref(false)
+const verificacao = ref<Verificacao | null>(null)
+const verificando = ref(false)
+const checagemDe = computed(() => new Map((verificacao.value?.mods ?? []).map((c) => [c.arquivo, c])))
+const perigosos = computed(() => (verificacao.value?.mods ?? []).filter((c) => c.estado === 'perigoso'))
+const naoConferidos = computed(() => (verificacao.value?.mods ?? []).filter((c) => c.estado === 'naoConferido').length)
+
+/** Sem internet só não mostra nada: a lista continua funcionando. */
+async function procurarAtualizacoes() {
+  const [i, tp] = [instancia.value, tipo.value]
+  if (!tp) return
+  try {
+    const r = await atualizacoes(i, tp)
+    if (i === instancia.value && tp === tipo.value) novas.value = r
+  } catch {
+    novas.value = []
+  }
+}
+
+async function atualizarTudo() {
+  if (!tipo.value) return
+  atualizando.value = true
+  erroAcao.value = ''
+  try {
+    const r = await atualizarTodos(instancia.value, tipo.value)
+    avisar(r.feitos.length === 1 ? t('1 item atualizado.') : t('{n} itens atualizados.', { n: r.feitos.length }))
+    if (r.falhas.length) erroAcao.value = r.falhas.map((f) => t('{titulo}: {erro}', f)).join(' · ')
+    await carregarInstalados()
+  } catch (e) {
+    erroAcao.value = String(e)
+  } finally {
+    atualizando.value = false
+  }
+}
+
+async function verificar() {
+  verificando.value = true
+  erroAcao.value = ''
+  try {
+    verificacao.value = await verificarMods(instancia.value)
+  } catch (e) {
+    erroAcao.value = String(e)
+  } finally {
+    verificando.value = false
+  }
 }
 
 const projetosInstalados = computed(() => new Set(instalados.value.map((i) => i.origem?.projeto).filter(Boolean)))
@@ -122,6 +174,8 @@ watch(termo, () => {
   }, 350)
 })
 watch([aba, instancia], () => {
+  novas.value = []
+  verificacao.value = null
   resultados.value = []
   instalados.value = []
   estado.value = null
@@ -442,7 +496,30 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
       </section>
 
       <section v-else-if="aba !== 'modpack'" class="cartao lista">
-        <div class="fonte">{{ t('Arraste arquivos {extensao} para esta janela para adicionar.', { extensao }) }}</div>
+        <div class="fonte fonte-acoes">
+          <span>{{ t('Arraste arquivos {extensao} para esta janela para adicionar.', { extensao }) }}</span>
+          <span class="acoes-lista">
+            <button v-if="aba === 'mod'" type="button" class="botao-2" :disabled="verificando || !instalados.length" @click="verificar">
+              {{ verificando ? t('Verificando…') : t('Verificar mods') }}
+            </button>
+            <button v-if="novas.length" type="button" class="botao" :disabled="atualizando" @click="atualizarTudo">
+              {{ atualizando ? t('Atualizando…') : t('Atualizar tudo ({n})', { n: novas.length }) }}
+            </button>
+          </span>
+        </div>
+        <div v-if="verificacao" class="checagem" :class="{ perigo: perigosos.length || verificacao.rastros.length }" role="status">
+          <template v-if="perigosos.length || verificacao.rastros.length">
+            <p class="titulo-checagem">{{ t('Achamos malware conhecido. Não jogue esta instância.') }}</p>
+            <p v-for="c in perigosos" :key="c.arquivo">{{ t('{arquivo}: {motivo}. Remova o arquivo.', { arquivo: c.arquivo, motivo: c.motivo ?? '' }) }}</p>
+            <p v-if="verificacao.rastros.length">{{ t('O computador também tem arquivos deixados pelo malware: {lista}. Apague-os, troque as senhas e passe um antivírus.', { lista: verificacao.rastros.join(', ') }) }}</p>
+          </template>
+          <template v-else>
+            <p class="titulo-checagem">{{ t('Nenhum malware conhecido nos mods.') }}</p>
+            <p v-if="naoConferidos" class="apagado">
+              {{ naoConferidos === 1 ? t('1 mod não veio do Modrinth: confira se você confia em quem o publicou.') : t('{n} mods não vieram do Modrinth: confira se você confia em quem os publicou.', { n: naoConferidos }) }}
+            </p>
+          </template>
+        </div>
         <p v-if="erroLista" class="linha-vazia erro" role="alert">{{ erroLista }}</p>
         <p v-else-if="!instalados.length" class="linha-vazia apagado">{{ t('Nada instalado aqui ainda. Use Explorar ou arraste um arquivo {extensao}.', { extensao }) }}</p>
         <div v-for="i in instalados" :key="i.arquivo" class="item" :class="{ desligado: !i.ativo }">
@@ -454,6 +531,10 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
               <span class="nome">{{ i.nome }}</span>
               <span v-if="i.versao" class="chip">{{ i.versao }}</span>
               <span v-if="i.protegido" class="chip">{{ t('Incluso no launcher') }}</span>
+              <span v-if="novaDe.get(i.arquivo)" class="chip chip-nova">{{ t('Nova: {versao}', { versao: novaDe.get(i.arquivo)!.nova }) }}</span>
+              <span v-if="checagemDe.get(i.arquivo)?.estado === 'perigoso'" class="chip chip-perigo">{{ t('Malware') }}</span>
+              <span v-else-if="checagemDe.get(i.arquivo)?.estado === 'modrinth'" class="chip chip-ok">{{ t('Conferido no Modrinth') }}</span>
+              <span v-else-if="checagemDe.get(i.arquivo)?.estado === 'naoConferido'" class="chip">{{ t('Origem desconhecida') }}</span>
             </div>
             <span class="apagado desc">{{ i.protegido ? t('Menus, HUD e cosméticos do Ligeirinho. Fica sempre ligado.') : i.arquivo }}</span>
           </div>
@@ -494,6 +575,15 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
 
 <style scoped>
 .abas { display: flex; gap: 4px; border-bottom: 1px solid var(--borda); flex-wrap: wrap; }
+.fonte-acoes { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.acoes-lista { display: flex; gap: 8px; }
+.checagem { margin: 0 16px 12px; padding: 12px 16px; border: 1px solid var(--borda); border-left: 3px solid var(--roxo); }
+.checagem.perigo { border-left-color: #ef4444; background: rgba(239, 68, 68, 0.08); }
+.checagem p { margin: 4px 0; }
+.titulo-checagem { font-weight: 600; }
+.chip.chip-nova { color: var(--roxo-claro, #c4b5fd); }
+.chip.chip-perigo { color: #fff; background: #b91c1c; }
+.chip.chip-ok { color: #86efac; }
 .aba { background: transparent; border: 0; border-bottom: 3px solid transparent; color: var(--apagado); padding: 12px 16px; min-height: 44px; font-size: 15px; }
 .aba:hover { color: var(--texto); }
 .aba[aria-selected='true'] { color: var(--texto); border-bottom-color: var(--roxo); font-weight: 600; }

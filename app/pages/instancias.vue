@@ -18,6 +18,40 @@ function avisar(texto: string) {
   aviso.value = texto
   erro.value = ''
 }
+
+// --- Importar de outros launchers (Prism, MultiMC, CurseForge, oficial) -----------------
+interface Encontrada { launcher: string; nome: string; versao: string; loader: string; pasta: string; mods: number; mundos: number; motivo: string | null }
+// Nome de launcher que o núcleo manda em português (os outros são nomes próprios).
+_t('Minecraft oficial')
+const procurando = ref(false)
+const encontradas = ref<Encontrada[] | null>(null)
+const importandoDe = ref('')
+
+async function procurarOutros() {
+  procurando.value = true
+  try {
+    encontradas.value = await invoke<Encontrada[]>('importar_procurar')
+  } catch (e) {
+    erro.value = String(e)
+  } finally {
+    procurando.value = false
+  }
+}
+
+async function importarDeOutro(e: Encontrada) {
+  importandoDe.value = e.pasta
+  try {
+    const i = await invoke<Instancia>('importar_instancia', { pasta: e.pasta })
+    await carregarInstancias()
+    encontradas.value = null
+    avisar(t('{nome} importada do {launcher}: mods, mundos e configurações copiados. A original continua lá.', { nome: i.nome, launcher: t(e.launcher) }))
+  } catch (x) {
+    erro.value = String(x)
+    encontradas.value = null
+  } finally {
+    importandoDe.value = ''
+  }
+}
 async function tentar(acao: () => Promise<unknown>) {
   erro.value = ''
   try {
@@ -271,6 +305,9 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
     <p class="apagado" v-html="t('Arraste um arquivo <strong>.mrpack</strong> para esta janela para criar uma instância com ele, ou instale um modpack do Modrinth. Para montar o seu, crie uma instância, adicione os mods e use <strong>Exportar .mrpack</strong> no menu dela.')" />
     <div class="botoes-importar">
       <NuxtLink to="/conteudo?aba=modpack" class="botao-2">{{ t('Buscar modpacks no Modrinth') }}</NuxtLink>
+      <button v-if="noApp" type="button" class="botao-2" :disabled="procurando" @click="procurarOutros">
+        {{ procurando ? t('Procurando…') : t('Importar de outro launcher') }}
+      </button>
     </div>
   </section>
 
@@ -300,6 +337,24 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
       <button type="button" class="botao-2" @click="renomeando = null">{{ t('Cancelar') }}</button>
       <button type="button" class="botao" :disabled="!nomeEditado.trim()" @click="confirmarRenomear()">{{ t('Salvar') }}</button>
     </template>
+  </Modal>
+
+  <Modal :aberto="!!encontradas" :titulo="t('Importar de outro launcher')" largo @fechar="encontradas = null">
+    <p class="apagado">{{ t('Prism Launcher, MultiMC, CurseForge e o launcher oficial. Copiamos mods, resource packs, shaders, mundos e configurações; a instância original não muda.') }}</p>
+    <p v-if="!encontradas?.length" class="nota">{{ t('Não achamos instâncias de outros launchers neste computador.') }}</p>
+    <ul v-else class="encontradas">
+      <li v-for="e in encontradas" :key="e.pasta">
+        <div>
+          <strong>{{ e.nome }}</strong>
+          <span class="apagado">{{ t(e.launcher) }} · {{ e.versao }} {{ rotuloLoader(e.loader) }}</span>
+          <small class="apagado">{{ e.mods === 1 ? t('1 mod') : t('{n} mods', { n: e.mods }) }} · {{ e.mundos === 1 ? t('1 mundo') : t('{n} mundos', { n: e.mundos }) }}</small>
+          <small v-if="e.motivo" class="erro">{{ e.motivo }}</small>
+        </div>
+        <button type="button" class="botao-2" :disabled="!!e.motivo || !!importandoDe" @click="importarDeOutro(e)">
+          {{ importandoDe === e.pasta ? t('Importando…') : t('Importar') }}
+        </button>
+      </li>
+    </ul>
   </Modal>
 
   <Modal :aberto="!!removendo" :titulo="t('Apagar {nome}?', { nome: removendo ? nomeInstancia(removendo) : '' })" @fechar="removendo = null">
@@ -347,6 +402,9 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
 .importar { padding: 24px; display: flex; flex-direction: column; gap: 12px; }
 .importar h2 { margin: 0; font-size: 20px; font-weight: 800; }
 .importar p { margin: 0; line-height: 1.5; font-size: 14px; }
+.encontradas { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow: auto; }
+.encontradas li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid var(--borda); }
+.encontradas li > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .botoes-importar { display: flex; gap: 12px; flex-wrap: wrap; }
 
 .form { display: flex; flex-direction: column; gap: 16px; }

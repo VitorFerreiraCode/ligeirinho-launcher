@@ -17,7 +17,7 @@ Etapas que dependem de contas e segredos (Railway, client ID do Azure, id do Dis
 | E8 | Java por versão, GPU dedicada e jogo independente do launcher | 4 | 0.0.10 | ✅ 10/12 |
 | E9 | relatório de crash opcional e página de privacidade | 4 | 0.0.11 | ✅ 10/12 |
 | E10 | inglês | 4 | 0.0.12 | ✅ 10/12 |
-| E11 | atualizar mods em lote, importar de outros launchers, checagem de malware | 5 | 0.0.13 | |
+| E11 | atualizar mods em lote, importar de outros launchers, checagem de malware | 5 | 0.0.13 | ✅ 10/12 |
 | E12 | servidores BR com ping e entrar com um clique | 6 | 0.0.14 | |
 
 ## Depende do Vitor

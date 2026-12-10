@@ -640,6 +640,84 @@ pub async fn instalar(http: &reqwest::Client, alvo: &Alvo, tipo: Tipo, projeto: 
     Ok(instalados)
 }
 
+/// Uma atualização disponível no Modrinth para algo instalado por ele.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Atualizacao {
+    pub arquivo: String,
+    pub projeto: String,
+    pub titulo: String,
+    pub atual: String,
+    pub nova: String,
+}
+
+#[derive(Deserialize)]
+struct VersaoAtualizada {
+    project_id: String,
+    version_number: String,
+    files: Vec<ArquivoModrinth>,
+}
+
+/// O que tem versão nova para esta instância (uma chamada só ao Modrinth, pelos SHA-1 dos arquivos).
+/// Só olha o que veio do Modrinth; o mod do Ligeirinho e arquivos soltos ficam de fora.
+pub async fn atualizacoes(http: &reqwest::Client, alvo: &Alvo, tipo: Tipo) -> Resultado<Vec<Atualizacao>> {
+    let indice = ler_indice(&alvo.pasta);
+    let pasta = alvo.pasta_tipo(tipo);
+    let mut por_hash: BTreeMap<String, (String, Origem)> = BTreeMap::new();
+    for (nome, origem) in &indice.arquivos {
+        let caminho = [pasta.join(nome), pasta.join(format!("{nome}{DESATIVADO}"))].into_iter().find(|c| c.is_file());
+        let Some(caminho) = caminho else { continue };
+        if let Ok(h) = download::sha1_arquivo(&caminho) {
+            por_hash.insert(h, (nome.clone(), origem.clone()));
+        }
+    }
+    if por_hash.is_empty() {
+        return Ok(Vec::new());
+    }
+    let url = format!("{API}/version_files/update");
+    let corpo = serde_json::json!({
+        "hashes": por_hash.keys().collect::<Vec<_>>(),
+        "algorithm": "sha1",
+        "loaders": alvo.loaders(tipo),
+        "game_versions": [&alvo.versao],
+    });
+    let r: BTreeMap<String, VersaoAtualizada> = http
+        .post(&url)
+        .json(&corpo)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|fonte| Erro::Rede { url: url.clone(), fonte })?
+        .json()
+        .await
+        .map_err(|fonte| Erro::Rede { url, fonte })?;
+    let mut lista: Vec<Atualizacao> = r
+        .into_iter()
+        .filter_map(|(hash, v)| {
+            let (arquivo, origem) = por_hash.get(&hash.to_ascii_lowercase())?.clone();
+            // A "atualização" que o Modrinth devolve pode ser o próprio arquivo: aí não há nada novo.
+            let novo = v.files.iter().find(|f| f.primary).or(v.files.first())?;
+            (novo.hashes.get("sha1").map(|h| h.to_ascii_lowercase()) != Some(hash.to_ascii_lowercase()))
+                .then(|| Atualizacao { arquivo, projeto: v.project_id, titulo: origem.titulo, atual: origem.versao, nova: v.version_number })
+        })
+        .collect();
+    lista.sort_by(|a, b| a.titulo.to_lowercase().cmp(&b.titulo.to_lowercase()));
+    Ok(lista)
+}
+
+/// Atualiza tudo de uma vez. Devolve os títulos atualizados e os que falharam (título, erro).
+pub async fn atualizar_todos(http: &reqwest::Client, alvo: &Alvo, tipo: Tipo) -> Resultado<(Vec<String>, Vec<(String, String)>)> {
+    let mut feitos = Vec::new();
+    let mut falhas = Vec::new();
+    for a in atualizacoes(http, alvo, tipo).await? {
+        match instalar(http, alvo, tipo, &a.projeto).await {
+            Ok(_) => feitos.push(a.titulo),
+            Err(e) => falhas.push((a.titulo, e.to_string())),
+        }
+    }
+    Ok((feitos, falhas))
+}
+
 fn rotulo_loader(loader: &str) -> &'static str {
     match loader {
         "forge" => "Forge",

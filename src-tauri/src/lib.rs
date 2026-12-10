@@ -783,6 +783,28 @@ async fn conteudo_remover(instancia: String, tipo: String, arquivo: String) -> R
     conteudo::remover(&alvo(&instancia)?, ler_tipo(&tipo)?, &arquivo).await.map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+async fn conteudo_atualizacoes(instancia: String, tipo: String) -> Result<Vec<conteudo::Atualizacao>, String> {
+    conteudo::atualizacoes(&net::cliente(), &alvo(&instancia)?, ler_tipo(&tipo)?).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn conteudo_atualizar_todos(instancia: String, tipo: String) -> Result<serde_json::Value, String> {
+    let (feitos, falhas) = conteudo::atualizar_todos(&net::cliente(), &alvo(&instancia)?, ler_tipo(&tipo)?).await.map_err(|e| e.to_string())?;
+    let falhas: Vec<_> = falhas.into_iter().map(|(titulo, erro)| serde_json::json!({ "titulo": titulo, "erro": erro })).collect();
+    Ok(serde_json::json!({ "feitos": feitos, "falhas": falhas }))
+}
+
+/// Checagem de malware nos mods da instância (assinatura do fractureiser + hash conhecido no Modrinth)
+/// e dos rastros que ele deixa no sistema.
+#[tauri::command]
+async fn conteudo_verificar(instancia: String) -> Result<serde_json::Value, String> {
+    let pasta = alvo(&instancia)?.pasta.join("mods");
+    let mods = ligeirinho_core::verificacao::verificar_pasta(&net::cliente(), &pasta, "ligeirinho.jar").await.map_err(|e| e.to_string())?;
+    let rastros: Vec<String> = ligeirinho_core::verificacao::rastros_no_sistema().iter().map(|p| p.display().to_string()).collect();
+    Ok(serde_json::json!({ "mods": mods, "rastros": rastros }))
+}
+
 /// Arquivos arrastados para a janela (caminhos vindos do evento de drag-and-drop do Tauri).
 #[tauri::command]
 async fn conteudo_adicionar(instancia: String, tipo: String, caminhos: Vec<String>) -> Result<Vec<String>, String> {
@@ -834,6 +856,29 @@ async fn instancias_criar(nome: String, versao: String, loader: String) -> Resul
     let disponiveis = instancias::versoes(&net::cliente(), &loader).await.map_err(|e| e.to_string())?;
     instancias::validar(&loader, &versao, &disponiveis).map_err(|e| e.to_string())?;
     instancias::criar(&pastas()?, &nome, &versao, &loader, None).map_err(|e| e.to_string())
+}
+
+/// Instâncias de outros launchers neste computador (Prism, MultiMC, CurseForge, oficial).
+#[tauri::command]
+async fn importar_procurar() -> Vec<ligeirinho_core::importar::Encontrada> {
+    tauri::async_runtime::spawn_blocking(ligeirinho_core::importar::procurar).await.unwrap_or_default()
+}
+
+/// Importa a instância achada em `pasta` (de novo procurada aqui: o caminho não vem livre do webview).
+#[tauri::command]
+async fn importar_instancia(pasta: String) -> Result<Instancia, String> {
+    let achada = tauri::async_runtime::spawn_blocking(ligeirinho_core::importar::procurar)
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|e| e.pasta.to_string_lossy() == pasta)
+        .ok_or("Essa instância não está mais lá.")?;
+    if achada.motivo.is_none() {
+        let disponiveis = instancias::versoes(&net::cliente(), &achada.loader).await.map_err(|e| e.to_string())?;
+        instancias::validar(&achada.loader, &achada.versao, &disponiveis).map_err(|e| e.to_string())?;
+    }
+    let p = pastas()?;
+    tauri::async_runtime::spawn_blocking(move || ligeirinho_core::importar::importar(&p, &achada)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1100,6 +1145,9 @@ pub fn run() {
             conteudo_alternar,
             conteudo_remover,
             conteudo_adicionar,
+            conteudo_atualizacoes,
+            conteudo_atualizar_todos,
+            conteudo_verificar,
             conteudo_boost,
             conteudo_boost_estado,
             conteudo_abrir_pasta,
@@ -1123,6 +1171,8 @@ pub fn run() {
             modpack_buscar,
             modpack_instalar,
             modpack_importar,
+            importar_procurar,
+            importar_instancia,
             modpack_exportar
         ])
         .run(tauri::generate_context!())

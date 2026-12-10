@@ -16,6 +16,7 @@ pub mod cosmeticos;
 pub mod download;
 pub mod error;
 pub mod gpu;
+pub mod importar;
 pub mod iniciar;
 pub mod instancias;
 pub mod java;
@@ -29,5 +30,6 @@ pub mod paths;
 pub mod platform;
 pub mod sessao;
 pub mod system;
+pub mod verificacao;
 
 pub use error::{Erro, Resultado};
