@@ -52,6 +52,9 @@ struct Jogo {
     fechar: Mutex<Option<oneshot::Sender<()>>>,
     /// Jogo aberto agora: nome da instância, pasta e início (ms), para a presença.
     atual: Mutex<Option<(String, String, i64)>>,
+    /// "Sair" com o jogo aberto: o launcher some e só encerra quando o jogo fechar
+    /// (o jogo escreve o log no nosso pipe; sair antes derrubaria ele).
+    sair_depois: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone, Serialize)]
@@ -245,6 +248,10 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
         };
         jogo.fechar.lock().unwrap().take();
         jogo.atual.lock().unwrap().take();
+        if jogo.sair_depois.load(std::sync::atomic::Ordering::Relaxed) {
+            app.exit(0);
+            return;
+        }
         match resultado {
             Ok(codigo) => estado(EstadoJogo::Fechado { codigo }),
             Err(mensagem) => estado(EstadoJogo::Falhou { mensagem }),
@@ -331,6 +338,19 @@ async fn rodar(
             jvm_extra.push("-Dligeirinho.loginDev=true".into());
         }
     }
+    // Java 8 sem Boost: G1 ajustado no lugar do coletor padrão (o Boost já traz o dele).
+    let por_versao = iniciar::flags_por_versao(preparada.componente_java(), &jvm_extra);
+    jvm_extra.extend(por_versao);
+    // Notebook com duas placas: o jogo abre na dedicada.
+    let mut ambiente = Vec::new();
+    if cfg.gpu_dedicada {
+        let gpus = ligeirinho_core::gpu::detectar();
+        ambiente = ligeirinho_core::gpu::variaveis(&gpus);
+        ligeirinho_core::gpu::preferir_dedicada(&preparada.java);
+        if !ambiente.is_empty() {
+            let _ = app.emit("jogo-log", "[Ligeirinho] duas placas de vídeo: abrindo na dedicada".to_string());
+        }
+    }
     let op = Opcoes {
         memoria_mb: memoria,
         pasta_jogo: pastas.instancia(pasta),
@@ -338,6 +358,7 @@ async fn rodar(
         altura: Some(cfg.altura),
         jvm_extra,
         tela_cheia: cfg.tela_cheia,
+        ambiente,
     };
     let conversor = Arc::new(Mutex::new(Conversor::default()));
     let emissor = app.clone();
@@ -921,6 +942,20 @@ pub fn run() {
                 |app| {
                     if let Some(tx) = app.state::<Arc<Jogo>>().fechar.lock().unwrap().take() {
                         let _ = tx.send(());
+                    }
+                },
+                |app| {
+                    let jogo = app.state::<Arc<Jogo>>();
+                    if jogo.fechar.lock().unwrap().is_some() {
+                        jogo.sair_depois.store(true, std::sync::atomic::Ordering::Relaxed);
+                        if let Some(j) = app.get_webview_window("main") {
+                            let _ = j.hide();
+                        }
+                        if let Some(t) = app.tray_by_id("principal") {
+                            let _ = t.set_visible(false);
+                        }
+                    } else {
+                        app.exit(0);
                     }
                 },
             ) {

@@ -27,6 +27,8 @@ pub struct Config {
     pub bandeja: bool,
     /// Guia da primeira execução concluído ou pulado.
     pub guia_concluido: bool,
+    /// Notebook com duas placas: abrir o jogo na dedicada.
+    pub gpu_dedicada: bool,
 }
 
 impl Default for Config {
@@ -43,6 +45,7 @@ impl Default for Config {
             mostrar_servidor: true,
             bandeja: true,
             guia_concluido: false,
+            gpu_dedicada: true,
         }
     }
 }

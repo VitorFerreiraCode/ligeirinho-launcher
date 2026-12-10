@@ -33,12 +33,17 @@ pub fn instancia_dos_argumentos(args: &[String]) -> Option<String> {
     args.get(i + 1).filter(|id| !id.starts_with('-')).cloned()
 }
 
-pub fn criar(app: &AppHandle, jogar: impl Fn(&AppHandle, Option<String>) + Send + Sync + 'static, fechar_jogo: impl Fn(&AppHandle) + Send + Sync + 'static) -> tauri::Result<()> {
+pub fn criar(
+    app: &AppHandle,
+    jogar: impl Fn(&AppHandle, Option<String>) + Send + Sync + 'static,
+    fechar_jogo: impl Fn(&AppHandle) + Send + Sync + 'static,
+    sair: impl Fn(&AppHandle) + Send + Sync + 'static,
+) -> tauri::Result<()> {
     let abrir = MenuItem::with_id(app, "abrir", "Abrir o Ligeirinho", true, None::<&str>)?;
     let jogar_item = MenuItem::with_id(app, "jogar", "Jogar (continuar)", true, None::<&str>)?;
     let fechar = MenuItem::with_id(app, "fechar-jogo", "Fechar o jogo", true, None::<&str>)?;
-    let sair = MenuItem::with_id(app, "sair", "Sair", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&abrir, &jogar_item, &fechar, &PredefinedMenuItem::separator(app)?, &sair])?;
+    let sair_item = MenuItem::with_id(app, "sair", "Sair", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&abrir, &jogar_item, &fechar, &PredefinedMenuItem::separator(app)?, &sair_item])?;
     let mut b = TrayIconBuilder::with_id("principal").tooltip("Ligeirinho Launcher").menu(&menu).show_menu_on_left_click(false);
     if let Some(icone) = app.default_window_icon() {
         b = b.icon(icone.clone());
@@ -47,7 +52,7 @@ pub fn criar(app: &AppHandle, jogar: impl Fn(&AppHandle, Option<String>) + Send 
         "abrir" => mostrar(app),
         "jogar" => jogar(app, None),
         "fechar-jogo" => fechar_jogo(app),
-        "sair" => app.exit(0),
+        "sair" => sair(app),
         _ => {}
     })
     .on_tray_icon_event(|tray, ev| {

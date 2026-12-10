@@ -139,6 +139,14 @@ const gb = (mb: number) => `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
 
       <div class="campo">
         <div class="rotulo-campo">
+          <span>Placa de vídeo dedicada</span>
+          <small class="apagado">Em notebooks com duas placas, abre o jogo na mais forte. Sem efeito com uma placa só.</small>
+        </div>
+        <label class="marcar"><input v-model="cfg.gpuDedicada" type="checkbox"> Ligado</label>
+      </div>
+
+      <div class="campo">
+        <div class="rotulo-campo">
           <span>Fechar para a bandeja</span>
           <small class="apagado">Fechar a janela deixa o Ligeirinho perto do relógio, com Jogar e Sair no menu. Desligado, fechar a janela fecha o launcher.</small>
         </div>

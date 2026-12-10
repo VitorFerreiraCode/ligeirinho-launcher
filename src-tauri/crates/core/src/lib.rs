@@ -14,6 +14,7 @@ pub mod conteudo;
 pub mod cosmeticos;
 pub mod download;
 pub mod error;
+pub mod gpu;
 pub mod iniciar;
 pub mod instancias;
 pub mod java;

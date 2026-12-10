@@ -13,6 +13,7 @@ export interface Config {
   mostrarServidor: boolean
   bandeja: boolean
   guiaConcluido: boolean
+  gpuDedicada: boolean
 }
 
 export interface ConfigTela {

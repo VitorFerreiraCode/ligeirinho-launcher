@@ -50,6 +50,22 @@ pub struct Opcoes {
     /// Argumentos extras da JVM (ex.: `-Dligeirinho.api=...` em desenvolvimento).
     pub jvm_extra: Vec<String>,
     pub tela_cheia: bool,
+    /// Variáveis de ambiente do processo do jogo (GPU dedicada no Linux).
+    pub ambiente: Vec<(String, String)>,
+}
+
+/// Flags do Java por versão, quando o jogador e o Boost não escolheram outras.
+/// Java 8 (até a 1.16) usa o coletor Parallel por padrão, que trava o jogo a cada coleta;
+/// o G1 ajustado para cliente deixa os quadros mais constantes. Do Java 17 em diante o G1 já é o padrão.
+pub fn flags_por_versao(componente_java: &str, ja_tem: &[String]) -> Vec<String> {
+    let escolheu_gc = ja_tem.iter().any(|a| a.starts_with("-XX:+Use") && a.ends_with("GC"));
+    if escolheu_gc || componente_java != java::COMPONENTE_LEGADO {
+        return Vec::new();
+    }
+    ["-XX:+UseG1GC", "-XX:+UnlockExperimentalVMOptions", "-XX:G1NewSizePercent=20", "-XX:G1ReservePercent=20", "-XX:MaxGCPauseMillis=50", "-XX:G1HeapRegionSize=16M"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
 }
 
 fn lote(f: &AoAvancar, etapa: fn(ProgressoLote) -> Etapa) -> AoProgredir {
@@ -174,6 +190,13 @@ pub async fn reparar(http: &reqwest::Client, pastas: &Pastas, id: &str, ao_avanc
     .await?;
     r.baixados = baixados.load(std::sync::atomic::Ordering::Relaxed);
     Ok(r)
+}
+
+impl Preparada {
+    /// Componente do Java da Mojang que esta versão usa (`jre-legacy` é o Java 8).
+    pub fn componente_java(&self) -> &str {
+        self.versao.java_version.as_ref().map(|j| j.component.as_str()).unwrap_or(java::COMPONENTE_LEGADO)
+    }
 }
 
 /// Para perfis de loader, o jar é o da versão vanilla de origem.
@@ -314,6 +337,7 @@ pub fn iniciar(p: &Preparada, pastas: &Pastas, sessao: &Sessao, op: &Opcoes, ao_
     std::fs::create_dir_all(&op.pasta_jogo).map_err(|e| Erro::io(&op.pasta_jogo, e))?;
     let mut cmd = Command::new(&p.java);
     cmd.args(argumentos(p, pastas, sessao, op)).current_dir(&op.pasta_jogo).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
+    cmd.envs(op.ambiente.iter().map(|(k, v)| (k, v)));
     let mut filho = cmd.spawn().map_err(|e| Erro::Inicio(format!("{}: {e}", p.java.display())))?;
     for leitor in [filho.stdout.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), filho.stderr.take().map(|s| Box::new(s) as _)]
         .into_iter()
@@ -333,6 +357,14 @@ pub fn iniciar(p: &Preparada, pastas: &Pastas, sessao: &Sessao, op: &Opcoes, ao_
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn g1_so_no_java_8_e_sem_escolha_do_jogador() {
+        assert!(flags_por_versao("jre-legacy", &[]).contains(&"-XX:+UseG1GC".to_string()));
+        assert!(flags_por_versao("java-runtime-epsilon", &[]).is_empty());
+        assert!(flags_por_versao("jre-legacy", &["-XX:+UseZGC".into()]).is_empty());
+        assert!(!flags_por_versao("jre-legacy", &["-XX:+UseStringDeduplication".into()]).is_empty());
+    }
 
     #[test]
     fn substitui_variaveis() {
