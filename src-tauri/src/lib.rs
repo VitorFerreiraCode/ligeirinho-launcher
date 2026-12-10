@@ -215,11 +215,14 @@ async fn sessao_atual(contas: &Contas) -> Result<Sessao, String> {
 }
 
 #[tauri::command]
-fn jogar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, contas: State<'_, Arc<Contas>>, client: State<'_, Arc<ClientMod>>, id: String) -> Result<(), String> {
-    comecar(app, jogo.inner().clone(), contas.inner().clone(), client.inner().clone(), &id)
+fn jogar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, contas: State<'_, Arc<Contas>>, client: State<'_, Arc<ClientMod>>, id: String, servidor: Option<String>) -> Result<(), String> {
+    if let Some(s) = &servidor {
+        ligeirinho_core::servidores::validar_endereco(s).map_err(|e| e.to_string())?;
+    }
+    comecar(app, jogo.inner().clone(), contas.inner().clone(), client.inner().clone(), &id, servidor)
 }
 
-fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<ClientMod>, id: &str) -> Result<(), String> {
+fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<ClientMod>, id: &str, servidor: Option<String>) -> Result<(), String> {
     let (loader, versao, pasta) = instancia(id).ok_or("instância desconhecida")?;
     let (tx, rx) = oneshot::channel();
     {
@@ -244,7 +247,7 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
                         format!("[Ligeirinho] sem internet ou login fora do ar: jogando offline como {}. Mundos locais funcionam; servidores online recusam até a conexão voltar.", sessao.nome),
                     );
                 }
-                rodar(&app, &jogo, &client, loader, &versao, &pasta, &sessao, rx).await
+                rodar(&app, &jogo, &client, loader, &versao, &pasta, &sessao, servidor.as_deref(), rx).await
             }
             Err(e) => Err(e),
         };
@@ -286,6 +289,7 @@ async fn rodar(
     versao: &str,
     pasta: &str,
     sessao: &Sessao,
+    servidor: Option<&str>,
     fechar: oneshot::Receiver<()>,
 ) -> Result<Option<i32>, String> {
     let http = net::cliente();
@@ -376,6 +380,7 @@ async fn rodar(
         jvm_extra,
         tela_cheia: cfg.tela_cheia,
         ambiente,
+        servidor: servidor.map(str::to_string),
     };
     let conversor = Arc::new(Mutex::new(Conversor::default()));
     let emissor = app.clone();
@@ -858,6 +863,30 @@ async fn instancias_criar(nome: String, versao: String, loader: String) -> Resul
     instancias::criar(&pastas()?, &nome, &versao, &loader, None).map_err(|e| e.to_string())
 }
 
+// --- Servidores (E12) -------------------------------------------------------
+
+use ligeirinho_core::servidores;
+
+#[tauri::command]
+fn servidores_listar() -> Result<Vec<servidores::Servidor>, String> {
+    Ok(servidores::listar(&pastas()?.raiz))
+}
+
+#[tauri::command]
+async fn servidores_ping(endereco: String) -> Result<servidores::Status, String> {
+    servidores::ping(&endereco).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn servidores_adicionar(nome: String, endereco: String) -> Result<servidores::Servidor, String> {
+    servidores::adicionar(&pastas()?.raiz, &nome, &endereco).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn servidores_remover(endereco: String) -> Result<(), String> {
+    servidores::remover(&pastas()?.raiz, &endereco).map_err(|e| e.to_string())
+}
+
 /// Instâncias de outros launchers neste computador (Prism, MultiMC, CurseForge, oficial).
 #[tauri::command]
 async fn importar_procurar() -> Vec<ligeirinho_core::importar::Encontrada> {
@@ -1019,7 +1048,7 @@ fn jogar_de_fora(app: &AppHandle, id: Option<String>) {
         (app.state::<Arc<Jogo>>().inner().clone(), app.state::<Arc<Contas>>().inner().clone(), app.state::<Arc<ClientMod>>().inner().clone());
     // A tela acompanha o progresso pelo evento; ela já sabe qual instância é.
     let _ = app.emit("jogo-externo", id.clone());
-    if let Err(e) = comecar(app.clone(), jogo, contas, client, &id) {
+    if let Err(e) = comecar(app.clone(), jogo, contas, client, &id, None) {
         let _ = app.emit("jogo-estado", EstadoJogo::Falhou { mensagem: e });
     }
 }
@@ -1100,7 +1129,7 @@ pub fn run() {
                 let app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-                    if let Err(e) = comecar(app, jogo, contas, client, &id) {
+                    if let Err(e) = comecar(app, jogo, contas, client, &id, None) {
                         eprintln!("autojogar: {e}");
                     }
                 });
@@ -1172,6 +1201,10 @@ pub fn run() {
             modpack_instalar,
             modpack_importar,
             importar_procurar,
+            servidores_listar,
+            servidores_ping,
+            servidores_adicionar,
+            servidores_remover,
             importar_instancia,
             modpack_exportar
         ])

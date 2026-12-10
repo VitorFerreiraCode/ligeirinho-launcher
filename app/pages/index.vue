@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { listarServidores, pingServidor, type Servidor, type Status } from '~/composables/useServidores'
 import { carregarAmigos, textoAmigo, useAmigos } from '~/composables/useAmigos'
 import { enviarCrash, fecharJogo, jogar, porcentagem, textoEtapa, useJogo } from '~/composables/useJogo'
 import { lerConfig } from '~/composables/useConfig'
@@ -83,6 +84,23 @@ watch(() => jogo.value.fase, (f) => { if (f === 'falhou') logAberto.value = true
 const amigos = useAmigos()
 const amigosOnline = computed(() => (amigos.value?.amigos ?? []).filter((a) => a.online).slice(0, 6))
 onMounted(() => void carregarAmigos())
+
+// Servidores no cartão do Início (os 3 primeiros, com ping).
+const servidores = ref<Servidor[]>([])
+const pings = ref<Record<string, Status | null>>({})
+function textoPing(endereco: string) {
+  const p = pings.value[endereco]
+  if (p === undefined) return t('Medindo…')
+  if (p === null) return t('Fora do ar')
+  return t('{online} online · {ms} ms', { online: p.online.toLocaleString(localidade()), ms: p.latenciaMs })
+}
+onMounted(async () => {
+  if (!noTauri()) return
+  try {
+    servidores.value = (await listarServidores()).slice(0, 3)
+    for (const s of servidores.value) pingServidor(s.endereco).then((st) => { pings.value[s.endereco] = st }).catch(() => { pings.value[s.endereco] = null })
+  } catch { /* sem núcleo: fica o texto de sempre */ }
+})
 </script>
 
 <template>
@@ -163,7 +181,11 @@ onMounted(() => void carregarAmigos())
     </section>
     <section class="cartao painel">
       <h2 class="titulo">{{ t('Servidores da galera') }}</h2>
-      <p class="apagado">{{ t('Ping e jogadores online, entrar com um clique.') }}</p>
+      <p v-if="!servidores.length" class="apagado">{{ t('Ping e jogadores online, entrar com um clique.') }}</p>
+      <ul v-else class="amigos-on">
+        <li v-for="s in servidores" :key="s.endereco"><strong>{{ s.nome }}</strong> <span class="apagado">{{ textoPing(s.endereco) }}</span></li>
+      </ul>
+      <NuxtLink to="/servidores" class="ver-amigos">{{ t('Ver servidores') }}</NuxtLink>
     </section>
   </div>
 </template>

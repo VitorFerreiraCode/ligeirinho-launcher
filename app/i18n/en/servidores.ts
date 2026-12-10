@@ -1,0 +1,20 @@
+// Tela de servidores e o cartão no Início.
+export default {
+  'Servidores': 'Servers',
+  'Ping e jogadores online. Entrar abre o jogo já conectando no servidor.': 'Ping and players online. Join opens the game already connecting to the server.',
+  'Abra pelo app (pnpm app:dev) para ver os servidores.': 'Open it in the app (pnpm app:dev) to see the servers.',
+  'Atualizar ping': 'Refresh ping',
+  'Adicionar servidor': 'Add server',
+  'Destaque': 'Featured',
+  'Medindo…': 'Measuring…',
+  '{online} de {max} online': '{online} of {max} online',
+  '{ms} ms': '{ms} ms',
+  'Instância para {nome}': 'Instance for {nome}',
+  'Os destaques aceitam só conta original. Quer ver o seu servidor aqui? Fale com a gente no Discord.': 'Featured servers only accept original accounts. Want your server here? Talk to us on Discord.',
+  'Endereço': 'Address',
+  'ex.: jogar.servidor.com ou 1.2.3.4:25565': 'e.g. play.server.com or 1.2.3.4:25565',
+  'Some só desta lista. A lista de servidores dentro do jogo não muda.': 'It is removed only from this list. The server list inside the game stays the same.',
+  '{online} online · {ms} ms': '{online} online · {ms} ms',
+  'Ver servidores': 'See servers',
+  'Fora do ar': 'Offline',
+}

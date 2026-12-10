@@ -28,6 +28,7 @@ pub mod modpack;
 pub mod net;
 pub mod paths;
 pub mod platform;
+pub mod servidores;
 pub mod sessao;
 pub mod system;
 pub mod verificacao;

@@ -62,12 +62,13 @@ export function textoEtapa(e: EstadoJogo): string {
   return t('{etapa} · {feitos} de {total}', { etapa: nome, feitos: e.feitos.toLocaleString(localidade()), total: e.total.toLocaleString(localidade()) })
 }
 
-export async function jogar(instancia: string) {
+/** Abre a instância; com `servidor` ("host" ou "host:porta"), entra direto nele. */
+export async function jogar(instancia: string, servidor?: string) {
   const estado = useJogo()
   if (!noTauri()) return
   estado.value = { ...estado.value, fase: 'preparando', instancia, etapa: 'versao', feitos: 0, total: 0, mensagem: '', log: [], crash: null }
   try {
-    await invoke('jogar', { id: instancia })
+    await invoke('jogar', { id: instancia, servidor: servidor ?? null })
   } catch (e) {
     estado.value = { ...estado.value, fase: 'falhou', mensagem: String(e) }
   }

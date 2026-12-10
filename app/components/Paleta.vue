@@ -27,6 +27,7 @@ const TELAS = [
   ['/instancias', _t('Instâncias')],
   ['/conteudo', _t('Mods e conteúdo')],
   ['/mundos', _t('Mundos e backups')],
+  ['/servidores', _t('Servidores')],
   ['/amigos', _t('Amigos')],
   ['/cosmeticos', _t('Cosméticos')],
   ['/logs', _t('Logs do jogo')],

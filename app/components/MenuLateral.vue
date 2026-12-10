@@ -4,6 +4,7 @@ const principais = [
   { para: '/instancias', rotulo: _t('Instâncias'), icone: 'instancias' },
   { para: '/conteudo', rotulo: _t('Mods e conteúdo'), icone: 'conteudo' },
   { para: '/mundos', rotulo: _t('Mundos'), icone: 'mundos' },
+  { para: '/servidores', rotulo: _t('Servidores'), icone: 'servidores' },
   { para: '/amigos', rotulo: _t('Amigos'), icone: 'amigos' },
   { para: '/cosmeticos', rotulo: _t('Cosméticos'), icone: 'cosmeticos' },
 ] as const

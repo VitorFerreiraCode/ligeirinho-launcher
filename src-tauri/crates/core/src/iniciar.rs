@@ -52,6 +52,8 @@ pub struct Opcoes {
     pub tela_cheia: bool,
     /// Variáveis de ambiente do processo do jogo (GPU dedicada no Linux).
     pub ambiente: Vec<(String, String)>,
+    /// Entrar direto neste servidor ("host" ou "host:porta") quando o jogo abrir.
+    pub servidor: Option<String>,
 }
 
 /// Flags do Java por versão, quando o jogador e o Boost não escolheram outras.
@@ -296,7 +298,12 @@ pub fn argumentos(p: &Preparada, pastas: &Pastas, sessao: &Sessao, op: &Opcoes) 
     vars.insert("library_directory", pastas.libraries().display().to_string());
     vars.insert("resolution_width", op.largura.unwrap_or(1280).to_string());
     vars.insert("resolution_height", op.altura.unwrap_or(720).to_string());
-    let recursos = Features { custom_resolution: op.largura.is_some(), ..Features::default() };
+    // 1.20+: Quick Play (o próprio JSON da versão traz o argumento). Antes disso, --server/--port.
+    let tem_quick_play = v.arguments.as_ref().is_some_and(|a| a.game.iter().any(|x| matches!(x, Argument::Conditional { value, .. } if value.iter().any(|s| s == "--quickPlayMultiplayer"))));
+    if let Some(s) = &op.servidor {
+        vars.insert("quickPlayMultiplayer", s.clone());
+    }
+    let recursos = Features { custom_resolution: op.largura.is_some(), quick_play_multiplayer: op.servidor.is_some() && tem_quick_play, ..Features::default() };
 
     let mut args = vec![format!("-Xmx{}M", op.memoria_mb), "-Xms512M".to_string()];
     args.extend(op.jvm_extra.iter().cloned());
@@ -328,6 +335,11 @@ pub fn argumentos(p: &Preparada, pastas: &Pastas, sessao: &Sessao, op: &Opcoes) 
     }
     if op.tela_cheia {
         args.push("--fullscreen".into());
+    }
+    if let Some(s) = op.servidor.as_deref().filter(|_| !tem_quick_play)
+        && let Ok((host, porta)) = crate::servidores::validar_endereco(s)
+    {
+        args.extend(["--server".into(), host, "--port".into(), porta.unwrap_or(25565).to_string()]);
     }
     args
 }
@@ -364,6 +376,34 @@ mod testes {
         assert!(flags_por_versao("java-runtime-epsilon", &[]).is_empty());
         assert!(flags_por_versao("jre-legacy", &["-XX:+UseZGC".into()]).is_empty());
         assert!(!flags_por_versao("jre-legacy", &["-XX:+UseStringDeduplication".into()]).is_empty());
+    }
+
+    fn args_com_servidor(json: serde_json::Value, servidor: &str) -> Vec<String> {
+        let p = Preparada {
+            versao: serde_json::from_value(json).unwrap(),
+            java: PathBuf::from("java"),
+            classpath: Vec::new(),
+            natives: PathBuf::from("n"),
+            assets_virtuais: None,
+            log_config: None,
+        };
+        let sessao = Sessao { nome: "Teste".into(), uuid: "0".into(), token: "0".into(), tipo: "msa".into(), xuid: None, offline: false };
+        let op = Opcoes { memoria_mb: 1024, pasta_jogo: PathBuf::from("j"), largura: None, altura: None, jvm_extra: Vec::new(), tela_cheia: false, ambiente: Vec::new(), servidor: Some(servidor.into()) };
+        argumentos(&p, &Pastas::em("/tmp/x"), &sessao, &op)
+    }
+
+    #[test]
+    fn entra_no_servidor_com_quick_play_ou_server_port() {
+        // 1.8.9: argumentos antigos, entra por --server/--port.
+        let a = args_com_servidor(serde_json::json!({ "id": "1.8.9", "minecraftArguments": "--username ${auth_player_name}" }), "mush.com.br");
+        assert!(a.ends_with(&["--server".into(), "mush.com.br".into(), "--port".into(), "25565".into()]));
+        // 1.20+: o JSON da versão traz o Quick Play.
+        let novo = serde_json::json!({ "id": "26.3", "arguments": { "jvm": [], "game": ["--username", "${auth_player_name}",
+            { "rules": [{ "action": "allow", "features": { "is_quick_play_multiplayer": true } }], "value": ["--quickPlayMultiplayer", "${quickPlayMultiplayer}"] }] } });
+        let a = args_com_servidor(novo, "meu.servidor.com:25570");
+        let i = a.iter().position(|x| x == "--quickPlayMultiplayer").expect("quick play");
+        assert_eq!(a[i + 1], "meu.servidor.com:25570");
+        assert!(!a.contains(&"--server".to_string()));
     }
 
     #[test]
