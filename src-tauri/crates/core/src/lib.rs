@@ -28,6 +28,7 @@ pub mod modpack;
 pub mod net;
 pub mod paths;
 pub mod platform;
+pub mod premium;
 pub mod servidores;
 pub mod sessao;
 pub mod skins;

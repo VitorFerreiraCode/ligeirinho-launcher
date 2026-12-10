@@ -506,6 +506,18 @@ async fn amigos_listar(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmi
 }
 
 #[tauri::command]
+async fn premium_meu(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<ligeirinho_core::premium::Premium, String> {
+    online_ligado()?;
+    ligeirinho_core::premium::meu(&api.0, &contas).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn premium_ativar(key: String, email: String, contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<ligeirinho_core::premium::Premium, String> {
+    online_ligado()?;
+    ligeirinho_core::premium::ativar(&api.0, &contas, &key, &email).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn privacidade_meus_dados(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<String, String> {
     let dados = amigos::meus_dados(&api.0, &contas).await.map_err(|e| e.to_string())?;
     Ok(serde_json::to_string_pretty(&dados).unwrap_or_default())
@@ -1221,6 +1233,8 @@ pub fn run() {
             instancias_atalho,
             instancias_reparar,
             logs_listar,
+            premium_meu,
+            premium_ativar,
             privacidade_meus_dados,
             privacidade_apagar,
             crash_enviar,

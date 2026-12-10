@@ -10,6 +10,7 @@ const CATEGORIAS = [
   { id: 'geral', rotulo: _t('Geral'), icone: 'configuracoes' },
   { id: 'jogo', rotulo: _t('Jogo'), icone: 'inicio' },
   { id: 'java', rotulo: _t('Java e memória'), icone: 'instancias' },
+  { id: 'premium', rotulo: _t('Premium'), icone: 'cosmeticos' },
   { id: 'social', rotulo: _t('Discord e amigos'), icone: 'amigos' },
   { id: 'downloads', rotulo: _t('Downloads e client'), icone: 'conteudo' },
   { id: 'privacidade', rotulo: _t('Privacidade'), icone: 'contas' },
@@ -278,6 +279,7 @@ watch(
         </section>
       </template>
 
+      <PainelPremium v-if="secao === 'premium'" />
       <section v-if="secao === 'sobre'" class="cartao secao">
         <h2 class="titulo">{{ t('Sobre') }}</h2>
         <dl v-if="info">

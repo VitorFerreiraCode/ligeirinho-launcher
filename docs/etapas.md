@@ -23,7 +23,7 @@ Etapas que dependem de contas e segredos (Railway, client ID do Azure, id do Dis
 | E14 | primeiros passos com a escolha PvP clássico, Mais recente ou montar um modpack | 4 | 0.0.16 | ✅ 10/12 |
 | E15 | Mundos com foto, última instância jogada e filtro (todas por padrão); último servidor jogado; Início com ícone dos servidores e cabeça da skin dos amigos | 4 | 0.0.17 | ✅ 10/12 |
 | E16 | atualização automática do launcher | 4 | 0.0.18 | ✅ 10/12 |
-| E17 | Premium por keys (beta, vitalícia, dev, admin, owner), trocar por uma melhor, vínculo com e-mail, em Configurações | 7 | 0.0.19 | |
+| E17 | Premium por keys (beta, vitalícia, dev, admin, owner), trocar por uma melhor, vínculo com e-mail, em Configurações | 7 | 0.0.19 | ✅ 10/12 |
 
 ## Depende do Vitor
 
