@@ -52,7 +52,10 @@ async function carregarArquivos() {
   erro.value = ''
   try {
     arquivos.value = await invoke<ArquivoLog[]>('logs_listar', { instancia: instancia.value })
-    if (aberto.value !== SESSAO || !jogo.value.log.length) await abrir(arquivos.value[0]?.caminho ?? '')
+    // ?arquivo= vem do aviso de crash do Início.
+    const pedido = typeof rota.query.arquivo === 'string' ? rota.query.arquivo : ''
+    if (pedido && arquivos.value.some((a) => a.caminho === pedido)) await abrir(pedido)
+    else if (aberto.value !== SESSAO || !jogo.value.log.length) await abrir(arquivos.value[0]?.caminho ?? '')
   } catch (e) {
     erro.value = String(e)
   }

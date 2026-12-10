@@ -13,12 +13,23 @@ export interface EstadoJogo {
   total: number
   mensagem: string
   log: string[]
+  /** Último fechamento com erro (some ao jogar de novo). */
+  crash: { instancia: string; crash: Crash } | null
 }
+
+export interface Crash {
+  resumo: string
+  arquivo: string
+  codigo: number | null
+}
+
+/** Relatório anônimo do crash para o Ligeirinho (botão, quando o envio automático está desligado). */
+export const enviarCrash = (instancia: string, crash: Crash) => invoke<void>('crash_enviar', { instancia, crash })
 
 export const LIMITE_LOG = 1000
 
 export const useJogo = () =>
-  useState<EstadoJogo>('jogo', () => ({ fase: 'parado', instancia: null, etapa: null, feitos: 0, total: 0, mensagem: '', log: [] }))
+  useState<EstadoJogo>('jogo', () => ({ fase: 'parado', instancia: null, etapa: null, feitos: 0, total: 0, mensagem: '', log: [], crash: null }))
 
 // Faixa de cada etapa na barra de progresso (os assets são a maior parte do download).
 const FAIXAS: Record<EtapaPreparo, [number, number]> = {
@@ -53,7 +64,7 @@ export function textoEtapa(e: EstadoJogo): string {
 export async function jogar(instancia: string) {
   const estado = useJogo()
   if (!noTauri()) return
-  estado.value = { ...estado.value, fase: 'preparando', instancia, etapa: 'versao', feitos: 0, total: 0, mensagem: '', log: [] }
+  estado.value = { ...estado.value, fase: 'preparando', instancia, etapa: 'versao', feitos: 0, total: 0, mensagem: '', log: [], crash: null }
   try {
     await invoke('jogar', { id: instancia })
   } catch (e) {

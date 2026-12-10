@@ -29,6 +29,11 @@ pub struct Config {
     pub guia_concluido: bool,
     /// Notebook com duas placas: abrir o jogo na dedicada.
     pub gpu_dedicada: bool,
+    /// Mandar relatório anônimo quando o jogo fecha com erro. Desligado até o jogador ligar.
+    pub relatorio_crash: bool,
+    /// Amigos e presença na nuvem do Ligeirinho. Desliga sozinho ao apagar os dados da nuvem,
+    /// para o launcher não recriar a conta na volta seguinte da presença.
+    pub online: bool,
 }
 
 impl Default for Config {
@@ -46,6 +51,8 @@ impl Default for Config {
             bandeja: true,
             guia_concluido: false,
             gpu_dedicada: true,
+            relatorio_crash: false,
+            online: true,
         }
     }
 }

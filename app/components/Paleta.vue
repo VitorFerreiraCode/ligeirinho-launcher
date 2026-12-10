@@ -32,6 +32,7 @@ const TELAS = [
   ['/logs', 'Logs do jogo'],
   ['/contas', 'Contas'],
   ['/configuracoes', 'Configurações'],
+  ['/privacidade', 'Privacidade e meus dados'],
 ] as const
 
 /** Sem acento e minúsculo, para "configuracoes" achar "Configurações". */

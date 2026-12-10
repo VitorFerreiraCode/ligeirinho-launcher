@@ -14,6 +14,8 @@ export interface Config {
   bandeja: boolean
   guiaConcluido: boolean
   gpuDedicada: boolean
+  relatorioCrash: boolean
+  online: boolean
 }
 
 export interface ConfigTela {

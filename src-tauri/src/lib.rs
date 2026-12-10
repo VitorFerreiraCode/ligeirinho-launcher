@@ -229,6 +229,8 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
         }
         *atual = Some(tx);
     }
+    let inicio = std::time::SystemTime::now();
+    let (pasta_id, id_inst) = (pasta.clone(), id.to_string());
     tauri::async_runtime::spawn(async move {
         let estado = |e: EstadoJogo| {
             let _ = app.emit("jogo-estado", e);
@@ -251,6 +253,21 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
         if jogo.sair_depois.load(std::sync::atomic::Ordering::Relaxed) {
             app.exit(0);
             return;
+        }
+        // Fechou com erro: a tela mostra a causa; com a opção ligada, o relatório vai sozinho.
+        if let (Ok(codigo), Ok(p)) = (&resultado, Pastas::padrao())
+            && let Some(c) = ligeirinho_core::crash::analisar(&p, &pasta_id, inicio, *codigo)
+        {
+            let _ = app.emit("jogo-crash", (&id_inst, &c));
+            if config::ler(&p, system::memoria_total_mb()).relatorio_crash {
+                let (app, id_inst) = (app.clone(), id_inst.clone());
+                tauri::async_runtime::spawn(async move {
+                    match enviar_crash(&app, &id_inst, &c).await {
+                        Ok(()) => drop(app.emit("jogo-log", "[Ligeirinho] relatório do crash enviado".to_string())),
+                        Err(e) => eprintln!("[crash] não enviou: {e}"),
+                    }
+                });
+            }
         }
         match resultado {
             Ok(codigo) => estado(EstadoJogo::Fechado { codigo }),
@@ -447,7 +464,7 @@ fn iniciar_presenca(jogo: Arc<Jogo>, contas: Arc<Contas>, api: Arc<ApiAmigos>) {
                 }
                 anterior = Some(agora);
             }
-            if mudou || ultimo_envio.elapsed() >= std::time::Duration::from_secs(30) {
+            if cfg.online && (mudou || ultimo_envio.elapsed() >= std::time::Duration::from_secs(30)) {
                 ultimo_envio = std::time::Instant::now();
                 let (status, instancia, servidor) = estado.para_amigos(cfg.mostrar_servidor);
                 // Sem conta ou sem internet: tenta de novo na próxima volta, sem avisar ninguém.
@@ -458,23 +475,76 @@ fn iniciar_presenca(jogo: Arc<Jogo>, contas: Arc<Contas>, api: Arc<ApiAmigos>) {
     });
 }
 
+/// Com "online" desligado (Privacidade), nada vai para a nuvem do Ligeirinho.
+fn online_ligado() -> Result<(), String> {
+    let p = pastas_ou_erro()?;
+    if config::ler(&p, system::memoria_total_mb()).online {
+        Ok(())
+    } else {
+        Err("Amigos e presença estão desligados. Ligue em Configurações → Privacidade.".into())
+    }
+}
+
 #[tauri::command]
 async fn amigos_listar(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<ListaAmigos, String> {
+    online_ligado()?;
     amigos::listar(&api.0, &contas).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
+async fn privacidade_meus_dados(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<String, String> {
+    let dados = amigos::meus_dados(&api.0, &contas).await.map_err(|e| e.to_string())?;
+    Ok(serde_json::to_string_pretty(&dados).unwrap_or_default())
+}
+
+/// Apaga a conta na nuvem e desliga o online, para a presença não recriar a conta.
+#[tauri::command]
+async fn privacidade_apagar(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<(), String> {
+    let p = pastas_ou_erro()?;
+    let mut cfg = config::ler(&p, system::memoria_total_mb());
+    cfg.online = false;
+    config::gravar(&p, &cfg).map_err(|e| e.to_string())?;
+    amigos::apagar_meus_dados(&api.0, &contas).await.map_err(|e| e.to_string())
+}
+
+/// Envia o relatório do último crash (botão na tela, quando o envio automático está desligado).
+#[tauri::command]
+async fn crash_enviar(app: AppHandle, instancia: String, crash: ligeirinho_core::crash::Crash) -> Result<(), String> {
+    enviar_crash(&app, &instancia, &crash).await
+}
+
+async fn enviar_crash(app: &AppHandle, id: &str, c: &ligeirinho_core::crash::Crash) -> Result<(), String> {
+    let (loader, versao, pasta) = instancia(id).ok_or("instância desconhecida")?;
+    let pastas = pastas_ou_erro()?;
+    let client = match (pasta == INSTANCIA_PVP, app.state::<Arc<ClientMod>>().estado.lock().unwrap().clone()) {
+        (true, Some(EstadoClient::Pronto { versao, .. })) => Some(versao),
+        _ => None,
+    };
+    let java = (versao.starts_with("1.") && versao.split('.').nth(1).and_then(|m| m.parse::<u32>().ok()).is_some_and(|m| m <= 16)).then(|| "jre-legacy".to_string());
+    let loader = match loader {
+        Loader::Fabric => "fabric",
+        Loader::Forge => "forge",
+        Loader::Vanilla => "vanilla",
+    };
+    let r = ligeirinho_core::crash::montar(&pastas, &pasta, c, env!("CARGO_PKG_VERSION"), client, &versao, loader, java);
+    ligeirinho_core::crash::enviar(&net::cliente(), client_mod::API, &r).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn amigos_pedir(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>, nome: String) -> Result<(), String> {
+    online_ligado()?;
     amigos::pedir(&api.0, &contas, &nome).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn amigos_responder(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>, uuid: String, aceitar: bool) -> Result<(), String> {
+    online_ligado()?;
     if aceitar { amigos::aceitar(&api.0, &contas, &uuid).await } else { amigos::recusar(&api.0, &contas, &uuid).await }.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn amigos_remover(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>, uuid: String) -> Result<(), String> {
+    online_ligado()?;
     amigos::remover(&api.0, &contas, &uuid).await.map_err(|e| e.to_string())
 }
 
@@ -1044,6 +1114,9 @@ pub fn run() {
             instancias_atalho,
             instancias_reparar,
             logs_listar,
+            privacidade_meus_dados,
+            privacidade_apagar,
+            crash_enviar,
             cache_limpar,
             logs_ler,
             logs_publicar,

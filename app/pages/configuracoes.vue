@@ -190,6 +190,12 @@ const gb = (mb: number) => `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
     </section>
 
     <section class="cartao secao">
+      <h2 class="titulo">Privacidade</h2>
+      <p class="apagado">O que sai do seu PC, relatórios de crash, amigos online e os seus dados na nuvem (LGPD).</p>
+      <NuxtLink to="/privacidade">Abrir Privacidade</NuxtLink>
+    </section>
+
+    <section class="cartao secao">
       <h2 class="titulo">Downloads</h2>
       <div class="campo">
         <div class="rotulo-campo">

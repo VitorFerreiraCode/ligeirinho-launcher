@@ -10,6 +10,7 @@ pub mod backup;
 pub mod client_mod;
 pub mod config;
 pub mod contas;
+pub mod crash;
 pub mod conteudo;
 pub mod cosmeticos;
 pub mod download;

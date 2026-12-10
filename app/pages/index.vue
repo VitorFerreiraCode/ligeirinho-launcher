@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { carregarAmigos, textoAmigo, useAmigos } from '~/composables/useAmigos'
-import { fecharJogo, jogar, porcentagem, textoEtapa, useJogo } from '~/composables/useJogo'
+import { enviarCrash, fecharJogo, jogar, porcentagem, textoEtapa, useJogo } from '~/composables/useJogo'
+import { lerConfig } from '~/composables/useConfig'
 import { noTauri } from '~/composables/useNucleo'
 import { carregarInstancias, haQuanto, porUltimoJogo, rotuloLoader, tempoJogado, useInstancias } from '~/composables/useInstancias'
 import { textoClient, useClient, verificarClient } from '~/composables/useClient'
@@ -49,6 +50,25 @@ onMounted(() => {
   noApp.value = noTauri()
   void carregarInstancias().catch(() => {})
 })
+
+// Crash: causa em uma linha, abrir o arquivo e mandar o relatório (se o envio automático estiver desligado).
+const envioAutomatico = ref(false)
+const enviandoCrash = ref<'' | 'enviando' | 'enviado' | 'erro'>('')
+watch(() => jogo.value.crash, async (c) => {
+  enviandoCrash.value = ''
+  if (c && noTauri()) envioAutomatico.value = (await lerConfig().catch(() => null))?.config.relatorioCrash ?? false
+})
+async function mandarCrash() {
+  const c = jogo.value.crash
+  if (!c) return
+  enviandoCrash.value = 'enviando'
+  try {
+    await enviarCrash(c.instancia, c.crash)
+    enviandoCrash.value = 'enviado'
+  } catch {
+    enviandoCrash.value = 'erro'
+  }
+}
 
 const caixaLog = ref<HTMLElement | null>(null)
 const logAberto = ref(false)
@@ -109,6 +129,23 @@ onMounted(() => void carregarAmigos())
     <p v-if="jogo.fase === 'falhou' || jogo.mensagem" class="erro" role="alert">{{ jogo.fase === 'falhou' ? 'Não deu para abrir o jogo: ' : '' }}{{ jogo.mensagem }}</p>
   </section>
 
+  <section v-if="jogo.crash && jogo.fase !== 'rodando' && jogo.fase !== 'preparando'" class="cartao crash" role="alert">
+    <h2 class="titulo">O jogo fechou com erro</h2>
+    <p v-if="jogo.crash.crash.resumo" class="causa"><code>{{ jogo.crash.crash.resumo }}</code></p>
+    <p class="apagado">Mods incompatíveis e pouca memória são as causas mais comuns. O arquivo abaixo mostra o que aconteceu.</p>
+    <div class="acoes-crash">
+      <NuxtLink class="botao-2" :to="{ path: '/logs', query: { instancia: jogo.crash.instancia, arquivo: jogo.crash.crash.arquivo } }">Ver o que aconteceu</NuxtLink>
+      <span v-if="envioAutomatico" class="apagado">Relatório enviado automaticamente.</span>
+      <template v-else>
+        <button type="button" class="botao-2" :disabled="enviandoCrash === 'enviando' || enviandoCrash === 'enviado'" @click="mandarCrash">
+          {{ enviandoCrash === 'enviado' ? 'Relatório enviado' : enviandoCrash === 'enviando' ? 'Enviando…' : 'Enviar relatório anônimo' }}
+        </button>
+        <span v-if="enviandoCrash === 'erro'" class="erro">Não deu para enviar agora.</span>
+      </template>
+      <button type="button" class="link-fechar" @click="jogo.crash = null">Dispensar</button>
+    </div>
+  </section>
+
   <details v-if="jogo.log.length" class="cartao log" :open="logAberto" @toggle="logAberto = ($event.target as HTMLDetailsElement).open">
     <summary>Log do jogo <span class="apagado">({{ jogo.log.length }} linhas)</span></summary>
     <pre ref="caixaLog">{{ jogo.log.join('\n') }}</pre>
@@ -167,6 +204,13 @@ onMounted(() => void carregarAmigos())
 .painel p { margin: 0; line-height: 1.5; font-size: 14px; }
 @media (max-width: 1100px) { .gato { opacity: 0.25; } }
 .amigos-on { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.crash { padding: 24px; border-color: #7f1d1d; display: flex; flex-direction: column; gap: 10px; }
+.crash h2 { margin: 0; font-size: 22px; color: #fca5a5; }
+.crash p { margin: 0; }
+.causa code { font-size: 13px; color: #fecaca; word-break: break-word; }
+.acoes-crash { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.acoes-crash .botao-2 { text-decoration: none; }
+.link-fechar { margin-left: auto; background: none; border: 0; color: var(--apagado); text-decoration: underline; font: inherit; font-size: 14px; cursor: pointer; }
 .todos-logs { display: inline-block; margin: 0 20px 16px; font-size: 14px; }
 .ver-amigos { color: var(--lilas-claro); font-size: 14px; }
 </style>

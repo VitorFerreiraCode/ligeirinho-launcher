@@ -15,7 +15,7 @@ Etapas que dependem de contas e segredos (Railway, client ID do Azure, id do Dis
 | E6 | visualizador de logs, verificar e reparar | 4 | 0.0.8 | ✅ 10/12 |
 | E7 | downloads com retomada e cache compartilhado | 4 | 0.0.9 | ✅ 10/12 |
 | E8 | Java por versão, GPU dedicada e jogo independente do launcher | 4 | 0.0.10 | ✅ 10/12 |
-| E9 | relatório de crash opcional e página de privacidade | 4 | 0.0.11 | |
+| E9 | relatório de crash opcional e página de privacidade | 4 | 0.0.11 | ✅ 10/12 |
 | E10 | inglês | 4 | 0.0.12 | |
 | E11 | atualizar mods em lote, importar de outros launchers, checagem de malware | 5 | 0.0.13 | |
 | E12 | servidores BR com ping e entrar com um clique | 6 | 0.0.14 | |

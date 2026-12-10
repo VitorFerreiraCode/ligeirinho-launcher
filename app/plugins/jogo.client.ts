@@ -1,6 +1,6 @@
 // Escuta os eventos do núcleo uma vez só, para o estado sobreviver à troca de tela.
 import { listen } from '@tauri-apps/api/event'
-import { LIMITE_LOG, useJogo, type EtapaPreparo } from '~/composables/useJogo'
+import { LIMITE_LOG, useJogo, type Crash, type EtapaPreparo } from '~/composables/useJogo'
 import { noTauri } from '~/composables/useNucleo'
 import { carregarInstancias } from '~/composables/useInstancias'
 
@@ -33,8 +33,12 @@ export default defineNuxtPlugin(async () => {
 
   // Jogo aberto pela bandeja ou por um atalho (--jogar): a tela vai para o Início e acompanha.
   await listen<string>('jogo-externo', ({ payload }) => {
-    jogo.value = { ...jogo.value, fase: 'preparando', instancia: payload, etapa: 'versao', feitos: 0, total: 0, mensagem: '', log: [] }
+    jogo.value = { ...jogo.value, fase: 'preparando', instancia: payload, etapa: 'versao', feitos: 0, total: 0, mensagem: '', log: [], crash: null }
     void navigateTo('/')
+  })
+
+  await listen<[string, Crash]>('jogo-crash', ({ payload: [instancia, crash] }) => {
+    jogo.value.crash = { instancia, crash }
   })
 
   await listen<EventoEstado>('jogo-estado', ({ payload }) => {
