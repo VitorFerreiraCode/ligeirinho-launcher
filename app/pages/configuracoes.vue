@@ -170,7 +170,7 @@ watch(
               <span>{{ t('Quando o jogo abrir') }}</span>
               <small class="apagado">{{ t('O launcher volta sozinho quando o jogo fechar.') }}</small>
             </div>
-            <Seletor v-model="cfg.aoJogar" :opcoes="[{ valor: 'manter', rotulo: t('Deixar o launcher aberto') }, { valor: 'minimizar', rotulo: t('Minimizar o launcher') }, { valor: 'esconder', rotulo: t('Esconder o launcher') }]" />
+            <Seletor v-model="cfg.aoJogar" :opcoes="[{ valor: 'manter', rotulo: t('Deixar o launcher aberto') }, { valor: 'minimizar', rotulo: t('Minimizar o launcher') }, { valor: 'esconder', rotulo: t('Esconder o launcher'), detalhe: t('mais leve: libera memória para o jogo') }]" />
           </div>
           <div class="campo">
             <div class="rotulo-campo">

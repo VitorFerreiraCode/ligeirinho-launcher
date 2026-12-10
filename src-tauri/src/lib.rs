@@ -55,6 +55,51 @@ struct Jogo {
     /// "Sair" com o jogo aberto: o launcher some e só encerra quando o jogo fechar
     /// (o jogo escreve o log no nosso pipe; sair antes derrubaria ele).
     sair_depois: std::sync::atomic::AtomicBool,
+    /// Instância da partida (já na preparação) e as últimas linhas do log: a janela pode ter
+    /// sido destruída na bandeja e, ao voltar, pega o estado daqui.
+    instancia: Mutex<Option<String>>,
+    log: Mutex<std::collections::VecDeque<String>>,
+}
+
+/// Mesmo limite do log na tela (LIMITE_LOG em useJogo.ts).
+const LIMITE_LOG: usize = 1000;
+
+/// Uma linha do log do jogo: guarda no núcleo e manda para a tela (se ela estiver aberta).
+fn log_jogo(app: &AppHandle, linha: impl Into<String>) -> tauri::Result<()> {
+    let linha = linha.into();
+    if let Some(j) = app.try_state::<Arc<Jogo>>() {
+        let mut log = j.log.lock().unwrap();
+        if log.len() >= LIMITE_LOG {
+            log.pop_front();
+        }
+        log.push_back(linha.clone());
+    }
+    app.emit("jogo-log", linha)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JogoAgora {
+    fase: &'static str,
+    instancia: Option<String>,
+    log: Vec<String>,
+}
+
+/// Estado da partida para uma janela recém-criada (voltou da bandeja no meio do jogo).
+#[tauri::command]
+fn jogo_agora(jogo: State<'_, Arc<Jogo>>) -> JogoAgora {
+    let fase = if jogo.atual.lock().unwrap().is_some() {
+        "rodando"
+    } else if jogo.fechar.lock().unwrap().is_some() {
+        "preparando"
+    } else {
+        "parado"
+    };
+    JogoAgora {
+        fase,
+        instancia: (fase != "parado").then(|| jogo.instancia.lock().unwrap().clone()).flatten(),
+        log: jogo.log.lock().unwrap().iter().cloned().collect(),
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -235,6 +280,8 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
         }
         *atual = Some(tx);
     }
+    *jogo.instancia.lock().unwrap() = Some(id.to_string());
+    jogo.log.lock().unwrap().clear();
     let inicio = std::time::SystemTime::now();
     let (pasta_id, id_inst) = (pasta.clone(), id.to_string());
     tauri::async_runtime::spawn(async move {
@@ -245,8 +292,8 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
         let resultado = match sessao_atual(&contas).await {
             Ok(sessao) => {
                 if sessao.offline {
-                    let _ = app.emit(
-                        "jogo-log",
+                    let _ = log_jogo(
+                        &app,
                         format!("[Ligeirinho] sem internet ou login fora do ar: jogando offline como {}. Mundos locais funcionam; servidores online recusam até a conexão voltar.", sessao.nome),
                     );
                 }
@@ -269,7 +316,7 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
                 let (app, id_inst) = (app.clone(), id_inst.clone());
                 tauri::async_runtime::spawn(async move {
                     match enviar_crash(&app, &id_inst, &c).await {
-                        Ok(()) => drop(app.emit("jogo-log", "[Ligeirinho] relatório do crash enviado".to_string())),
+                        Ok(()) => drop(log_jogo(&app, "[Ligeirinho] relatório do crash enviado".to_string())),
                         Err(e) => eprintln!("[crash] não enviou: {e}"),
                     }
                 });
@@ -326,8 +373,8 @@ async fn rodar(
     if cfg.backup_automatico {
         let (p, inst) = (pastas.clone(), pasta.to_string());
         match tauri::async_runtime::spawn_blocking(move || backup::automatico(&p, &inst)).await {
-            Ok(Ok(n)) if n > 0 => drop(app.emit("jogo-log", format!("[Ligeirinho] backup automático de {n} mundo(s) feito"))),
-            Ok(Err(e)) => drop(app.emit("jogo-log", format!("[Ligeirinho] não deu para fazer o backup dos mundos: {e}"))),
+            Ok(Ok(n)) if n > 0 => drop(log_jogo(&app, format!("[Ligeirinho] backup automático de {n} mundo(s) feito"))),
+            Ok(Err(e)) => drop(log_jogo(&app, format!("[Ligeirinho] não deu para fazer o backup dos mundos: {e}"))),
             _ => {}
         }
     }
@@ -350,7 +397,7 @@ async fn rodar(
         if usa_mod_local() {
             #[cfg(debug_assertions)]
             {
-                let _ = app.emit("jogo-log", dev_local::instalar_mod(&pastas.instancia(pasta)));
+                let _ = log_jogo(&app, dev_local::instalar_mod(&pastas.instancia(pasta)));
                 jvm_extra.push(format!("-Dligeirinho.api={}", dev_local::API));
             }
         } else {
@@ -358,7 +405,7 @@ async fn rodar(
             let pronto = garantir_client(app, client).await?;
             client_mod::instalar(&pronto, &pastas.instancia(pasta)).map_err(|e| e.to_string())?;
             let origem = if pronto.offline { " (sem internet, última versão baixada)" } else { "" };
-            let _ = app.emit("jogo-log", format!("[Ligeirinho] client {}{origem}", pronto.versao));
+            let _ = log_jogo(&app, format!("[Ligeirinho] client {}{origem}", pronto.versao));
         }
         #[cfg(debug_assertions)]
         if sessao.tipo != "msa" {
@@ -374,7 +421,7 @@ async fn rodar(
     let ambiente = ligeirinho_core::gpu::variaveis(&gpus);
     ligeirinho_core::gpu::preferir_dedicada(&preparada.java);
     if !ambiente.is_empty() {
-        let _ = app.emit("jogo-log", "[Ligeirinho] duas placas de vídeo: abrindo na dedicada".to_string());
+        let _ = log_jogo(&app, "[Ligeirinho] duas placas de vídeo: abrindo na dedicada".to_string());
     }
     let op = Opcoes {
         memoria_mb: memoria,
@@ -395,7 +442,7 @@ async fn rodar(
         &op,
         Arc::new(move |l| {
             for linha in conversor.lock().unwrap().linha(&l) {
-                let _ = emissor.emit("jogo-log", linha);
+                let _ = log_jogo(&emissor, linha);
             }
         }),
     )
@@ -408,11 +455,11 @@ async fn rodar(
     }
     let nome = instancias::achar(&pastas, pasta).map(|i| i.nome).unwrap_or_else(|| pasta.to_string());
     *jogo.atual.lock().unwrap() = Some((nome, pasta.to_string(), chrono_ms()));
-    let janela = app.get_webview_window("main");
-    if let Some(j) = &janela {
+    if let Some(j) = app.get_webview_window("main") {
         match cfg.ao_jogar.as_str() {
             "minimizar" => drop(j.minimize()),
-            "esconder" => drop(j.hide()),
+            // Destrói a tela em vez de só esconder: o WebKit sai da memória enquanto se joga.
+            "esconder" => bandeja::guardar(app),
             _ => {}
         }
     }
@@ -427,12 +474,8 @@ async fn rodar(
         eprintln!("[instâncias] não gravou o tempo jogado: {e}");
     }
     // O jogo fechou: o launcher volta para a frente.
-    if let Some(j) = &janela
-        && cfg.ao_jogar != "manter"
-    {
-        let _ = j.show();
-        let _ = j.unminimize();
-        let _ = j.set_focus();
+    if cfg.ao_jogar != "manter" {
+        bandeja::mostrar(app);
     }
     resultado
 }
@@ -1152,6 +1195,15 @@ static DISPOSITIVO: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // O launcher quase não faz nada em paralelo: 2 threads de trabalho no lugar de uma por
+    // núcleo (cada uma reserva memória própria). Hash e disco vão para o pool de bloqueio.
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("ligeirinho-rt")
+        .enable_all()
+        .build()
+        .expect("runtime do tokio");
+    tauri::async_runtime::set(Box::leak(Box::new(rt)).handle().clone());
     let jogo = Arc::new(Jogo::default());
     let pastas = Pastas::padrao().expect("pasta de dados do sistema");
     ligeirinho_core::download::usar_cache(&pastas.raiz);
@@ -1173,7 +1225,6 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .on_window_event(bandeja::ao_fechar_janela)
         .manage(jogo.clone())
         .manage(client.clone())
         .manage(api_amigos.clone())
@@ -1193,9 +1244,7 @@ pub fn run() {
                     let jogo = app.state::<Arc<Jogo>>();
                     if jogo.fechar.lock().unwrap().is_some() {
                         jogo.sair_depois.store(true, std::sync::atomic::Ordering::Relaxed);
-                        if let Some(j) = app.get_webview_window("main") {
-                            let _ = j.hide();
-                        }
+                        bandeja::guardar(app);
                         if let Some(t) = app.tray_by_id("principal") {
                             let _ = t.set_visible(false);
                         }
@@ -1259,6 +1308,7 @@ pub fn run() {
             backup_abrir_pasta,
             jogar,
             fechar_jogo,
+            jogo_agora,
             listar_contas,
             protecao_contas,
             entrar_navegador,
@@ -1321,6 +1371,18 @@ pub fn run() {
             importar_instancia,
             modpack_exportar
         ])
-        .run(tauri::generate_context!())
-        .expect("erro ao iniciar o Ligeirinho Launcher");
+        .build(tauri::generate_context!())
+        .expect("erro ao iniciar o Ligeirinho Launcher")
+        .run(|app, ev| match ev {
+            // A janela foi destruída (bandeja ou "esconder ao jogar"): o launcher continua.
+            // Só "Sair" (exit com código) encerra de verdade.
+            tauri::RunEvent::ExitRequested { code: None, api, .. } => {
+                let jogando = app.state::<Arc<Jogo>>().fechar.lock().unwrap().is_some();
+                if bandeja::existe() || jogando {
+                    api.prevent_exit();
+                }
+            }
+            tauri::RunEvent::Exit => bandeja::podar_cache_webview(app),
+            _ => {}
+        });
 }

@@ -44,7 +44,8 @@ impl Default for Config {
             altura: 720,
             tela_cheia: false,
             jvm_extra: String::new(),
-            ao_jogar: "manter".into(),
+            // Esconder libera a memória da tela enquanto se joga (a janela volta quando o jogo fecha).
+            ao_jogar: "esconder".into(),
             backup_automatico: true,
             discord: true,
             mostrar_servidor: true,
@@ -68,7 +69,7 @@ impl Config {
         self.largura = self.largura.clamp(640, 7680);
         self.altura = self.altura.clamp(480, 4320);
         if !matches!(self.ao_jogar.as_str(), "manter" | "minimizar" | "esconder") {
-            self.ao_jogar = "manter".into();
+            self.ao_jogar = "esconder".into();
         }
         self.jvm_extra = self.jvm_extra.chars().take(2000).collect();
         self
@@ -120,7 +121,7 @@ mod testes {
         .normalizar(8192);
         assert_eq!(c.memoria_mb, Some(7168));
         assert_eq!((c.largura, c.altura), (640, 480));
-        assert_eq!(c.ao_jogar, "manter");
+        assert_eq!(c.ao_jogar, "esconder");
         assert_eq!(c.argumentos_jvm(), vec!["-XX:+UseG1GC", "-Dfoo=1"]);
     }
 

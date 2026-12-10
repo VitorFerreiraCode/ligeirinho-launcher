@@ -1,4 +1,5 @@
 // Escuta os eventos do núcleo uma vez só, para o estado sobreviver à troca de tela.
+import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { LIMITE_LOG, useJogo, type Crash, type EtapaPreparo } from '~/composables/useJogo'
 import { noTauri } from '~/composables/useNucleo'
@@ -9,6 +10,13 @@ type EventoEstado = { fase: 'preparando' | 'rodando' } | { fase: 'fechado'; codi
 export default defineNuxtPlugin(async () => {
   if (!noTauri()) return
   const jogo = useJogo()
+
+  // A janela pode ter sido recriada no meio de uma partida (voltou da bandeja): o núcleo
+  // guarda a fase, a instância e o log.
+  const agora = await invoke<{ fase: 'parado' | 'preparando' | 'rodando'; instancia: string | null; log: string[] }>('jogo_agora').catch(() => null)
+  if (agora && agora.fase !== 'parado') {
+    jogo.value = { ...jogo.value, fase: agora.fase, instancia: agora.instancia ?? jogo.value.instancia, log: agora.log }
+  }
 
   await listen<{ etapa: EtapaPreparo; feitos: number; total: number }>('jogo-progresso', ({ payload }) => {
     jogo.value.etapa = payload.etapa

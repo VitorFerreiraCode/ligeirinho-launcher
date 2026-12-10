@@ -1,24 +1,70 @@
 //! Bandeja do sistema, `--jogar <instância>` pela linha de comando e atalho na área de trabalho.
 //!
-//! - Fechar a janela esconde na bandeja (opção `bandeja` nas Configurações); Sair pelo menu.
+//! - Fechar a janela vai para a bandeja (opção `bandeja` nas Configurações); Sair pelo menu.
+//!   A janela é destruída, não só escondida: o WebKit sai da memória e a tela é recriada ao
+//!   voltar (o estado do jogo vem do núcleo, `jogo_agora`).
 //! - O atalho chama o launcher com `--jogar <id>`. Com o launcher já aberto, o plugin
 //!   single-instance entrega os argumentos para a janela que já existe.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ligeirinho_core::paths::Pastas;
 use ligeirinho_core::{config, instancias, system};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::{AppHandle, Manager};
 
-/// Traz a janela de volta (da bandeja, minimizada ou atrás de outras).
+/// A bandeja foi criada (há como voltar para o launcher sem janela).
+static TEM_BANDEJA: AtomicBool = AtomicBool::new(false);
+
+/// Fechar a janela deixa o launcher na bandeja: só com a bandeja criada e a opção ligada.
+pub fn existe() -> bool {
+    TEM_BANDEJA.load(Ordering::Relaxed)
+        && Pastas::padrao().map(|p| config::ler(&p, system::memoria_total_mb()).bandeja).unwrap_or(false)
+}
+
+/// Traz a janela de volta (da bandeja, minimizada ou atrás de outras), recriando se preciso.
 pub fn mostrar(app: &AppHandle) {
-    if let Some(j) = app.get_webview_window("main") {
+    let janela = app.get_webview_window("main").or_else(|| {
+        let cfg = app.config().app.windows.iter().find(|w| w.label == "main")?.clone();
+        tauri::WebviewWindowBuilder::from_config(app, &cfg).and_then(|b| b.build()).ok()
+    });
+    if let Some(j) = janela {
         let _ = j.show();
         let _ = j.unminimize();
         let _ = j.set_focus();
     }
+}
+
+/// Some com a janela liberando a memória da tela (o launcher segue na bandeja).
+pub fn guardar(app: &AppHandle) {
+    if let Some(j) = app.get_webview_window("main") {
+        let _ = j.destroy();
+    }
+}
+
+/// O cache HTTP do WebKit (ícones de mods, skins) cresce sem limite: ao sair, passou de
+/// 64 MB, apaga. Ele se refaz sozinho com o que for usado.
+pub fn podar_cache_webview(app: &AppHandle) {
+    const LIMITE: u64 = 64 * 1024 * 1024;
+    let Ok(base) = app.path().app_local_data_dir() else { return };
+    for pasta in [base.join("WebKitCache"), base.join("EBWebView").join("Default").join("Cache")] {
+        if tamanho(&pasta) > LIMITE {
+            let _ = std::fs::remove_dir_all(&pasta);
+        }
+    }
+}
+
+fn tamanho(p: &Path) -> u64 {
+    let Ok(d) = std::fs::read_dir(p) else { return 0 };
+    d.flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => tamanho(&e.path()),
+            Ok(_) => e.metadata().map(|m| m.len()).unwrap_or(0),
+            Err(_) => 0,
+        })
+        .sum()
 }
 
 /// A instância aberta por último (a primeira do "continuar jogando").
@@ -61,19 +107,10 @@ pub fn criar(
         }
     })
     .build(app)?;
+    TEM_BANDEJA.store(true, Ordering::Relaxed);
     Ok(())
 }
 
-/// Fechar a janela só esconde, se a opção estiver ligada.
-pub fn ao_fechar_janela(janela: &tauri::Window, ev: &WindowEvent) {
-    if let WindowEvent::CloseRequested { api, .. } = ev {
-        let ligada = Pastas::padrao().map(|p| config::ler(&p, system::memoria_total_mb()).bandeja).unwrap_or(false);
-        if ligada {
-            api.prevent_close();
-            let _ = janela.hide();
-        }
-    }
-}
 
 // --- Atalho na área de trabalho -------------------------------------------------------
 

@@ -56,4 +56,5 @@ export default {
   'O launcher manda a skin para a Mojang com a sua conta. Nada passa pelos servidores do Ligeirinho.': 'The launcher sends the skin to Mojang with your account. Nothing goes through Ligeirinho\'s servers.',
   'Aplicar skin': 'Apply skin',
   'Voltar para a padrão': 'Reset to default',
+  'mais leve: libera memória para o jogo': 'lighter: frees memory for the game',
 }

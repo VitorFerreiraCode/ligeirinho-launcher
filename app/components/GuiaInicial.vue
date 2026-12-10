@@ -89,7 +89,7 @@ async function modpackPronto() {
       <label class="marcar"><input v-model="cfg.discord" type="checkbox"> {{ t('Mostrar no Discord que estou jogando') }}</label>
       <label class="campo-linha">
         {{ t('Quando o jogo abrir') }}
-        <Seletor v-model="cfg.aoJogar" :opcoes="[{ valor: 'manter', rotulo: t('Deixar o launcher aberto') }, { valor: 'minimizar', rotulo: t('Minimizar o launcher') }, { valor: 'esconder', rotulo: t('Esconder o launcher') }]" />
+        <Seletor v-model="cfg.aoJogar" :opcoes="[{ valor: 'manter', rotulo: t('Deixar o launcher aberto') }, { valor: 'minimizar', rotulo: t('Minimizar o launcher') }, { valor: 'esconder', rotulo: t('Esconder o launcher'), detalhe: t('mais leve: libera memória para o jogo') }]" />
       </label>
     </div>
 
