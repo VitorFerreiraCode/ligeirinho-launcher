@@ -73,7 +73,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlGRUQyQTAxODBEQzM1REIKUldUYk5keUFBU3J0bjlQcXBNT1ZocU9MWEJ0T2ZCQUFmbDllV216M0RQRmR3cTJFM0NRUDMwNXkK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE2MDhGQzg5RkFEQTczRjAKUldUd2M5cjZpZndJRmhqc1F2cHVWNnJhWC9wS1ZzRGpsNDFFNnozWHBkQjdabGNJVlZRVTVhQlAK",
       "endpoints": [
         "https://github.com/VitorFerreiraCode/ligeirinho-launcher/releases/latest/download/latest.json"
       ],
