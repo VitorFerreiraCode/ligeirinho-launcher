@@ -286,6 +286,7 @@ watch(
           <dt>{{ t('Memória do PC') }}</dt><dd>{{ (info.memoriaTotalMb / 1024).toFixed(1) }} GB</dd>
           <dt>{{ t('Pasta de dados') }}</dt><dd><code>{{ info.pastaDados }}</code></dd>
         </dl>
+        <p class="apagado">{{ t('Atualizações automáticas: o launcher procura versão nova ao abrir e a cada 4 horas, baixa do GitHub, confere a assinatura e reabre sozinho. Com o jogo aberto, espera ele fechar.') }}</p>
         <p>{{ t('Software livre sob a licença GPL-3.0') }} · <a href="https://github.com/VitorFerreiraCode/ligeirinho-launcher" target="_blank" rel="noopener">{{ t('código-fonte no GitHub') }}</a></p>
         <p class="apagado aviso">{{ t('NÃO É UM PRODUTO OFICIAL DO MINECRAFT. NÃO É APROVADO PELA MOJANG OU PELA MICROSOFT NEM ASSOCIADO A ELAS.') }}</p>
       </section>

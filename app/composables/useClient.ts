@@ -15,13 +15,17 @@ export interface Atualizacao {
 }
 
 export const useAtualizacao = () =>
-  useState<{ disponivel: Atualizacao | null; baixando: boolean; feitos: number; total: number | null; erro: string }>('atualizacao', () => ({
-    disponivel: null,
-    baixando: false,
-    feitos: 0,
-    total: null,
-    erro: '',
-  }))
+  useState<{
+    disponivel: Atualizacao | null
+    baixando: boolean
+    feitos: number
+    total: number | null
+    erro: string
+    /** Segundos até atualizar sozinho; null sem contagem (jogo aberto, adiada ou nada novo). */
+    contagem: number | null
+    /** "Mais tarde": fica para a próxima vez que o launcher abrir. */
+    adiada: boolean
+  }>('atualizacao', () => ({ disponivel: null, baixando: false, feitos: 0, total: null, erro: '', contagem: null, adiada: false }))
 
 export function textoClient(e: EstadoClient | null): string {
   if (!e) return t('Conferindo o Ligeirinho Client…')
@@ -47,6 +51,7 @@ export async function verificarClient() {
 
 export async function instalarAtualizacao() {
   const a = useAtualizacao()
+  pararContagem()
   a.value.baixando = true
   a.value.erro = ''
   try {
@@ -55,4 +60,34 @@ export async function instalarAtualizacao() {
     a.value.erro = String(e)
     a.value.baixando = false
   }
+}
+
+// --- Atualização automática ---------------------------------------------------------
+// Achou versão nova: com o jogo fechado, conta 15 s e atualiza sozinho (baixa, instala e reabre).
+// Com o jogo aberto, espera ele fechar. "Mais tarde" deixa para a próxima abertura.
+const ESPERA_S = 15
+let relogio: ReturnType<typeof setInterval> | undefined
+
+function pararContagem() {
+  clearInterval(relogio)
+  relogio = undefined
+  useAtualizacao().value.contagem = null
+}
+
+/** Começa a contagem se der (versão nova, jogo fechado, não adiada). Chamado ao achar e quando o jogo fecha. */
+export function agendarAtualizacao(jogoAberto: boolean) {
+  const a = useAtualizacao()
+  if (!a.value.disponivel || a.value.adiada || a.value.baixando || relogio) return
+  if (jogoAberto) return
+  a.value.contagem = ESPERA_S
+  relogio = setInterval(() => {
+    if (a.value.contagem === null) return pararContagem()
+    a.value.contagem -= 1
+    if (a.value.contagem <= 0) void instalarAtualizacao()
+  }, 1000)
+}
+
+export function adiarAtualizacao() {
+  pararContagem()
+  useAtualizacao().value.adiada = true
 }

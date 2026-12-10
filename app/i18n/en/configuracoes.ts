@@ -146,4 +146,5 @@ export default {
   'Personalizado': 'Custom',
   'O guia da primeira vez: conta, preferências e onde começar.': 'The first-time guide: account, preferences and where to start.',
   'Rever': 'Show again',
+  'Atualizações automáticas: o launcher procura versão nova ao abrir e a cada 4 horas, baixa do GitHub, confere a assinatura e reabre sozinho. Com o jogo aberto, espera ele fechar.': 'Automatic updates: the launcher checks for a new version when it opens and every 4 hours, downloads it from GitHub, verifies the signature and reopens by itself. If the game is open, it waits for it to close.',
 }

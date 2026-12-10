@@ -1,7 +1,8 @@
 // Estado do Ligeirinho Client e procura por atualização do launcher, uma vez ao abrir.
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { useAtualizacao, useClient, type Atualizacao, type EstadoClient } from '~/composables/useClient'
+import { agendarAtualizacao, useAtualizacao, useClient, type Atualizacao, type EstadoClient } from '~/composables/useClient'
+import { useJogo } from '~/composables/useJogo'
 import { noTauri } from '~/composables/useNucleo'
 
 export default defineNuxtPlugin(async () => {
@@ -19,8 +20,19 @@ export default defineNuxtPlugin(async () => {
   // O download pode ter começado antes da tela abrir.
   client.value = (await invoke<EstadoClient | null>('client_estado').catch(() => null)) ?? client.value
 
-  // Sem internet ou sem release: segue sem aviso.
-  void invoke<Atualizacao | null>('atualizacao_verificar')
-    .then((a) => (atualizacao.value.disponivel = a))
-    .catch(() => {})
+  // Procura ao abrir e a cada 4 h. Sem internet ou sem release: segue sem aviso.
+  const jogo = useJogo()
+  const jogoAberto = () => jogo.value.fase === 'preparando' || jogo.value.fase === 'rodando'
+  const procurar = () =>
+    invoke<Atualizacao | null>('atualizacao_verificar')
+      .then((a) => {
+        if (!a) return
+        atualizacao.value.disponivel = a
+        agendarAtualizacao(jogoAberto())
+      })
+      .catch(() => {})
+  void procurar()
+  setInterval(() => { if (!atualizacao.value.disponivel) void procurar() }, 4 * 3600 * 1000)
+  // Jogo fechou com atualização esperando: agora é a hora.
+  watch(() => jogo.value.fase, () => agendarAtualizacao(jogoAberto()))
 })
