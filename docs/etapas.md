@@ -28,6 +28,7 @@ Etapas que dependem de contas e segredos (Railway, client ID do Azure, id do Dis
 | E19 | launcher mais leve (memória, CPU e disco medidos antes e depois) | 4 | 0.0.21 | ✅ 10/12 |
 | E20 | preparo do beta: instaladores sem certificado (macOS ad-hoc), roteiro de release, site com Como instalar, privacidade e termos atualizados | 4 | 0.0.22 | ✅ 10/12 |
 | E21 | atualização automática também no macOS (alvo `app` no bundle) | 4 | 0.0.23 | ✅ 10/12 |
+| E22 | Ligeirinho Client baixado do GitHub enquanto não há API (o 0.0.23 instalado não abria o PvP); passo Comunidade nos primeiros passos e convite do Discord no menu, em Configurações e em Servidores | 4 | 0.0.24 | ✅ 10/12 |
 
 ## Depende do Vitor
 
@@ -36,23 +37,19 @@ Situação em 10/12/2026 (noite). Detalhes dos comandos em `docs/release.md`.
 **Já feito**
 - Aprovação da Mojang chegou em 10/12 (app ID na allow list).
 - Client ID do Azure: `0fcdd087-49fe-4aad-8b07-1d15a25009c5` (único app da conta, criado 07/12; não é segredo).
-- GitHub do launcher: variáveis `LIGEIRINHO_MSA_CLIENT_ID` e `LIGEIRINHO_CANAL=beta`; secret `TAURI_SIGNING_PRIVATE_KEY`.
+- GitHub do launcher: variáveis `LIGEIRINHO_MSA_CLIENT_ID`, `LIGEIRINHO_CANAL=beta` e `LIGEIRINHO_DISCORD_ID`; secrets `TAURI_SIGNING_PRIVATE_KEY` e `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+- Chave do updater trocada em 10/12 (a antiga ficou no outro computador sem a senha). A privada nova está em `~/.tauri/ligeirinho-updater.key` no PC de casa; guardar cópia com a senha.
+- Login Microsoft testado de ponta a ponta em 10/12.
+- Release v0.0.23 gerada (rascunho). O PvP clássico não abria nela: o mod vinha da API, que ainda não existe.
+- **Downloads do mod sem API:** pré-release `ligeirinho-client` no repositório do launcher, com `manifesto.json`, o jar e o zip de cosméticos. O launcher sem `LIGEIRINHO_API_URL` lê `releases/download/ligeirinho-client/manifesto.json` (`client_mod::url_manifesto`). Versão nova do mod: compilar em `client/mod`, refazer o manifesto (sha256 e tamanho) e `gh release upload ligeirinho-client <arquivos> --clobber`. A pré-release nunca vira a "latest", então não atrapalha o updater.
 
 **Falta, em ordem**
-1. [ ] Secret da senha da chave do updater (sem ela a release falha ao gerar o `latest.json`). O comando pede a senha escondida:
-   `gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD -R VitorFerreiraCode/ligeirinho-launcher`
-   Em outro computador: a chave cifrada já está no GitHub; só a senha precisa ser digitada.
-2. [ ] Teste real do login Microsoft. No primeiro teste (10/12) Microsoft e Xbox passaram, mas `login_with_xbox` ainda respondeu 403 (liberação da Mojang não propagada). Tentar de novo mais tarde com
-   `LIGEIRINHO_MSA_CLIENT_ID=0fcdd087-49fe-4aad-8b07-1d15a25009c5 pnpm app:dev`
-   e conferir: perfil e skin carregam, posse do Minecraft Java confirmada, jogo abre logado. Se após 24–48 h ainda der 403, falar com a Mojang.
 3. [ ] Railway: projeto, API, Postgres, bucket e segredos (`client/docs/nuvem.md`). Depois:
    `gh variable set LIGEIRINHO_API_URL -R VitorFerreiraCode/ligeirinho-launcher --body "https://<api>"` e
    `gh variable set LIGEIRINHO_SITE_URL -R VitorFerreiraCode/ligeirinho-launcher --body "https://<site>"`.
    Sem a API, amigos, cosméticos e Premium só funcionam na máquina de desenvolvimento.
-4. [ ] `LIGEIRINHO_DISCORD_ID`: criar o app no Discord Developer Portal (imagem `logo`) e
-   `gh variable set LIGEIRINHO_DISCORD_ID -R VitorFerreiraCode/ligeirinho-launcher --body "<Application ID>"`.
-5. [ ] Primeira release beta: com o item 1 feito já dá (sem 3 e 4 sai sem recursos online):
-   `git tag v0.0.23 && git push origin v0.0.23`, conferir o rascunho e o `latest.json` (4 plataformas) e publicar.
+4. [ ] Discord: conferir no Developer Portal o asset `logo` em Rich Presence. Id já no GitHub.
+5. [ ] Publicar a v0.0.24 (conferir o rascunho e o `latest.json` com 4 plataformas). Só release publicada entra no updater.
 6. [ ] Testes na mão: HUD e telas novas, OptiFine pelo launcher, `.exe` com um amigo, atualização automática N → N+1.
 
 ## Mod (chat dos mods)

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-// Primeira execução guiada: boas-vindas → conta → do seu jeito → onde jogar.
+// Primeira execução guiada: boas-vindas → conta → comunidade → do seu jeito → onde jogar.
 // Aparece uma vez (config.guiaConcluido); "Pular" também conta como visto.
 import { contaAtiva, entrar, useContas } from '~/composables/useContas'
 import { gravarConfig, lerConfig, type Config } from '~/composables/useConfig'
+import { abrirDiscord } from '~/composables/useDiscord'
 import { useJogo } from '~/composables/useJogo'
 import { noTauri } from '~/composables/useNucleo'
 
@@ -14,7 +15,18 @@ const ativa = computed(() => contaAtiva(contas.value))
 const jogo = useJogo()
 const onde = ref<'pvp-classico' | 'mais-recente' | 'montar'>('pvp-classico')
 
-const PASSOS = [_t('Boas-vindas'), _t('Conta'), _t('Do seu jeito'), _t('Onde jogar')] as const
+const PASSOS = [_t('Boas-vindas'), _t('Conta'), _t('Comunidade'), _t('Do seu jeito'), _t('Onde jogar')] as const
+// O passo da comunidade só libera o "Próximo" depois de abrir o convite do Discord.
+const entrouNoDiscord = ref(false)
+
+async function entrarNoDiscord() {
+  entrouNoDiscord.value = true
+  try {
+    await abrirDiscord()
+  } catch {
+    // Não abriu o navegador: o link fica escrito na tela para copiar.
+  }
+}
 
 // Frases com um pedaço em destaque no meio: o texto traduzido é cortado no marcador.
 const textoConta = computed(() => t('Entre com a conta Microsoft que tem o {jogo}. A senha é digitada só no site da Microsoft.').split('{jogo}'))
@@ -65,7 +77,7 @@ async function modpackPronto() {
     <div v-if="passo === 0" class="passo">
       <img src="/mascote.svg" alt="" width="120" height="129" class="gato">
       <p><strong>{{ t('Bem-vindo ao Ligeirinho!') }}</strong> {{ t('Ele instala o jogo, o loader e o Java sozinho, e traz o Ligeirinho Client no PvP clássico.') }}</p>
-      <p class="apagado">{{ t('Em quatro passos rápidos você deixa tudo pronto. Dá para mudar qualquer coisa depois em Configurações.') }}</p>
+      <p class="apagado">{{ t('Em cinco passos rápidos você deixa tudo pronto. Dá para mudar qualquer coisa depois em Configurações.') }}</p>
       <p class="aviso apagado">NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</p>
     </div>
 
@@ -83,7 +95,18 @@ async function modpackPronto() {
       <p class="apagado">{{ t('Depois de entrar uma vez, dá para jogar sem internet nos mundos locais.') }}</p>
     </div>
 
-    <div v-else-if="passo === 2 && cfg" class="passo">
+    <div v-else-if="passo === 2" class="passo">
+      <p><strong>{{ t('Entre no servidor do Ligeirinho no Discord.') }}</strong> {{ t('É lá que saem as novidades e as atualizações, e onde você tira dúvidas, reporta bugs e acha gente para jogar.') }}</p>
+      <div class="linha">
+        <button type="button" class="botao" @click="entrarNoDiscord">
+          <Icone nome="comunidade" />{{ entrouNoDiscord ? t('Abrir o convite de novo') : t('Entrar no servidor do Discord') }}
+        </button>
+      </div>
+      <p v-if="entrouNoDiscord" class="ok">{{ t('Convite aberto. Aceite no Discord e volte aqui para continuar.') }}</p>
+      <p class="apagado">{{ t('Se o convite não abrir, entre por') }} <code>discord.gg/S6rpXw4njK</code></p>
+    </div>
+
+    <div v-else-if="passo === 3 && cfg" class="passo">
       <label class="marcar"><input v-model="cfg.bandeja" type="checkbox"> {{ t('Fechar a janela deixa o Ligeirinho na bandeja') }}</label>
       <label class="marcar"><input v-model="cfg.backupAutomatico" type="checkbox"> {{ t('Backup automático dos mundos antes de jogar') }}</label>
       <label class="marcar"><input v-model="cfg.discord" type="checkbox"> {{ t('Mostrar no Discord que estou jogando') }}</label>
@@ -93,7 +116,7 @@ async function modpackPronto() {
       </label>
     </div>
 
-    <div v-else-if="passo === 3" class="passo">
+    <div v-else-if="passo === 4" class="passo">
       <p>{{ t('Onde você quer começar?') }}</p>
       <div class="opcoes" role="radiogroup" :aria-label="t('Instância')">
         <button type="button" role="radio" :aria-checked="onde === 'pvp-classico'" class="opcao" :class="{ ativa: onde === 'pvp-classico' }" @click="onde = 'pvp-classico'">
@@ -116,7 +139,7 @@ async function modpackPronto() {
     <template #botoes>
       <button type="button" class="botao-2 pular" @click="concluir">{{ t('Pular') }}</button>
       <button v-if="passo > 0" type="button" class="botao-2" @click="passo--">{{ t('Voltar') }}</button>
-      <button v-if="passo < PASSOS.length - 1" type="button" class="botao" @click="passo++">{{ passo === 1 && !ativa ? t('Depois') : t('Próximo') }}</button>
+      <button v-if="passo < PASSOS.length - 1" type="button" class="botao" :disabled="passo === 2 && !entrouNoDiscord" @click="passo++">{{ passo === 1 && !ativa ? t('Depois') : t('Próximo') }}</button>
       <button v-else type="button" class="botao" @click="terminar">{{ t('Começar') }}</button>
     </template>
   </Modal>
@@ -131,6 +154,7 @@ async function modpackPronto() {
 .gato { align-self: center; }
 .aviso { font-size: 11px; letter-spacing: 0.3px; }
 .linha { display: flex; gap: 12px; }
+.linha .botao { display: inline-flex; align-items: center; gap: 8px; }
 .ok { color: #86efac; }
 .erro { color: #fca5a5; }
 .marcar { display: flex; gap: 10px; align-items: center; }

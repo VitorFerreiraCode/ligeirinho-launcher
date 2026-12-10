@@ -159,7 +159,7 @@ async fn garantir_client(app: &AppHandle, client: &ClientMod) -> Result<client_m
     let ao_baixar: client_mod::AoBaixar = Arc::new(move |feitos, total| {
         let _ = emissor.emit("client-estado", EstadoClient::Baixando { feitos, total });
     });
-    match client_mod::garantir(&net::cliente(), &pastas, client_mod::API, client_mod::CANAL, Some(ao_baixar)).await {
+    match client_mod::garantir(&net::cliente(), &pastas, &client_mod::url_manifesto(), client_mod::CANAL, Some(ao_baixar)).await {
         Ok(p) => {
             avisar(EstadoClient::Pronto { versao: p.versao.clone(), offline: p.offline, atualizou: p.atualizou });
             Ok(p)
@@ -812,6 +812,15 @@ fn abrir_no_navegador(url: &str) {
     }
 }
 
+/// Convite permanente do servidor do Ligeirinho no Discord.
+const DISCORD_CONVITE: &str = "https://discord.gg/S6rpXw4njK";
+
+/// Abre o convite do Discord no navegador (ou no app do Discord, se ele cuidar desses links).
+#[tauri::command]
+fn abrir_discord() {
+    abrir_no_navegador(DISCORD_CONVITE);
+}
+
 #[tauri::command]
 async fn entrar_navegador(contas: State<'_, Arc<Contas>>) -> Result<Conta, String> {
     contas.entrar_navegador(&abrir_no_navegador).await.map_err(|e| e.to_string())
@@ -1290,6 +1299,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             info_app,
+            abrir_discord,
             client_estado,
             client_verificar,
             atualizacao_verificar,

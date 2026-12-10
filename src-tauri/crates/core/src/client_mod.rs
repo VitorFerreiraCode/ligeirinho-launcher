@@ -35,6 +35,29 @@ pub const CANAL: &str = match option_env!("LIGEIRINHO_CANAL") {
     None => "alpha",
 };
 
+/// Manifesto público do mod, num release fixo do repositório do launcher. Vale enquanto a API do
+/// Railway não está no ar: os instaladores não têm de onde mais baixar o client.
+pub const MANIFESTO_GITHUB: &str = "https://github.com/VitorFerreiraCode/ligeirinho-launcher/releases/download/ligeirinho-client/manifesto.json";
+
+/// De onde o launcher lê o manifesto do mod:
+/// 1. `LIGEIRINHO_MOD_MANIFESTO` (compilação), se for https;
+/// 2. a API (`LIGEIRINHO_API_URL`), quando ela foi definida, e sempre em desenvolvimento (API local);
+/// 3. senão, o manifesto do GitHub. A CI passa a variável vazia quando ela não existe.
+pub fn url_manifesto() -> String {
+    if let Some(u) = option_env!("LIGEIRINHO_MOD_MANIFESTO").filter(|u| u.starts_with("https://")) {
+        return u.to_string();
+    }
+    let api_definida = option_env!("LIGEIRINHO_API_URL").is_some_and(|u| !u.trim().is_empty());
+    if api_definida || cfg!(debug_assertions) {
+        return manifesto_da_api(API);
+    }
+    MANIFESTO_GITHUB.to_string()
+}
+
+pub fn manifesto_da_api(api: &str) -> String {
+    format!("{}/v1/mod/manifesto", api.trim_end_matches('/'))
+}
+
 /// Nome fixo do jar dentro de `mods/` da instância.
 pub const NOME_NA_INSTANCIA: &str = "ligeirinho.jar";
 
@@ -128,8 +151,8 @@ fn ultimo_conferido(pastas: &Pastas) -> Option<Pronto> {
     ok.then(|| Pronto { versao: c.versao, offline: true, atualizou: false, jar, sha256: c.sha256 })
 }
 
-pub async fn manifesto(http: &reqwest::Client, api: &str) -> Resultado<Manifesto> {
-    let url = format!("{}/v1/mod/manifesto", api.trim_end_matches('/'));
+pub async fn manifesto(http: &reqwest::Client, url: &str) -> Resultado<Manifesto> {
+    let url = url.to_string();
     let erro_rede = |fonte| Erro::Rede { url: url.clone(), fonte };
     let resp = http
         .get(&url)
@@ -178,14 +201,18 @@ async fn baixar(http: &reqwest::Client, arq: &Arquivo, destino: &Path, ao_baixar
 }
 
 /// Garante o jar do canal no cache do launcher. Sem internet, devolve o último conferido.
-pub async fn garantir(http: &reqwest::Client, pastas: &Pastas, api: &str, canal: &str, ao_baixar: Option<AoBaixar>) -> Resultado<Pronto> {
-    let m = match manifesto(http, api).await {
+/// `url_manifesto`: em geral, [`url_manifesto()`].
+pub async fn garantir(http: &reqwest::Client, pastas: &Pastas, url_manifesto: &str, canal: &str, ao_baixar: Option<AoBaixar>) -> Resultado<Pronto> {
+    let m = match manifesto(http, url_manifesto).await {
         Ok(m) => m,
         Err(e @ Erro::Validacao(_)) => return Err(e),
         Err(e) => {
             return ultimo_conferido(pastas).ok_or_else(|| {
                 eprintln!("[ligeirinho-client] sem manifesto: {e}");
-                Erro::Validacao("Precisa de internet para baixar o Ligeirinho Client na primeira vez.".into())
+                Erro::Validacao(
+                    "Não deu para baixar o Ligeirinho Client: sem internet ou o servidor de downloads não respondeu. Tente de novo em instantes."
+                        .into(),
+                )
             });
         }
     };
@@ -350,14 +377,14 @@ mod testes {
         let pastas = Pastas::em(d.path());
         let sha = hex::encode(Sha256::digest(b"conteudo do jar"));
         let api = servidor(b"conteudo do jar", sha.clone()).await;
-        let p = garantir(&crate::net::cliente(), &pastas, &api, "alpha", None).await.unwrap();
+        let p = garantir(&crate::net::cliente(), &pastas, &manifesto_da_api(&api), "alpha", None).await.unwrap();
         assert!(p.atualizou && !p.offline && p.versao == "1.0.0");
         assert_eq!(std::fs::read(&p.jar).unwrap(), b"conteudo do jar");
         // De novo: já está no cache, não baixa.
-        let p2 = garantir(&crate::net::cliente(), &pastas, &api, "alpha", None).await.unwrap();
+        let p2 = garantir(&crate::net::cliente(), &pastas, &manifesto_da_api(&api), "alpha", None).await.unwrap();
         assert!(!p2.atualizou);
         // Sem a API: usa o conferido.
-        let p3 = garantir(&crate::net::cliente(), &pastas, "http://127.0.0.1:9", "alpha", None).await.unwrap();
+        let p3 = garantir(&crate::net::cliente(), &pastas, &manifesto_da_api("http://127.0.0.1:9"), "alpha", None).await.unwrap();
         assert!(p3.offline);
     }
 
@@ -366,7 +393,7 @@ mod testes {
         let d = tempfile::tempdir().unwrap();
         let pastas = Pastas::em(d.path());
         let api = servidor(b"jar adulterado", "0".repeat(64)).await;
-        let r = garantir(&crate::net::cliente(), &pastas, &api, "alpha", None).await;
+        let r = garantir(&crate::net::cliente(), &pastas, &manifesto_da_api(&api), "alpha", None).await;
         assert!(matches!(r, Err(Erro::HashDiferente { .. })));
         assert!(!caminho_jar(&pastas, "1.0.0").exists());
     }
@@ -378,7 +405,7 @@ mod testes {
         let api = std::env::var("LIGEIRINHO_E2E_API").expect("LIGEIRINHO_E2E_API");
         let d = tempfile::tempdir().unwrap();
         let pastas = Pastas::em(d.path());
-        let p = garantir(&crate::net::cliente(), &pastas, &api, "alpha", None).await.unwrap();
+        let p = garantir(&crate::net::cliente(), &pastas, &manifesto_da_api(&api), "alpha", None).await.unwrap();
         let inst = d.path().join("pvp-classico");
         instalar(&p, &inst).unwrap();
         let instalado = inst.join("mods").join(NOME_NA_INSTANCIA);
@@ -386,11 +413,25 @@ mod testes {
         println!("e2e: client {} instalado, {} bytes, sha256 {}", p.versao, std::fs::metadata(&instalado).unwrap().len(), &p.sha256[..12]);
     }
 
+    /// O caminho dos instaladores sem API: `cargo test -p ligeirinho-core e2e_github -- --ignored`.
+    #[tokio::test]
+    #[ignore]
+    async fn e2e_github() {
+        let d = tempfile::tempdir().unwrap();
+        let pastas = Pastas::em(d.path());
+        let p = garantir(&crate::net::cliente(), &pastas, MANIFESTO_GITHUB, "beta", None).await.unwrap();
+        assert!(p.atualizou && !p.offline);
+        let inst = d.path().join("pvp-classico");
+        instalar(&p, &inst).unwrap();
+        assert_eq!(sha256_arquivo(&inst.join("mods").join(NOME_NA_INSTANCIA)).unwrap(), p.sha256);
+        println!("e2e github: client {} instalado, sha256 {}", p.versao, &p.sha256[..12]);
+    }
+
     #[tokio::test]
     async fn sem_api_e_sem_jar_pede_internet() {
         let d = tempfile::tempdir().unwrap();
         let pastas = Pastas::em(d.path());
-        let r = garantir(&crate::net::cliente(), &pastas, "http://127.0.0.1:9", "alpha", None).await;
+        let r = garantir(&crate::net::cliente(), &pastas, &manifesto_da_api("http://127.0.0.1:9"), "alpha", None).await;
         assert!(matches!(r, Err(Erro::Validacao(m)) if m.contains("internet")));
     }
 }

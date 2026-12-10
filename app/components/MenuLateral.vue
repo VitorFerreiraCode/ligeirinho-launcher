@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { abrirDiscord } from '~/composables/useDiscord'
+
 const principais = [
   { para: '/', rotulo: _t('Início'), icone: 'inicio' },
   { para: '/instancias', rotulo: _t('Instâncias'), icone: 'instancias' },
@@ -28,6 +30,9 @@ const paleta = usePaleta()
       <Icone :nome="i.icone" />{{ t(i.rotulo) }}
     </NuxtLink>
     <div class="espaco" />
+    <button type="button" class="item discord" @click="abrirDiscord().catch(() => {})">
+      <Icone nome="comunidade" />{{ t('Discord do Ligeirinho') }}
+    </button>
     <NuxtLink v-for="i in rodape" :key="i.para" :to="i.para" class="item" exact-active-class="ativo">
       <Icone :nome="i.icone" />{{ t(i.rotulo) }}
     </NuxtLink>
@@ -42,6 +47,8 @@ const paleta = usePaleta()
 .item:hover { color: var(--texto); background: #17131f; }
 .item.ativo { color: var(--texto); background: var(--superficie-2); border-left: 3px solid var(--roxo); padding-left: 12px; font-weight: 600; }
 .espaco { flex: 1; }
+.discord { background: none; border: 0; font: inherit; text-align: left; cursor: pointer; }
+.discord:hover { color: #c9b8ff; }
 .buscar { display: flex; justify-content: space-between; align-items: center; margin: 0 0 12px; padding: 8px 12px; background: var(--superficie); border: 1px solid var(--borda); color: var(--apagado); font: inherit; font-size: 14px; cursor: pointer; }
 .buscar:hover { color: var(--texto); border-color: var(--borda-forte); }
 .buscar kbd { font: inherit; font-size: 11px; padding: 1px 6px; border: 1px solid var(--borda-forte); }

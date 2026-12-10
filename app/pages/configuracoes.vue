@@ -3,6 +3,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { infoApp, noTauri, type InfoApp } from '~/composables/useNucleo'
 import { textoClient, useClient, verificarClient } from '~/composables/useClient'
+import { abrirDiscord } from '~/composables/useDiscord'
 import type { Config, ConfigTela } from '~/composables/useConfig'
 import type { Idioma } from '~/composables/useIdioma'
 
@@ -246,6 +247,13 @@ watch(
 
         <section v-if="secao === 'social'" class="cartao secao">
           <h2 class="titulo">{{ t('Discord e amigos') }}</h2>
+          <div class="campo">
+            <div class="rotulo-campo">
+              <span>{{ t('Servidor do Ligeirinho') }}</span>
+              <small class="apagado">{{ t('Novidades, atualizações, suporte e gente para jogar.') }} <code>discord.gg/S6rpXw4njK</code></small>
+            </div>
+            <button type="button" class="botao-2" @click="abrirDiscord().catch(() => {})">{{ t('Entrar no servidor') }}</button>
+          </div>
           <div class="campo">
             <div class="rotulo-campo">
               <span>{{ t('Mostrar no Discord') }}</span>

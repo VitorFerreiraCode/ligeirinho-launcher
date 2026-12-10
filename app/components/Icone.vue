@@ -10,6 +10,7 @@ const caminhos = {
   mundos: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18',
   servidores: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01M12 7h4M12 17h4',
   semRede: 'M2 8.8a15 15 0 0 1 4.2-2.6M8.5 4.9A15 15 0 0 1 22 8.8M5 12.9a10 10 0 0 1 5.2-2.8M15 10.5a10 10 0 0 1 4 2.4M8.5 16.4a5 5 0 0 1 7 0M12 20h.01M2 2l20 20',
+  comunidade: 'M21 11.5a8.4 8.4 0 0 1-12.2 7.5L3 21l2-5.6A8.4 8.4 0 1 1 21 11.5zM8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01',
   amigos: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M16 3.5a4 4 0 0 1 0 7M18 15c2.5.6 4 2.6 4 6',
 } as const
 defineProps<{ nome: keyof typeof caminhos; tamanho?: number }>()

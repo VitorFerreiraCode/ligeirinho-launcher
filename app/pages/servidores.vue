@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Servidores com ping e jogadores online; "Entrar" abre a instância já conectando nele.
 import { noTauri } from '~/composables/useNucleo'
+import { abrirDiscord } from '~/composables/useDiscord'
 import { carregarInstancias, haQuanto, nomeInstancia, useInstancias } from '~/composables/useInstancias'
 import { jogar, useJogo } from '~/composables/useJogo'
 import {
@@ -151,7 +152,7 @@ const falha = (s: Servidor) => { const m = medicao(s); return m && 'erro' in m ?
         </div>
       </li>
     </ul>
-    <p class="apagado pequeno">{{ t('Os destaques aceitam só conta original. Quer ver o seu servidor aqui? Fale com a gente no Discord.') }}</p>
+    <p class="apagado pequeno">{{ t('Os destaques aceitam só conta original. Quer ver o seu servidor aqui?') }} <button type="button" class="link-discord" @click="abrirDiscord().catch(() => {})">{{ t('Fale com a gente no Discord.') }}</button></p>
   </template>
 
   <Modal :aberto="adicionando" :titulo="t('Adicionar servidor')" @fechar="adicionando = false">
@@ -180,6 +181,7 @@ const falha = (s: Servidor) => { const m = medicao(s); return m && 'erro' in m ?
 .ok { color: var(--lilas-claro); }
 .erro { color: #fca5a5; margin: 0 0 12px; }
 .pequeno { font-size: 13px; margin: 0; }
+.link-discord { background: none; border: 0; padding: 0; color: var(--lilas-claro); text-decoration: underline; font: inherit; cursor: pointer; }
 .barra { display: flex; gap: 12px; justify-content: flex-end; margin-bottom: 16px; }
 .servidores { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 .servidor { display: grid; grid-template-columns: 64px 1fr auto auto; gap: 16px; align-items: center; padding: 16px; }

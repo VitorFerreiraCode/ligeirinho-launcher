@@ -149,3 +149,7 @@ Situação em 07/12/2026. O mod in-game é fechado e tem plano próprio no repos
 - **Teste no Windows:** um amigo testa o `.exe` da CI.
 - **Assinatura de código** no Windows e conta Apple Developer: só depois do MVP.
 - **Modo streamer e clipes:** fora do plano por enquanto (escolha de 07/12/2026).
+
+## 9. Planos futuros
+
+- **Entrar no servidor do Discord nos primeiros passos** (pedido de 10/12/2026): ✅ feito na 0.0.24. Passo "Comunidade" em `GuiaInicial.vue`, com o convite `discord.gg/S6rpXw4njK` (fixo no núcleo, comando `abrir_discord`); o "Próximo" só libera depois de abrir o convite. O convite também está no menu lateral, em Configurações → Discord e amigos e em Servidores. Para saber se a pessoa entrou mesmo, só com login pelo Discord (fica para depois).
