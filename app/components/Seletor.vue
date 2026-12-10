@@ -5,7 +5,8 @@
 export interface OpcaoSeletor { valor: string; rotulo: string; detalhe?: string }
 
 const props = defineProps<{ opcoes: OpcaoSeletor[]; rotulo?: string; desativado?: boolean; vazio?: string }>()
-const modelo = defineModel<string>({ required: true })
+// Pode chegar vazio (ex.: instância ainda não escolhida): mostra o texto de "vazio".
+const modelo = defineModel<string | undefined>()
 
 const aberto = ref(false)
 const ativo = ref(0)

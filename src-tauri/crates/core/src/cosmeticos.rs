@@ -12,7 +12,10 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
+use std::sync::Arc;
+
 use crate::contas::Contas;
+use crate::dispositivo::{Bloqueio, RemotoResumo, SessaoApi, MSG_OUTRO_COMPUTADOR};
 use crate::sessao::Sessao;
 use crate::{Erro, Resultado};
 
@@ -228,6 +231,11 @@ pub fn uuid_api(uuid: &str) -> String {
 }
 
 /// Mensagem para a tela a partir de uma resposta de erro do backend.
+/// O campo `erro` da resposta de erro da API.
+fn codigo_erro(corpo: &[u8]) -> Option<String> {
+    serde_json::from_slice::<ErroApi>(corpo).ok().map(|e| e.erro).filter(|e| !e.is_empty())
+}
+
 pub fn mensagem_erro(status: u16, corpo: &[u8]) -> String {
     if let Ok(e) = serde_json::from_slice::<ErroApi>(corpo) {
         if !e.mensagem.trim().is_empty() {
@@ -264,11 +272,30 @@ pub struct Cosmeticos {
     base: String,
     http: reqwest::Client,
     token: Mutex<Option<TokenApi>>,
+    /// Computador e bloqueio (2 computadores, um ativo), compartilhado com o outro cliente.
+    sessao: Arc<SessaoApi>,
 }
 
 impl Cosmeticos {
     pub fn new(base: impl Into<String>, http: reqwest::Client) -> Self {
-        Self { base: base.into(), http, token: Mutex::new(None) }
+        Self { base: base.into(), http, token: Mutex::new(None), sessao: Arc::new(SessaoApi::default()) }
+    }
+
+    /// Usa o estado de login compartilhado (com o computador deste launcher).
+    pub fn com_sessao(mut self, sessao: Arc<SessaoApi>) -> Self {
+        self.sessao = sessao;
+        self
+    }
+
+    pub fn sessao(&self) -> &SessaoApi {
+        &self.sessao
+    }
+
+    /// "Usar neste computador": entra de novo, desconectando `substituir` se o limite estiver cheio.
+    pub async fn usar_aqui(&self, contas: &Contas, substituir: Option<String>) -> Resultado<()> {
+        self.sessao.liberar(substituir);
+        let quem = self.quem(contas).await?;
+        self.token_para(&quem, true).await.map(|_| ())
     }
 
     pub fn base(&self) -> &str {
@@ -331,15 +358,29 @@ impl Cosmeticos {
         T: serde::de::DeserializeOwned,
         F: Fn(&str) -> reqwest::RequestBuilder,
     {
+        if self.sessao.bloqueio().is_some() {
+            return Err(Erro::Api(MSG_OUTRO_COMPUTADOR.into()));
+        }
         let quem = self.quem(contas).await?;
         let token = self.token_para(&quem, false).await?;
         let (status, corpo) = self.enviar(pedido(&token)).await?;
+        // Outro computador entrou: não entra de novo sozinho (os dois ficariam se derrubando).
+        let outro = |status: u16, corpo: &[u8]| status == 401 && codigo_erro(corpo).as_deref() == Some("sessao_em_outro_computador");
+        if outro(status, &corpo) {
+            self.sessao.bloquear(Bloqueio::OutroComputador);
+            *self.token.lock().await = None;
+            return Err(Erro::Api(MSG_OUTRO_COMPUTADOR.into()));
+        }
         let (status, corpo) = if status == 401 {
             let token = self.token_para(&quem, true).await?;
             self.enviar(pedido(&token)).await?
         } else {
             (status, corpo)
         };
+        if outro(status, &corpo) {
+            self.sessao.bloquear(Bloqueio::OutroComputador);
+            return Err(Erro::Api(MSG_OUTRO_COMPUTADOR.into()));
+        }
         if !(200..300).contains(&status) {
             return Err(Erro::Api(mensagem_erro(status, &corpo)));
         }
@@ -430,13 +471,35 @@ impl Cosmeticos {
                 resposta.status().as_u16()
             )));
         }
-        let corpo = serde_json::json!({ "nome": sessao.nome, "serverId": desafio.server_id });
-        self.json(self.http.post(self.url("/v1/login/confirmar")?).json(&corpo)).await
+        let mut corpo = self.sessao.corpo_login();
+        corpo["nome"] = sessao.nome.clone().into();
+        corpo["serverId"] = desafio.server_id.clone().into();
+        self.login(self.http.post(self.url("/v1/login/confirmar")?).json(&corpo)).await
     }
 
     #[cfg(debug_assertions)]
     async fn login_dev(&self, nome: &str) -> Resultado<RespostaLogin> {
-        self.json(self.http.post(self.url("/v1/login/dev")?).json(&serde_json::json!({ "nome": nome }))).await
+        let mut corpo = self.sessao.corpo_login();
+        corpo["nome"] = nome.into();
+        self.login(self.http.post(self.url("/v1/login/dev")?).json(&corpo)).await
+    }
+
+    /// Resposta do login: 409 de limite de computadores vira bloqueio com a lista.
+    async fn login(&self, pedido: reqwest::RequestBuilder) -> Resultado<RespostaLogin> {
+        let (status, corpo) = self.enviar(pedido).await?;
+        if status == 409 && codigo_erro(&corpo).as_deref() == Some("limite_dispositivos") {
+            #[derive(Deserialize)]
+            struct Limite {
+                #[serde(default)]
+                dispositivos: Vec<RemotoResumo>,
+            }
+            let lista = serde_json::from_slice::<Limite>(&corpo).map(|l| l.dispositivos).unwrap_or_default();
+            self.sessao.bloquear(Bloqueio::Limite { dispositivos: lista });
+        }
+        if !(200..300).contains(&status) {
+            return Err(Erro::Api(mensagem_erro(status, &corpo)));
+        }
+        serde_json::from_slice(&corpo).map_err(|e| Erro::Api(format!("Resposta inválida do servidor do Ligeirinho ({e}).")))
     }
 
     /// Esquece o token do backend (ao trocar ou remover conta).

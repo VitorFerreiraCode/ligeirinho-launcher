@@ -43,9 +43,94 @@ pub async fn de(http: &reqwest::Client, uuid: &str) -> Option<String> {
     url
 }
 
+// --- Trocar a skin da conta oficial --------------------------------------------------------
+// Vai direto na API de perfil da Mojang com o token do Minecraft da conta Microsoft: a skin muda
+// na conta oficial (site do Minecraft, qualquer launcher, qualquer servidor), não só no Ligeirinho.
+
+const TROCAR: &str = "https://api.minecraftservices.com/minecraft/profile/skins";
+/// A Mojang recusa arquivos grandes; skins de verdade têm poucos KB.
+const MAX_BYTES: usize = 24 * 1024;
+
+/// Confere que é um PNG 64×64 (ou 64×32, formato antigo) antes de mandar.
+pub fn validar_png(png: &[u8]) -> Result<(), &'static str> {
+    if png.len() > MAX_BYTES {
+        return Err("A skin precisa ter no máximo 24 KB.");
+    }
+    if png.len() < 24 || &png[..8] != b"\x89PNG\r\n\x1a\n" || &png[12..16] != b"IHDR" {
+        return Err("O arquivo precisa ser uma imagem PNG.");
+    }
+    let largura = u32::from_be_bytes([png[16], png[17], png[18], png[19]]);
+    let altura = u32::from_be_bytes([png[20], png[21], png[22], png[23]]);
+    if largura != 64 || !(altura == 64 || altura == 32) {
+        return Err("A skin precisa ter 64×64 pixels (ou 64×32, formato antigo).");
+    }
+    Ok(())
+}
+
+/// Troca a skin. `slim` = braços finos (3 px, modelo "Alex"); senão, clássico (4 px, "Steve").
+pub async fn trocar(http: &reqwest::Client, token_minecraft: &str, png: Vec<u8>, slim: bool) -> crate::Resultado<()> {
+    validar_png(&png).map_err(|e| crate::Erro::Validacao(e.into()))?;
+    let arquivo = reqwest::multipart::Part::bytes(png)
+        .file_name("skin.png")
+        .mime_str("image/png")
+        .map_err(|e| crate::Erro::Validacao(e.to_string()))?;
+    let form = reqwest::multipart::Form::new().text("variant", if slim { "slim" } else { "classic" }).part("file", arquivo);
+    let r = http
+        .post(TROCAR)
+        .bearer_auth(token_minecraft)
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|_| crate::Erro::Api("Não deu para falar com a Mojang. Verifique a internet.".into()))?;
+    match r.status().as_u16() {
+        200..=299 => {
+            limpar_cache();
+            Ok(())
+        }
+        401 => Err(crate::Erro::Api("A Mojang não aceitou a sessão da conta. Entre de novo na tela Contas.".into())),
+        400 => Err(crate::Erro::Api("A Mojang recusou essa imagem. Confira se é uma skin de 64×64.".into())),
+        429 => Err(crate::Erro::Api("Muitas trocas em pouco tempo. Espere um minuto e tente de novo.".into())),
+        s => Err(crate::Erro::Api(format!("A Mojang respondeu com erro {s}. Tente de novo daqui a pouco."))),
+    }
+}
+
+/// Volta para a skin padrão da Mojang.
+pub async fn resetar(http: &reqwest::Client, token_minecraft: &str) -> crate::Resultado<()> {
+    let r = http
+        .delete(format!("{TROCAR}/active"))
+        .bearer_auth(token_minecraft)
+        .send()
+        .await
+        .map_err(|_| crate::Erro::Api("Não deu para falar com a Mojang. Verifique a internet.".into()))?;
+    if r.status().is_success() {
+        limpar_cache();
+        Ok(())
+    } else {
+        Err(crate::Erro::Api(format!("A Mojang respondeu com erro {}. Tente de novo daqui a pouco.", r.status().as_u16())))
+    }
+}
+
+fn limpar_cache() {
+    if let Ok(mut c) = CACHE.lock() {
+        *c = None;
+    }
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn valida_o_png_da_skin() {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        png.extend(64u32.to_be_bytes());
+        png.extend(64u32.to_be_bytes());
+        assert!(validar_png(&png).is_ok());
+        let mut grande = png.clone();
+        grande[20..24].copy_from_slice(&128u32.to_be_bytes());
+        assert!(validar_png(&grande).is_err());
+        assert!(validar_png(b"GIF89a................").is_err());
+    }
 
     #[test]
     fn le_a_skin_do_perfil() {

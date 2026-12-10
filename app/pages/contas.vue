@@ -97,6 +97,8 @@ async function copiarCodigo() {
       </li>
     </ul>
   </section>
+
+  <PainelSkin v-if="noApp" />
 </template>
 
 <style scoped>

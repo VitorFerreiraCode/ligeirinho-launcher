@@ -24,6 +24,8 @@ Etapas que dependem de contas e segredos (Railway, client ID do Azure, id do Dis
 | E15 | Mundos com foto, última instância jogada e filtro (todas por padrão); último servidor jogado; Início com ícone dos servidores e cabeça da skin dos amigos | 4 | 0.0.17 | ✅ 10/12 |
 | E16 | atualização automática do launcher | 4 | 0.0.18 | ✅ 10/12 |
 | E17 | Premium por keys (beta, vitalícia, dev, admin, owner), trocar por uma melhor, vínculo com e-mail, em Configurações | 7 | 0.0.19 | ✅ 10/12 |
+| E18 | conta em até 2 computadores e um ativo por vez, key presa à conta do Minecraft (e-mail opcional), skin do personagem trocada na conta oficial, placa de vídeo sempre automática | 4 | 0.0.20 | ✅ 10/12 |
+| E19 | launcher mais leve (memória, CPU e disco medidos antes e depois) | 4 | 0.0.21 | |
 
 ## Depende do Vitor
 

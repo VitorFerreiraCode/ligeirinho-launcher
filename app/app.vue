@@ -3,6 +3,7 @@
     <MenuLateral />
     <main class="conteudo">
       <AvisoAtualizacao />
+      <AvisoSessao />
       <NuxtPage />
     </main>
     <Paleta />

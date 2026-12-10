@@ -1,5 +1,6 @@
 //! Premium por keys (decisão 0023; contrato em client/docs/api.md, seção "Premium").
-//! Níveis: beta < vitalicia < dev < admin < owner. Ativar liga um e-mail; trocar só por key melhor.
+//! Níveis: beta < vitalicia < dev < admin < owner. A key fica presa à conta do Minecraft (uuid);
+//! e-mail opcional. Trocar só por key melhor.
 
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -43,10 +44,12 @@ pub async fn meu(api: &Api, contas: &Contas) -> Resultado<Premium> {
 
 pub async fn ativar(api: &Api, contas: &Contas, key: &str, email: &str) -> Resultado<Premium> {
     let key = normalizar_key(key).ok_or_else(|| Erro::Api("Essa key não existe. Confira se digitou certo (LIGE-XXXX-XXXX-XXXX-XXXX).".into()))?;
+    // A key fica presa à conta do Minecraft (uuid do login). O e-mail é opcional, só para contato.
     let email = email.trim().to_lowercase();
-    if !email_valido(&email) {
-        return Err(Erro::Api("Digite um e-mail válido: ele fica ligado ao seu Premium.".into()));
+    if !email.is_empty() && !email_valido(&email) {
+        return Err(Erro::Api("Esse e-mail não parece válido. Ele é opcional: pode deixar em branco.".into()));
     }
+    let email = (!email.is_empty()).then_some(email);
     api.chamar(contas, Method::POST, "/v1/eu/premium", Some(serde_json::json!({ "key": key, "email": email }))).await
 }
 

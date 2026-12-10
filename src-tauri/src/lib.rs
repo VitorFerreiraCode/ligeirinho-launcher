@@ -344,6 +344,9 @@ async fn rodar(
     }
     if pasta == INSTANCIA_PVP {
         jvm_extra.push(format!("-Dligeirinho.canal={}", client_mod::CANAL));
+        if let Some(id) = DISPOSITIVO.get() {
+            jvm_extra.push(format!("-Dligeirinho.dispositivo={id}"));
+        }
         if usa_mod_local() {
             #[cfg(debug_assertions)]
             {
@@ -365,15 +368,13 @@ async fn rodar(
     // Java 8 sem Boost: G1 ajustado no lugar do coletor padrão (o Boost já traz o dele).
     let por_versao = iniciar::flags_por_versao(preparada.componente_java(), &jvm_extra);
     jvm_extra.extend(por_versao);
-    // Notebook com duas placas: o jogo abre na dedicada.
-    let mut ambiente = Vec::new();
-    if cfg.gpu_dedicada {
-        let gpus = ligeirinho_core::gpu::detectar();
-        ambiente = ligeirinho_core::gpu::variaveis(&gpus);
-        ligeirinho_core::gpu::preferir_dedicada(&preparada.java);
-        if !ambiente.is_empty() {
-            let _ = app.emit("jogo-log", "[Ligeirinho] duas placas de vídeo: abrindo na dedicada".to_string());
-        }
+    // Notebook com duas placas: o jogo abre na dedicada, sempre e sem perguntar (sem efeito
+    // com uma placa só).
+    let gpus = ligeirinho_core::gpu::detectar();
+    let ambiente = ligeirinho_core::gpu::variaveis(&gpus);
+    ligeirinho_core::gpu::preferir_dedicada(&preparada.java);
+    if !ambiente.is_empty() {
+        let _ = app.emit("jogo-log", "[Ligeirinho] duas placas de vídeo: abrindo na dedicada".to_string());
     }
     let op = Opcoes {
         memoria_mb: memoria,
@@ -503,6 +504,57 @@ fn online_ligado() -> Result<(), String> {
 async fn amigos_listar(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<ListaAmigos, String> {
     online_ligado()?;
     amigos::listar(&api.0, &contas).await.map_err(|e| e.to_string())
+}
+
+/// Sessão do Minecraft da conta em uso, para mexer na skin oficial.
+async fn token_minecraft(contas: &Contas) -> Result<String, String> {
+    online_ligado()?;
+    match contas.sessao_para_jogar().await.map_err(|e| e.to_string())? {
+        Some(s) if !s.offline => Ok(s.token),
+        Some(_) => Err("Sem conexão com a Microsoft agora. Tente de novo quando a internet voltar.".into()),
+        None => Err("Entre com a sua conta Microsoft na tela Contas para trocar a skin.".into()),
+    }
+}
+
+#[tauri::command]
+async fn skin_trocar(png: Vec<u8>, slim: bool, contas: State<'_, Arc<Contas>>) -> Result<(), String> {
+    let token = token_minecraft(&contas).await?;
+    ligeirinho_core::skins::trocar(&net::cliente(), &token, png, slim).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn skin_resetar(contas: State<'_, Arc<Contas>>) -> Result<(), String> {
+    let token = token_minecraft(&contas).await?;
+    ligeirinho_core::skins::resetar(&net::cliente(), &token).await.map_err(|e| e.to_string())
+}
+
+/// O que o launcher sabe da placa de vídeo (só para mostrar; a escolha é automática).
+#[tauri::command]
+fn gpu_detectada() -> ligeirinho_core::gpu::Gpus {
+    ligeirinho_core::gpu::detectar()
+}
+
+#[tauri::command]
+fn sessao_api_estado(api: State<'_, Arc<ApiAmigos>>) -> Option<ligeirinho_core::dispositivo::Bloqueio> {
+    api.0.sessao().bloqueio()
+}
+
+#[tauri::command]
+async fn sessao_api_usar_aqui(substituir: Option<String>, contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<(), String> {
+    online_ligado()?;
+    api.0.usar_aqui(&contas, substituir).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn dispositivos_listar(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<serde_json::Value, String> {
+    online_ligado()?;
+    ligeirinho_core::dispositivo::listar(&api.0, &contas).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn dispositivos_desconectar(id: String, contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<(), String> {
+    online_ligado()?;
+    ligeirinho_core::dispositivo::desconectar(&api.0, &contas, &id).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1095,15 +1147,22 @@ fn jogar_de_fora(app: &AppHandle, id: Option<String>) {
     }
 }
 
+/// Id deste computador, também passado ao mod (`-Dligeirinho.dispositivo`).
+static DISPOSITIVO: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let jogo = Arc::new(Jogo::default());
     let pastas = Pastas::padrao().expect("pasta de dados do sistema");
     ligeirinho_core::download::usar_cache(&pastas.raiz);
+    // Este computador para a API (até 2 por conta, um ativo por vez; decisão 0024).
+    let este = ligeirinho_core::dispositivo::deste(&pastas.raiz);
+    let _ = DISPOSITIVO.set(este.id.clone());
+    let sessao_api = Arc::new(ligeirinho_core::dispositivo::SessaoApi::new(este));
     let contas = Arc::new(Contas::new(pastas, net::cliente()));
-    let cosmeticos = Arc::new(Cosmeticos::new(cosmeticos::API_URL, net::cliente()));
+    let cosmeticos = Arc::new(Cosmeticos::new(cosmeticos::API_URL, net::cliente()).com_sessao(sessao_api.clone()));
     let client = Arc::new(ClientMod::default());
-    let api_amigos = Arc::new(ApiAmigos(Cosmeticos::new(client_mod::API, net::cliente())));
+    let api_amigos = Arc::new(ApiAmigos(Cosmeticos::new(client_mod::API, net::cliente()).com_sessao(sessao_api)));
     tauri::Builder::default()
         // Precisa vir primeiro: um segundo launcher (atalho com --jogar) entrega os argumentos
         // para o que já está aberto e fecha.
@@ -1233,6 +1292,13 @@ pub fn run() {
             instancias_atalho,
             instancias_reparar,
             logs_listar,
+            gpu_detectada,
+            skin_trocar,
+            skin_resetar,
+            sessao_api_estado,
+            sessao_api_usar_aqui,
+            dispositivos_listar,
+            dispositivos_desconectar,
             premium_meu,
             premium_ativar,
             privacidade_meus_dados,

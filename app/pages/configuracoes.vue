@@ -31,6 +31,15 @@ const salvo = ref(false)
 const limpando = ref(false)
 const limpeza = ref('')
 const client = useClient()
+interface Gpus { hibrida: boolean; nvidia: boolean; amd: boolean; intel: boolean }
+const gpus = ref<Gpus | null>(null)
+const textoGpu = computed(() => {
+  const g = gpus.value
+  if (!g) return t('Detectada ao jogar')
+  const nomes = [g.nvidia && 'NVIDIA', g.amd && 'AMD', g.intel && 'Intel'].filter(Boolean).join(' + ')
+  if (g.hibrida) return t('{placas}: abre na dedicada', { placas: nomes })
+  return nomes || t('Detectada ao jogar')
+})
 
 async function limparCache() {
   limpando.value = true
@@ -89,6 +98,7 @@ const perfilJava = computed({
 })
 
 onMounted(async () => {
+  if (noTauri()) void invoke<Gpus>('gpu_detectada').then((g) => (gpus.value = g)).catch(() => {})
   if (!noTauri()) return
   try {
     info.value = await infoApp()
@@ -195,10 +205,10 @@ watch(
           </div>
           <div class="campo">
             <div class="rotulo-campo">
-              <span>{{ t('Placa de vídeo dedicada') }}</span>
-              <small class="apagado">{{ t('Em notebooks com duas placas, abre o jogo na mais forte. Sem efeito com uma placa só.') }}</small>
+              <span>{{ t('Placa de vídeo') }}</span>
+              <small class="apagado">{{ t('Automático: em notebooks com duas placas, o jogo abre sempre na mais forte.') }}</small>
             </div>
-            <label class="marcar"><input v-model="cfg.gpuDedicada" type="checkbox"> {{ t('Ligado') }}</label>
+            <span class="apagado gpu">{{ textoGpu }}</span>
           </div>
           <div class="campo">
             <div class="rotulo-campo">
@@ -326,6 +336,7 @@ dd { margin: 0; }
 code { font-size: 13px; color: var(--lilas-claro); }
 p { margin: 0; }
 .aviso { font-size: 12px; letter-spacing: 0.5px; }
+.gpu { white-space: nowrap; }
 @media (max-width: 900px) {
   .layout { grid-template-columns: 1fr; }
   .submenu { position: static; flex-direction: row; flex-wrap: wrap; }

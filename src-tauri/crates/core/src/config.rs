@@ -27,7 +27,7 @@ pub struct Config {
     pub bandeja: bool,
     /// Guia da primeira execução concluído ou pulado.
     pub guia_concluido: bool,
-    /// Notebook com duas placas: abrir o jogo na dedicada.
+    /// Antigo: a placa agora é escolhida sozinha. Fica só para ler configs velhas sem erro.
     pub gpu_dedicada: bool,
     /// Mandar relatório anônimo quando o jogo fecha com erro. Desligado até o jogador ligar.
     pub relatorio_crash: bool,
