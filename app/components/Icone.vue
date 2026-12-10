@@ -8,6 +8,7 @@ const caminhos = {
   configuracoes: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1',
   seta: 'M6 9l6 6 6-6',
   mundos: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18',
+  semRede: 'M2 8.8a15 15 0 0 1 4.2-2.6M8.5 4.9A15 15 0 0 1 22 8.8M5 12.9a10 10 0 0 1 5.2-2.8M15 10.5a10 10 0 0 1 4 2.4M8.5 16.4a5 5 0 0 1 7 0M12 20h.01M2 2l20 20',
   amigos: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M16 3.5a4 4 0 0 1 0 7M18 15c2.5.6 4 2.6 4 6',
 } as const
 defineProps<{ nome: keyof typeof caminhos; tamanho?: number }>()

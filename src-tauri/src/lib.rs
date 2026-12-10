@@ -230,7 +230,15 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
         };
         estado(EstadoJogo::Preparando);
         let resultado = match sessao_atual(&contas).await {
-            Ok(sessao) => rodar(&app, &jogo, &client, loader, &versao, &pasta, &sessao, rx).await,
+            Ok(sessao) => {
+                if sessao.offline {
+                    let _ = app.emit(
+                        "jogo-log",
+                        format!("[Ligeirinho] sem internet ou login fora do ar: jogando offline como {}. Mundos locais funcionam; servidores online recusam até a conexão voltar.", sessao.nome),
+                    );
+                }
+                rodar(&app, &jogo, &client, loader, &versao, &pasta, &sessao, rx).await
+            }
             Err(e) => Err(e),
         };
         jogo.fechar.lock().unwrap().take();

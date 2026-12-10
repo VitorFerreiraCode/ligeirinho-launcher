@@ -89,6 +89,30 @@ pub(crate) fn passageiro(erro: &Erro) -> bool {
     matches!(erro, Erro::Conexao(e) if e.is_connect() || e.is_timeout() || e.is_request())
 }
 
+/// Sem rede ou com o serviço da Microsoft/Mojang fora do ar: dá para jogar offline com a conta
+/// que já provou ter o jogo (decisão 0015), em vez de travar o JOGAR.
+pub(crate) fn sem_servico(erro: &Erro) -> bool {
+    passageiro(erro) || matches!(erro, Erro::ServicoFora(_))
+}
+
+/// `send` que transforma 5xx e 429 em [`Erro::ServicoFora`], para não virarem "login expirou".
+trait Enviar {
+    async fn enviar(self) -> Resultado<reqwest::Response>;
+}
+
+impl Enviar for reqwest::RequestBuilder {
+    async fn enviar(self) -> Resultado<reqwest::Response> {
+        let resposta = self.send().await?;
+        let status = resposta.status();
+        if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            let host = resposta.url().host_str().unwrap_or_default().to_string();
+            eprintln!("[contas] {host} respondeu {status}");
+            return Err(Erro::ServicoFora(host));
+        }
+        Ok(resposta)
+    }
+}
+
 /// Repete `trabalho` enquanto falhar por conexão, por no máximo `janela`.
 pub(crate) async fn repetir_sem_rede<T, F, Fut>(janela: Duration, pausa: Duration, mut trabalho: F) -> Resultado<T>
 where
@@ -108,7 +132,7 @@ where
 }
 
 async fn pedir_token(http: &reqwest::Client, form: &[(&str, &str)]) -> Resultado<Result<TokensMs, String>> {
-    let resposta = http.post(URL_TOKEN).form(form).send().await?;
+    let resposta = http.post(URL_TOKEN).form(form).enviar().await?;
     if resposta.status().is_success() {
         return Ok(Ok(resposta.json().await?));
     }
@@ -120,7 +144,7 @@ async fn pedir_token(http: &reqwest::Client, form: &[(&str, &str)]) -> Resultado
 
 pub async fn codigo_iniciar(http: &reqwest::Client) -> Resultado<CodigoDispositivo> {
     let id = client_id()?;
-    let resposta = http.post(URL_CODIGO_DISPOSITIVO).form(&[("client_id", id.as_str()), ("scope", ESCOPO)]).send().await?;
+    let resposta = http.post(URL_CODIGO_DISPOSITIVO).form(&[("client_id", id.as_str()), ("scope", ESCOPO)]).enviar().await?;
     if !resposta.status().is_success() {
         eprintln!("[contas] devicecode falhou: {}", resposta.status());
         return Err(recusado());
@@ -383,7 +407,7 @@ pub async fn login_minecraft(http: &reqwest::Client, token_ms: &str) -> Resultad
             "RelyingParty": "http://auth.xboxlive.com",
             "TokenType": "JWT",
         }))
-        .send()
+        .enviar()
         .await?
         .error_for_status()
         .map_err(|e| {
@@ -401,7 +425,7 @@ pub async fn login_minecraft(http: &reqwest::Client, token_ms: &str) -> Resultad
             "RelyingParty": "rp://api.minecraftservices.com/",
             "TokenType": "JWT",
         }))
-        .send()
+        .enviar()
         .await?;
     if resposta.status() == reqwest::StatusCode::UNAUTHORIZED {
         let x_err = resposta.json::<ErroXsts>().await.map(|e| e.x_err).unwrap_or_default();
@@ -412,7 +436,7 @@ pub async fn login_minecraft(http: &reqwest::Client, token_ms: &str) -> Resultad
     let resposta = http
         .post(URL_MC_LOGIN)
         .json(&serde_json::json!({ "identityToken": format!("XBL3.0 x={uhs};{}", xsts.token) }))
-        .send()
+        .enviar()
         .await?;
     // App novo só funciona depois que a Mojang libera o client ID.
     if resposta.status() == reqwest::StatusCode::FORBIDDEN {
@@ -430,7 +454,7 @@ pub async fn login_minecraft(http: &reqwest::Client, token_ms: &str) -> Resultad
     let posse: Posse = http
         .get(URL_MC_POSSE)
         .bearer_auth(&mc.access_token)
-        .send()
+        .enviar()
         .await?
         .error_for_status()
         .map_err(|_| Erro::login("Não deu para conferir se a conta tem o Minecraft."))?
@@ -440,7 +464,7 @@ pub async fn login_minecraft(http: &reqwest::Client, token_ms: &str) -> Resultad
         return Err(Erro::login("Esta conta não tem o Minecraft: Java Edition."));
     }
 
-    let resposta = http.get(URL_MC_PERFIL).bearer_auth(&mc.access_token).send().await?;
+    let resposta = http.get(URL_MC_PERFIL).bearer_auth(&mc.access_token).enviar().await?;
     if resposta.status() == reqwest::StatusCode::NOT_FOUND {
         return Err(Erro::login(
             "Esta conta ainda não tem perfil no Minecraft. Entre uma vez no launcher oficial e escolha um nome.",

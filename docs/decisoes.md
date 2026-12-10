@@ -54,6 +54,7 @@ Os cosméticos ficam visíveis para todos que usam o Ligeirinho, por meio de um 
 
 ## 0015 — Modo offline permitido (07/12/2026)
 Não há contas offline nem modo pirata em builds distribuídos. Jogar sem internet só vale depois que a pessoa entrou uma vez com uma conta Microsoft que tem o Minecraft, como no Prism Launcher. A sessão offline de desenvolvimento existe só em builds de debug.
+- **Feito (10/12/2026, 0.0.3):** `Contas::sessao` usa o token guardado quando a renovação falha por falta de rede ou por serviço fora do ar (`Erro::ServicoFora`, 5xx e 429). A sessão sai com `offline: true` se o token já venceu; o launcher avisa no log, e o topo mostra "Offline" sem internet. Login expirado de verdade (refresh recusado) continua pedindo para entrar de novo.
 
 ## 0016 — Próximos passos e escopo extra (07/12/2026)
 - **Ordem:** offline permitido → painel do mod e HUD (C3/C4) → distribuição → launcher completo.

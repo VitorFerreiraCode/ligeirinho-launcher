@@ -11,6 +11,10 @@ pub struct Sessao {
     /// `msa` para contas Microsoft.
     pub tipo: String,
     pub xuid: Option<String>,
+    /// Aberta sem renovar o token vencido (sem internet ou login fora do ar, decisão 0015):
+    /// o mundo local funciona, servidores online recusam.
+    #[serde(default)]
+    pub offline: bool,
 }
 
 impl Sessao {
@@ -22,6 +26,6 @@ impl Sessao {
         use md5::{Digest, Md5};
         let hash: [u8; 16] = Md5::digest(format!("OfflinePlayer:{nome}")).into();
         let uuid = uuid::Builder::from_md5_bytes(hash).into_uuid();
-        Self { nome: nome.into(), uuid: uuid.simple().to_string(), token: "0".into(), tipo: "legacy".into(), xuid: None }
+        Self { nome: nome.into(), uuid: uuid.simple().to_string(), token: "0".into(), tipo: "legacy".into(), xuid: None, offline: false }
     }
 }

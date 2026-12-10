@@ -243,18 +243,19 @@ impl Contas {
         self.cofre().await;
         let arquivo = self.ler().await?;
         let Some(conta) = arquivo.contas.iter().find(|c| c.id == id) else { return Ok(None) };
-        let guardada = || -> Resultado<Option<Sessao>> {
+        let guardada = |offline: bool| -> Resultado<Option<Sessao>> {
             Ok(Some(Sessao {
                 nome: conta.nome.clone(),
                 uuid: conta.id.clone(),
                 token: cofre::abrir(&conta.token)?,
                 tipo: "msa".into(),
                 xuid: Some(conta.xuid.clone()).filter(|x| !x.is_empty()),
+                offline,
             }))
         };
         let agora = Utc::now();
         if !precisa_renovar(conta.expira_em, agora, folga) {
-            return guardada();
+            return guardada(false);
         }
 
         let refresh = cofre::abrir(&conta.refresh_token)?;
@@ -267,15 +268,17 @@ impl Contas {
         .await;
         let (tokens, sessao) = match renovado {
             Ok(par) => par,
-            // Sem internet: abre com o token antigo (o singleplayer funciona; servidores recusam sozinhos).
-            Err(e) if microsoft::passageiro(&e) => {
-                eprintln!("[contas] sem rede para renovar; usando o token guardado");
-                return guardada();
+            // Offline permitido (decisão 0015): sem internet ou com o login fora do ar, abre com a
+            // conta que já provou ter o jogo. O singleplayer funciona; servidores recusam sozinhos
+            // se o token já venceu.
+            Err(e) if microsoft::sem_servico(&e) => {
+                eprintln!("[contas] não deu para renovar ({e}); usando o token guardado");
+                return guardada(conta.expira_em <= agora);
             }
             // Ainda vale por mais de 10 min: abre com ele em vez de travar o jogo por um erro da Microsoft.
             Err(e) if !precisa_renovar(conta.expira_em, agora, FOLGA_USO) => {
                 eprintln!("[contas] não renovou ({e}); o token atual ainda vale");
-                return guardada();
+                return guardada(false);
             }
             Err(e) => return Err(e),
         };
@@ -289,6 +292,7 @@ impl Contas {
             token: sessao.token,
             tipo: "msa".into(),
             xuid: Some(sessao.xuid).filter(|x| !x.is_empty()),
+            offline: false,
         }))
     }
 }
@@ -359,6 +363,32 @@ mod testes {
         // Nenhum token em texto puro no disco.
         let bruto = std::fs::read_to_string(dir.path().join("contas.json")).unwrap();
         assert!(!bruto.contains("mc-token") && !bruto.contains("refresh-Steve"));
+    }
+
+    /// Decisão 0015: quem já entrou joga sem internet, com o token guardado.
+    #[tokio::test]
+    async fn sem_internet_joga_offline_com_a_conta_guardada() {
+        // SAFETY: só este teste mexe nesta variável.
+        unsafe { std::env::set_var("LIGEIRINHO_MSA_CLIENT_ID", "teste") };
+        cofre::chave_de_teste();
+        let dir = tempfile::tempdir().unwrap();
+        // Proxy numa porta fechada: toda chamada falha por conexão, como sem internet.
+        let http = reqwest::Client::builder().proxy(reqwest::Proxy::all("http://127.0.0.1:9").unwrap()).build().unwrap();
+        let c = Contas::new(Pastas::em(dir.path()), http);
+        c.guardar(&tokens("Steve"), &sessao("u1", "Steve", -3600), true).await.unwrap();
+        let s = c.sessao_para_jogar().await.unwrap().expect("abre offline");
+        assert_eq!(s.nome, "Steve");
+        assert!(s.offline);
+
+        // Token ainda bom por mais de 12 h: nem tenta renovar e não é offline.
+        c.guardar(&tokens("Steve"), &sessao("u1", "Steve", 20 * 3600), true).await.unwrap();
+        assert!(!c.sessao_para_jogar().await.unwrap().unwrap().offline);
+    }
+
+    #[test]
+    fn servico_fora_conta_como_sem_servico() {
+        assert!(microsoft::sem_servico(&Erro::ServicoFora("login.live.com".into())));
+        assert!(!microsoft::sem_servico(&Erro::login("O login desta conta expirou. Entre de novo.")));
     }
 
     #[tokio::test]

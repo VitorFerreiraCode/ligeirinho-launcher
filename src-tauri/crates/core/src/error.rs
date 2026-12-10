@@ -29,6 +29,9 @@ pub enum Erro {
     /// Erro do backend do Ligeirinho (cosméticos), com uma mensagem pronta para mostrar.
     #[error("{0}")]
     Api(String),
+    /// 5xx ou 429 da Microsoft, do Xbox ou da Mojang.
+    #[error("O serviço de login ({0}) está fora do ar. Tente de novo daqui a pouco.")]
+    ServicoFora(String),
     #[error("sem conexão com o serviço: {0}")]
     Conexao(#[from] reqwest::Error),
 }
