@@ -4,7 +4,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useJogo } from '~/composables/useJogo'
 import { noTauri } from '~/composables/useNucleo'
-import { carregarInstancias, useInstancias } from '~/composables/useInstancias'
+import { carregarInstancias, nomeInstancia, useInstancias } from '~/composables/useInstancias'
 
 interface ArquivoLog {
   caminho: string
@@ -96,7 +96,7 @@ async function publicar() {
 }
 
 const tamanho = (b: number) => (b > 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`)
-const quando = (iso: string | null) => (iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '')
+const quando = (iso: string | null) => (iso ? new Date(iso).toLocaleString(localidade(), { dateStyle: 'short', timeStyle: 'short' }) : '')
 const nomeArquivo = (c: string) => c.split('/').pop() ?? c
 
 watch(instancia, () => {
@@ -111,54 +111,54 @@ onMounted(async () => {
 </script>
 
 <template>
-  <Cabecalho titulo="Logs" sub="O que o jogo escreveu: útil quando algo dá errado.">
-    <select v-model="instancia" aria-label="Instância" class="seletor">
-      <option v-for="i in lista" :key="i.id" :value="i.id">{{ i.nome }} · {{ i.versao }}</option>
+  <Cabecalho :titulo="t('Logs')" :sub="t('O que o jogo escreveu: útil quando algo dá errado.')">
+    <select v-model="instancia" :aria-label="t('Instância')" class="seletor">
+      <option v-for="i in lista" :key="i.id" :value="i.id">{{ nomeInstancia(i) }} · {{ i.versao }}</option>
     </select>
   </Cabecalho>
 
   <div class="grade">
-    <nav class="cartao arquivos" aria-label="Arquivos de log">
+    <nav class="cartao arquivos" :aria-label="t('Arquivos de log')">
       <button v-if="jogo.log.length && jogo.instancia === instancia" type="button" class="arquivo" :class="{ ativo: aberto === SESSAO }" @click="abrir(SESSAO)">
-        <span class="nome">Sessão atual</span>
-        <span class="apagado meta">{{ jogo.log.length }} linhas · ao vivo</span>
+        <span class="nome">{{ t('Sessão atual') }}</span>
+        <span class="apagado meta">{{ t('{n} linhas · ao vivo', { n: jogo.log.length }) }}</span>
       </button>
       <button v-for="a in arquivos" :key="a.caminho" type="button" class="arquivo" :class="{ ativo: aberto === a.caminho, crash: a.tipo === 'crash' }" @click="abrir(a.caminho)">
-        <span class="nome">{{ a.tipo === 'crash' ? 'Crash · ' : '' }}{{ nomeArquivo(a.caminho) }}</span>
+        <span class="nome">{{ a.tipo === 'crash' ? t('Crash · {arquivo}', { arquivo: nomeArquivo(a.caminho) }) : nomeArquivo(a.caminho) }}</span>
         <span class="apagado meta">{{ quando(a.modificado) }} · {{ tamanho(a.tamanho) }}</span>
       </button>
       <p v-if="!arquivos.length && !(jogo.log.length && jogo.instancia === instancia)" class="apagado vazio">
-        {{ noApp ? 'Nenhum log ainda. Eles aparecem depois de jogar esta instância.' : 'Abra pelo app para ver os logs.' }}
+        {{ noApp ? t('Nenhum log ainda. Eles aparecem depois de jogar esta instância.') : t('Abra pelo app para ver os logs.') }}
       </p>
     </nav>
 
     <section class="cartao visor">
       <div class="barra">
-        <input v-model="filtro" type="search" placeholder="Filtrar linhas" aria-label="Filtrar linhas">
-        <label class="marcar"><input v-model="soProblemas" type="checkbox"> Só erros e avisos</label>
-        <span v-if="problemas" class="contagem">{{ problemas }} {{ problemas === 1 ? 'erro' : 'erros' }}</span>
+        <input v-model="filtro" type="search" :placeholder="t('Filtrar linhas')" :aria-label="t('Filtrar linhas')">
+        <label class="marcar"><input v-model="soProblemas" type="checkbox"> {{ t('Só erros e avisos') }}</label>
+        <span v-if="problemas" class="contagem">{{ problemas === 1 ? t('1 erro') : t('{n} erros', { n: problemas }) }}</span>
         <span class="espaco" />
-        <button type="button" class="botao-2" :disabled="!conteudo" @click="copiar">{{ copiado ? 'Copiado' : 'Copiar' }}</button>
-        <button type="button" class="botao-2" :disabled="!conteudo || publicando || !noApp" @click="confirmando = true">{{ publicando ? 'Enviando…' : 'Gerar link' }}</button>
+        <button type="button" class="botao-2" :disabled="!conteudo" @click="copiar">{{ copiado ? t('Copiado') : t('Copiar') }}</button>
+        <button type="button" class="botao-2" :disabled="!conteudo || publicando || !noApp" @click="confirmando = true">{{ publicando ? t('Enviando…') : t('Gerar link') }}</button>
       </div>
-      <p v-if="link" class="link" role="status">Link pronto: <a :href="link" target="_blank" rel="noopener">{{ link }}</a></p>
+      <p v-if="link" class="link" role="status">{{ t('Link pronto:') }} <a :href="link" target="_blank" rel="noopener">{{ link }}</a></p>
       <p v-if="erro" class="erro" role="alert">{{ erro }}</p>
       <div class="texto" role="log" :aria-busy="carregando">
-        <p v-if="carregando" class="apagado">Carregando…</p>
+        <p v-if="carregando" class="apagado">{{ t('Carregando…') }}</p>
         <template v-else>
           <div v-for="l in linhas" :key="l.n" class="linha" :class="l.nivel && `nivel-${l.nivel}`"><span class="n">{{ l.n }}</span><span class="t">{{ l.t }}</span></div>
-          <p v-if="conteudo && !linhas.length" class="apagado">Nenhuma linha com esse filtro.</p>
+          <p v-if="conteudo && !linhas.length" class="apagado">{{ t('Nenhuma linha com esse filtro.') }}</p>
         </template>
       </div>
     </section>
   </div>
 
-  <Modal :aberto="confirmando" titulo="Gerar link do log?" @fechar="confirmando = false">
-    <p>O log vai para o <strong>mclo.gs</strong>, um site público de logs do Minecraft, e qualquer pessoa com o link consegue ler.</p>
-    <p class="apagado">Antes de enviar, o Ligeirinho tira o token da conta, o caminho da sua pasta pessoal e os endereços IP.</p>
+  <Modal :aberto="confirmando" :titulo="t('Gerar link do log?')" @fechar="confirmando = false">
+    <p v-html="t('O log vai para o <strong>mclo.gs</strong>, um site público de logs do Minecraft, e qualquer pessoa com o link consegue ler.')" />
+    <p class="apagado">{{ t('Antes de enviar, o Ligeirinho tira o token da conta, o caminho da sua pasta pessoal e os endereços IP.') }}</p>
     <template #botoes>
-      <button type="button" class="botao-2" @click="confirmando = false">Cancelar</button>
-      <button type="button" class="botao" @click="publicar">Gerar link</button>
+      <button type="button" class="botao-2" @click="confirmando = false">{{ t('Cancelar') }}</button>
+      <button type="button" class="botao" @click="publicar">{{ t('Gerar link') }}</button>
     </template>
   </Modal>
 </template>

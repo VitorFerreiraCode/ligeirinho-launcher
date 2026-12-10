@@ -57,7 +57,7 @@ async function apagar() {
   try {
     await invoke('privacidade_apagar')
     if (cfg.value) cfg.value.online = false
-    aviso.value = 'Seus dados da nuvem foram apagados. Amigos e presença ficaram desligados; ligue de novo quando quiser (isso cria a conta na nuvem outra vez).'
+    aviso.value = t('Seus dados da nuvem foram apagados. Amigos e presença ficaram desligados; ligue de novo quando quiser (isso cria a conta na nuvem outra vez).')
   } catch (e) {
     erro.value = String(e)
   } finally {
@@ -66,66 +66,66 @@ async function apagar() {
 }
 
 const SERVICOS = [
-  ['Microsoft, Xbox e Mojang', 'Login da sua conta e conferência de que ela tem o Minecraft. A senha é digitada só no site da Microsoft; os tokens ficam cifrados no seu PC.'],
-  ['Mojang (arquivos do jogo)', 'Download do jogo, das bibliotecas, dos sons e do Java.'],
-  ['Nuvem do Ligeirinho', 'Seu nick e UUID do Minecraft, a lista de amigos e o que você está jogando (instância e, se deixar, o servidor), para os amigos verem. A presença some 90 segundos depois de você sair.'],
-  ['Modrinth', 'Busca e download de mods, shaders e modpacks. Só o que você pesquisa.'],
-  ['Fabric e Forge', 'Download do loader de cada versão.'],
-  ['GitHub', 'Conferir e baixar atualizações do launcher.'],
-  ['Discord (no seu PC)', 'Se ligado, o Discord aberto no seu computador mostra o que você joga. Nada passa por servidores nossos.'],
-  ['mclo.gs', 'Só quando você clica em "Gerar link" num log, depois de confirmar. Token, pasta pessoal e IPs saem antes.'],
-  ['Relatórios de crash', 'Só se você ligar abaixo, ou clicar em "Enviar relatório". Vai sem nick e sem UUID: versões, sistema, a causa e o fim do log (já limpo). Ficam 90 dias.'],
+  [_t('Microsoft, Xbox e Mojang'), _t('Login da sua conta e conferência de que ela tem o Minecraft. A senha é digitada só no site da Microsoft; os tokens ficam cifrados no seu PC.')],
+  [_t('Mojang (arquivos do jogo)'), _t('Download do jogo, das bibliotecas, dos sons e do Java.')],
+  [_t('Nuvem do Ligeirinho'), _t('Seu nick e UUID do Minecraft, a lista de amigos e o que você está jogando (instância e, se deixar, o servidor), para os amigos verem. A presença some 90 segundos depois de você sair.')],
+  ['Modrinth', _t('Busca e download de mods, shaders e modpacks. Só o que você pesquisa.')],
+  [_t('Fabric e Forge'), _t('Download do loader de cada versão.')],
+  ['GitHub', _t('Conferir e baixar atualizações do launcher.')],
+  [_t('Discord (no seu PC)'), _t('Se ligado, o Discord aberto no seu computador mostra o que você joga. Nada passa por servidores nossos.')],
+  ['mclo.gs', _t('Só quando você clica em "Gerar link" num log, depois de confirmar. Token, pasta pessoal e IPs saem antes.')],
+  [_t('Relatórios de crash'), _t('Só se você ligar abaixo, ou clicar em "Enviar relatório". Vai sem nick e sem UUID: versões, sistema, a causa e o fim do log (já limpo). Ficam 90 dias.')],
 ] as const
 </script>
 
 <template>
-  <Cabecalho titulo="Privacidade" sub="O que sai do seu PC, para onde, e como apagar." />
+  <Cabecalho :titulo="t('Privacidade')" :sub="t('O que sai do seu PC, para onde, e como apagar.')" />
 
   <p v-if="erro" class="cartao nota erro" role="alert">{{ erro }}</p>
   <p v-if="aviso" class="cartao nota ok" role="status">{{ aviso }}</p>
 
   <section class="cartao secao">
-    <h2 class="titulo">O que o Ligeirinho manda e para quem</h2>
+    <h2 class="titulo">{{ t('O que o Ligeirinho manda e para quem') }}</h2>
     <dl class="servicos">
       <template v-for="[quem, oque] in SERVICOS" :key="quem">
-        <dt>{{ quem }}</dt>
-        <dd class="apagado">{{ oque }}</dd>
+        <dt>{{ t(quem) }}</dt>
+        <dd class="apagado">{{ t(oque) }}</dd>
       </template>
     </dl>
-    <p class="apagado">Nada é vendido nem usado para anúncio. Mundos, prints, configurações e mods ficam só no seu PC.</p>
+    <p class="apagado">{{ t('Nada é vendido nem usado para anúncio. Mundos, prints, configurações e mods ficam só no seu PC.') }}</p>
   </section>
 
   <section v-if="cfg" class="cartao secao">
-    <h2 class="titulo">Escolhas</h2>
-    <label class="marcar"><input v-model="cfg.online" type="checkbox" @change="salvar"> Amigos e presença online</label>
-    <p class="apagado dica">Desligado, o launcher para de mandar a presença e de carregar os amigos. O download do Ligeirinho Client continua (ele só baixa arquivos, sem dados seus).</p>
-    <label class="marcar"><input v-model="cfg.relatorioCrash" type="checkbox" @change="salvar"> Enviar relatório anônimo quando o jogo fechar com erro</label>
-    <p class="apagado dica">Ajuda a achar e corrigir os erros mais comuns. Desligado por padrão.</p>
+    <h2 class="titulo">{{ t('Escolhas') }}</h2>
+    <label class="marcar"><input v-model="cfg.online" type="checkbox" @change="salvar"> {{ t('Amigos e presença online') }}</label>
+    <p class="apagado dica">{{ t('Desligado, o launcher para de mandar a presença e de carregar os amigos. O download do Ligeirinho Client continua (ele só baixa arquivos, sem dados seus).') }}</p>
+    <label class="marcar"><input v-model="cfg.relatorioCrash" type="checkbox" @change="salvar"> {{ t('Enviar relatório anônimo quando o jogo fechar com erro') }}</label>
+    <p class="apagado dica">{{ t('Ajuda a achar e corrigir os erros mais comuns. Desligado por padrão.') }}</p>
   </section>
 
   <section class="cartao secao">
-    <h2 class="titulo">Seus direitos (LGPD)</h2>
-    <p class="apagado">Você pode ver e apagar tudo o que a nuvem do Ligeirinho guarda sobre a sua conta. Precisa estar com a conta Microsoft ativa.</p>
+    <h2 class="titulo">{{ t('Seus direitos (LGPD)') }}</h2>
+    <p class="apagado">{{ t('Você pode ver e apagar tudo o que a nuvem do Ligeirinho guarda sobre a sua conta. Precisa estar com a conta Microsoft ativa.') }}</p>
     <div class="acoes">
-      <button type="button" class="botao-2" :disabled="!noApp" @click="verDados">Ver meus dados</button>
-      <button type="button" class="botao-2 perigo" :disabled="!noApp || apagando" @click="confirmarApagar = true">{{ apagando ? 'Apagando…' : 'Apagar meus dados da nuvem' }}</button>
+      <button type="button" class="botao-2" :disabled="!noApp" @click="verDados">{{ t('Ver meus dados') }}</button>
+      <button type="button" class="botao-2 perigo" :disabled="!noApp || apagando" @click="confirmarApagar = true">{{ apagando ? t('Apagando…') : t('Apagar meus dados da nuvem') }}</button>
     </div>
   </section>
 
-  <Modal :aberto="vendoDados" titulo="Seus dados na nuvem" largo @fechar="vendoDados = false">
+  <Modal :aberto="vendoDados" :titulo="t('Seus dados na nuvem')" largo @fechar="vendoDados = false">
     <pre class="json">{{ dados }}</pre>
     <template #botoes>
-      <button type="button" class="botao-2" @click="baixarDados">Baixar (.json)</button>
-      <button type="button" class="botao" @click="vendoDados = false">Fechar</button>
+      <button type="button" class="botao-2" @click="baixarDados">{{ t('Baixar (.json)') }}</button>
+      <button type="button" class="botao" @click="vendoDados = false">{{ t('Fechar') }}</button>
     </template>
   </Modal>
 
-  <Modal :aberto="confirmarApagar" titulo="Apagar seus dados da nuvem?" @fechar="confirmarApagar = false">
-    <p>A conta na nuvem do Ligeirinho some, com a lista de amigos, os pedidos e a presença. Não dá para desfazer.</p>
-    <p class="apagado">O que está no seu PC (instâncias, mundos, cosméticos equipados) continua.</p>
+  <Modal :aberto="confirmarApagar" :titulo="t('Apagar seus dados da nuvem?')" @fechar="confirmarApagar = false">
+    <p>{{ t('A conta na nuvem do Ligeirinho some, com a lista de amigos, os pedidos e a presença. Não dá para desfazer.') }}</p>
+    <p class="apagado">{{ t('O que está no seu PC (instâncias, mundos, cosméticos equipados) continua.') }}</p>
     <template #botoes>
-      <button type="button" class="botao-2" @click="confirmarApagar = false">Cancelar</button>
-      <button type="button" class="botao perigo" @click="apagar">Apagar</button>
+      <button type="button" class="botao-2" @click="confirmarApagar = false">{{ t('Cancelar') }}</button>
+      <button type="button" class="botao perigo" @click="apagar">{{ t('Apagar') }}</button>
     </template>
   </Modal>
 </template>

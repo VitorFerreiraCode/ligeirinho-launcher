@@ -4,7 +4,7 @@ import {
   type EstadoBoost, type Instalado, type Ordem, type ResultadoBusca, type TipoConteudo,
 } from '~/composables/useConteudo'
 import { useJogo } from '~/composables/useJogo'
-import { buscarModpacks, carregarInstancias, instalarModpack, rotuloInstancia, rotuloLoader, useInstancias, type Instancia } from '~/composables/useInstancias'
+import { buscarModpacks, carregarInstancias, instalarModpack, nomeInstancia, rotuloInstancia, rotuloLoader, useInstancias, type Instancia } from '~/composables/useInstancias'
 import { noTauri } from '~/composables/useNucleo'
 
 const jogo = useJogo()
@@ -43,15 +43,15 @@ const criando = ref(false)
 function criada(i: Instancia) {
   criando.value = false
   escolher(i)
-  avisar(`${i.nome} criada (${i.versao} ${rotuloLoader(i.loader)}). Agora escolha os mods.`)
+  avisar(t('{nome} criada ({versao} {loader}). Agora escolha os mods.', { nome: i.nome, versao: i.versao, loader: rotuloLoader(i.loader) }))
 }
 const tipo = computed<TipoConteudo | null>(() => (aba.value === 'modpack' ? null : aba.value))
 /** Combinações que não dão: vanilla com mods/shaders e shaders na Forge antiga. */
 const bloqueio = computed(() => {
   if (atual.value.loader === 'vanilla' && (aba.value === 'mod' || aba.value === 'shader'))
-    return { titulo: 'Instâncias vanilla não aceitam mods', texto: 'O jogo puro não carrega mods nem shaders. Resource packs funcionam. Para mods, crie uma instância com Fabric em Instâncias.' }
+    return { titulo: t('Instâncias vanilla não aceitam mods'), texto: t('O jogo puro não carrega mods nem shaders. Resource packs funcionam. Para mods, crie uma instância com Fabric em Instâncias.') }
   if (aba.value === 'shader' && atual.value.loader === 'forge')
-    return { titulo: `Shaders na ${atual.value.versao} precisam do OptiFine`, texto: 'O OptiFine não pode ser redistribuído, então o Ligeirinho não instala shaders no Forge antigo. Em instâncias Fabric eles funcionam com o Iris, que entra sozinho.' }
+    return { titulo: t('Shaders na {versao} precisam do OptiFine', { versao: atual.value.versao }), texto: t('O OptiFine não pode ser redistribuído, então o Ligeirinho não instala shaders no Forge antigo. Em instâncias Fabric eles funcionam com o Iris, que entra sozinho.') }
   return null
 })
 const semShaders = computed(() => !!bloqueio.value)
@@ -157,12 +157,14 @@ async function instalarItem(r: ResultadoBusca) {
     if (!tipo.value) {
       progressoPack.value = null
       const nova = await instalarModpack(r.projeto)
-      avisar(`${nova.nome} instalado como instância nova (${nova.versao} ${rotuloLoader(nova.loader)}). Jogue pela tela Instâncias.`)
+      avisar(t('{nome} instalado como instância nova ({versao} {loader}). Jogue pela tela Instâncias.', { nome: nova.nome, versao: nova.versao, loader: rotuloLoader(nova.loader) }))
       return
     }
     const feitos = await instalar(instancia.value, tipo.value, r.projeto)
-    const extras = feitos.filter((t) => t !== r.titulo)
-    avisar(`${r.titulo} instalado${extras.length ? `, com ${extras.join(', ')}` : ''}.`)
+    const extras = feitos.filter((x) => x !== r.titulo)
+    avisar(extras.length
+      ? t('{titulo} instalado, com {extras}.', { titulo: r.titulo, extras: extras.join(', ') })
+      : t('{titulo} instalado.', { titulo: r.titulo }))
     await carregarInstalados()
   } catch (e) {
     erroAcao.value = String(e)
@@ -196,9 +198,10 @@ async function alternarBoost() {
     const faltaram = await boost(instancia.value, ligar)
     const nomes = faltaram.map((s) => MODS_BOOST[s]?.nome ?? s)
     avisar(
-      !ligar ? 'Boost desligado. Os mods ficam guardados para religar sem baixar de novo.'
-        : nomes.length ? `Boost ligado. ${nomes.join(', ')} ainda não ${nomes.length > 1 ? 'têm versão' : 'tem versão'} para a ${atual.value.versao}; o resto já vale na próxima vez que o jogo abrir.`
-          : 'Boost ligado. Vale a partir da próxima vez que o jogo abrir.',
+      !ligar ? t('Boost desligado. Os mods ficam guardados para religar sem baixar de novo.')
+        : nomes.length > 1 ? t('Boost ligado. {nomes} ainda não têm versão para a {versao}; o resto já vale na próxima vez que o jogo abrir.', { nomes: nomes.join(', '), versao: atual.value.versao })
+          : nomes.length ? t('Boost ligado. {nome} ainda não tem versão para a {versao}; o resto já vale na próxima vez que o jogo abrir.', { nome: nomes[0]!, versao: atual.value.versao })
+            : t('Boost ligado. Vale a partir da próxima vez que o jogo abrir.'),
     )
     await carregarInstalados()
   } catch (e) {
@@ -223,7 +226,7 @@ async function removerConfirmado() {
   if (!i || !tipo.value) return
   try {
     await remover(instancia.value, tipo.value, i.arquivo)
-    avisar(`${i.nome} removido.`)
+    avisar(t('{nome} removido.', { nome: i.nome }))
     await carregarInstalados()
   } catch (e) {
     erroAcao.value = String(e)
@@ -249,7 +252,7 @@ async function ouvirArrastar() {
       if (!tipo.value || semShaders.value) return
       try {
         const copiados = await adicionar(instancia.value, tipo.value, p.paths)
-        avisar(copiados.length === 1 ? `${copiados[0]} adicionado.` : `${copiados.length} arquivos adicionados.`)
+        avisar(copiados.length === 1 ? t('{nome} adicionado.', { nome: copiados[0]! }) : t('{n} arquivos adicionados.', { n: copiados.length }))
         modo.value = 'instalados'
         await carregarInstalados()
       } catch (e) {
@@ -268,56 +271,56 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
 </script>
 
 <template>
-  <Cabecalho titulo="Mods e conteúdo" sub="Mods, resource packs, shaders e modpacks do Modrinth, com as dependências." />
+  <Cabecalho :titulo="t('Mods e conteúdo')" :sub="t('Mods, resource packs, shaders e modpacks do Modrinth, com as dependências.')" />
 
   <section v-if="escolhendo" class="escolher" aria-labelledby="titulo-escolher">
     <div class="passo">
       <span class="numero-passo">1</span>
       <div>
-        <h2 id="titulo-escolher" class="titulo">Onde instalar?</h2>
-        <p class="apagado">Escolha a instância. A versão do jogo e o loader dela (Fabric, Forge ou Vanilla) decidem quais mods aparecem.</p>
+        <h2 id="titulo-escolher" class="titulo">{{ t('Onde instalar?') }}</h2>
+        <p class="apagado">{{ t('Escolha a instância. A versão do jogo e o loader dela (Fabric, Forge ou Vanilla) decidem quais mods aparecem.') }}</p>
       </div>
     </div>
-    <p v-if="!noApp" class="cartao aviso apagado">Abra pelo app (pnpm app:dev) para buscar e instalar conteúdo.</p>
+    <p v-if="!noApp" class="cartao aviso apagado">{{ t('Abra pelo app (pnpm app:dev) para buscar e instalar conteúdo.') }}</p>
     <div class="grade-inst">
       <button v-for="i in lista" :key="i.id" type="button" class="inst" @click="escolher(i)">
         <IconeInstancia :icone="i.icone" :dados="i.iconeDados" :tamanho="48" />
         <span class="inst-textos">
-          <span class="inst-nome">{{ i.nome }}</span>
+          <span class="inst-nome">{{ nomeInstancia(i) }}</span>
           <span class="apagado inst-meta">{{ i.versao }} · {{ rotuloLoader(i.loader) }}</span>
         </span>
       </button>
       <button type="button" class="inst nova" :disabled="!noApp" @click="criando = true">
         <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
         <span class="inst-textos">
-          <span class="inst-nome">Criar instância nova</span>
-          <span class="apagado inst-meta">Escolha a versão e o loader</span>
+          <span class="inst-nome">{{ t('Criar instância nova') }}</span>
+          <span class="apagado inst-meta">{{ t('Escolha a versão e o loader') }}</span>
         </span>
       </button>
     </div>
-    <p class="apagado ou">Prefere um pacote pronto? <button type="button" class="link" @click="aba = 'modpack'">Buscar modpacks</button>: cada um vira uma instância nova.</p>
+    <p class="apagado ou">{{ t('Prefere um pacote pronto?') }} <button type="button" class="link" @click="aba = 'modpack'">{{ t('Buscar modpacks') }}</button>: {{ t('cada um vira uma instância nova.') }}</p>
   </section>
 
   <template v-else>
   <div v-if="aba !== 'modpack'" class="instalando">
     <IconeInstancia :icone="atual.icone" :dados="atual.iconeDados" :tamanho="44" />
     <div class="inst-textos">
-      <span class="apagado rotulo">Instalando em</span>
-      <span class="inst-nome">{{ atual.nome }} <span class="selo-v">{{ atual.versao }}</span> <span class="selo-l">{{ atual.loaderRotulo }}</span></span>
+      <span class="apagado rotulo">{{ t('Instalando em') }}</span>
+      <span class="inst-nome">{{ nomeInstancia(atual) }} <span class="selo-v">{{ atual.versao }}</span> <span class="selo-l">{{ atual.loaderRotulo }}</span></span>
     </div>
-    <button type="button" class="botao-2" @click="trocarInstancia()">Trocar instância</button>
+    <button type="button" class="botao-2" @click="trocarInstancia()">{{ t('Trocar instância') }}</button>
   </div>
   <div v-else-if="escolhida" class="instalando">
-    <p class="apagado">Modpacks criam uma instância nova; não entram em {{ atual.nome }}.</p>
-    <button type="button" class="botao-2" @click="aba = 'mod'">Voltar para {{ atual.nome }}</button>
+    <p class="apagado">{{ t('Modpacks criam uma instância nova; não entram em {nome}.', { nome: atual.nome }) }}</p>
+    <button type="button" class="botao-2" @click="aba = 'mod'">{{ t('Voltar para {nome}', { nome: atual.nome }) }}</button>
   </div>
 
-  <div class="abas" role="tablist" aria-label="Tipo de conteúdo">
+  <div class="abas" role="tablist" :aria-label="t('Tipo de conteúdo')">
     <button
       v-for="a in ABAS" :id="`aba-${a.tipo}`" :key="a.tipo" type="button" role="tab" class="aba"
       :aria-selected="aba === a.tipo" aria-controls="painel-conteudo" @click="aba = a.tipo"
     >
-      {{ a.rotulo }}
+      {{ t(a.rotulo) }}
     </button>
   </div>
 
@@ -325,12 +328,12 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
     <div class="barra">
       <label class="busca">
         <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5" /></svg>
-        <span class="so-leitor">Buscar no Modrinth</span>
-        <input v-model="termo" type="search" :placeholder="aba === 'modpack' ? 'Buscar modpacks no Modrinth' : 'Buscar no Modrinth'" :disabled="semShaders">
+        <span class="so-leitor">{{ t('Buscar no Modrinth') }}</span>
+        <input v-model="termo" type="search" :placeholder="aba === 'modpack' ? t('Buscar modpacks no Modrinth') : t('Buscar no Modrinth')" :disabled="semShaders">
       </label>
     </div>
 
-    <p v-if="!noApp" class="cartao aviso apagado">Abra pelo app (pnpm app:dev) para buscar e instalar conteúdo.</p>
+    <p v-if="!noApp" class="cartao aviso apagado">{{ t('Abra pelo app (pnpm app:dev) para buscar e instalar conteúdo.') }}</p>
 
     <section v-else-if="bloqueio" class="cartao aviso">
       <img src="/mascote-cabeca.svg" alt="" width="56" height="64">
@@ -338,78 +341,78 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
         <p class="forte">{{ bloqueio.titulo }}</p>
         <p class="apagado">{{ bloqueio.texto }}</p>
       </div>
-      <NuxtLink to="/instancias" class="botao-2">Ir para Instâncias</NuxtLink>
+      <NuxtLink to="/instancias" class="botao-2">{{ t('Ir para Instâncias') }}</NuxtLink>
     </section>
 
     <template v-else>
       <section v-if="aba === 'mod' && estado?.disponivel" class="boost" :class="{ ligado: boostLigado }">
         <div class="boost-linha">
           <div class="texto">
-            <span class="titulo-boost">{{ boostLigado ? 'Boost de desempenho ligado' : 'Boost de desempenho' }}</span>
+            <span class="titulo-boost">{{ boostLigado ? t('Boost de desempenho ligado') : t('Boost de desempenho') }}</span>
             <span class="apagado">
               {{ atual.loader === 'fabric'
-                ? 'Deixa o jogo bem mais leve sem mexer no visual: mods de otimização, Java ajustado e duas opções quase invisíveis.'
-                : 'Na 1.8.9: EntityCulling, geometria dos chunks na placa de vídeo e Java ajustado. O resto do desempenho vem do Ligeirinho Client.' }}
+                ? t('Deixa o jogo bem mais leve sem mexer no visual: mods de otimização, Java ajustado e duas opções quase invisíveis.')
+                : t('Na 1.8.9: EntityCulling, geometria dos chunks na placa de vídeo e Java ajustado. O resto do desempenho vem do Ligeirinho Client.') }}
             </span>
           </div>
           <label class="interruptor">
             <input type="checkbox" :checked="boostLigado" :disabled="boostOcupado" @change="alternarBoost()">
-            {{ boostOcupado ? (boostLigado ? 'Desligando…' : 'Instalando…') : 'Boost' }}
+            {{ boostOcupado ? (boostLigado ? t('Desligando…') : t('Instalando…')) : 'Boost' }}
           </label>
         </div>
         <button type="button" class="link" :aria-expanded="detalhesBoost" @click="detalhesBoost = !detalhesBoost">
-          {{ detalhesBoost ? 'Esconder o que ele faz' : 'Ver o que ele faz' }}
+          {{ detalhesBoost ? t('Esconder o que ele faz') : t('Ver o que ele faz') }}
         </button>
         <div v-if="detalhesBoost" class="detalhes">
           <p v-if="estado.aviso">{{ estado.aviso }}</p>
-          <h3 v-if="estado.mods.length">Mods</h3>
+          <h3 v-if="estado.mods.length">{{ t('Mods') }}</h3>
           <ul v-if="estado.mods.length">
-            <li v-for="m in estado.mods" :key="m"><strong>{{ MODS_BOOST[m]?.nome ?? m }}</strong>: {{ MODS_BOOST[m]?.faz }}</li>
+            <li v-for="m in estado.mods" :key="m"><strong>{{ MODS_BOOST[m]?.nome ?? m }}</strong>: {{ MODS_BOOST[m] ? t(MODS_BOOST[m].faz) : '' }}</li>
           </ul>
-          <h3>Opções do jogo</h3>
+          <h3>{{ t('Opções do jogo') }}</h3>
           <ul v-if="atual.loader === 'fabric'">
-            <li><strong>Distância de simulação 8</strong>: o que está longe continua aparecendo (a distância de renderização não muda); só para de ser simulado.</li>
-            <li><strong>Mistura de biomas 1</strong>: a transição de cor da grama e da água fica um pouco mais curta; os chunks carregam bem mais rápido.</li>
+            <li><strong>{{ t('Distância de simulação 8') }}</strong>: {{ t('o que está longe continua aparecendo (a distância de renderização não muda); só para de ser simulado.') }}</li>
+            <li><strong>{{ t('Mistura de biomas 1') }}</strong>: {{ t('a transição de cor da grama e da água fica um pouco mais curta; os chunks carregam bem mais rápido.') }}</li>
           </ul>
           <ul v-else>
-            <li><strong>VBOs ligados</strong>: a placa de vídeo guarda a geometria dos chunks. Imagem igual, mais FPS.</li>
+            <li><strong>{{ t('VBOs ligados') }}</strong>: {{ t('a placa de vídeo guarda a geometria dos chunks. Imagem igual, mais FPS.') }}</li>
           </ul>
           <h3>Java</h3>
           <ul>
-            <li><strong>Memória fixa</strong>: em PCs com 8 GB ou mais, o jogo já começa com toda a memória dele, sem perder tempo crescendo durante a partida.</li>
-            <li><strong>Mods repetidos e incompatíveis</strong>: o que o modpack já trouxe não é instalado de novo, e o Boost avisa se houver um mod que não funciona com ele (como o OptiFabric).</li>
-            <li><strong>Coletor G1 para jogo</strong>: pausas de no máximo 50 ms, mais espaço para objetos novos e reserva contra picos. Menos travadinhas.</li>
-            <li><strong>Sem coletas forçadas</strong>: mods que pedem limpeza de memória no meio da partida são ignorados.</li>
+            <li><strong>{{ t('Memória fixa') }}</strong>: {{ t('em PCs com 8 GB ou mais, o jogo já começa com toda a memória dele, sem perder tempo crescendo durante a partida.') }}</li>
+            <li><strong>{{ t('Mods repetidos e incompatíveis') }}</strong>: {{ t('o que o modpack já trouxe não é instalado de novo, e o Boost avisa se houver um mod que não funciona com ele (como o OptiFabric).') }}</li>
+            <li><strong>{{ t('Coletor G1 para jogo') }}</strong>: {{ t('pausas de no máximo 50 ms, mais espaço para objetos novos e reserva contra picos. Menos travadinhas.') }}</li>
+            <li><strong>{{ t('Sem coletas forçadas') }}</strong>: {{ t('mods que pedem limpeza de memória no meio da partida são ignorados.') }}</li>
           </ul>
-          <p class="apagado">Desligar devolve tudo como estava: os mods ficam guardados desligados. Detalhes técnicos em docs/boost.md.</p>
+          <p class="apagado">{{ t('Desligar devolve tudo como estava: os mods ficam guardados desligados. Detalhes técnicos em docs/boost.md.') }}</p>
         </div>
       </section>
 
-      <p v-if="aba === 'modpack'" class="nota apagado">Instalar um modpack cria uma instância nova, só dele. Por enquanto, só modpacks de Fabric.</p>
+      <p v-if="aba === 'modpack'" class="nota apagado">{{ t('Instalar um modpack cria uma instância nova, só dele. Por enquanto, só modpacks de Fabric.') }}</p>
       <div v-if="aba !== 'modpack'" class="modos">
-        <div class="segmento" role="group" aria-label="Mostrar">
-          <button type="button" :aria-pressed="modo === 'explorar'" @click="modo = 'explorar'">Explorar</button>
-          <button type="button" :aria-pressed="modo === 'instalados'" @click="modo = 'instalados'">Instalados ({{ instalados.length }})</button>
+        <div class="segmento" role="group" :aria-label="t('Mostrar')">
+          <button type="button" :aria-pressed="modo === 'explorar'" @click="modo = 'explorar'">{{ t('Explorar') }}</button>
+          <button type="button" :aria-pressed="modo === 'instalados'" @click="modo = 'instalados'">{{ t('Instalados ({n})', { n: instalados.length }) }}</button>
         </div>
-        <label v-if="modo === 'explorar'" class="campo linha">Ordenar
+        <label v-if="modo === 'explorar'" class="campo linha">{{ t('Ordenar') }}
           <select v-model="ordem">
-            <option value="relevance">Relevância</option>
-            <option value="downloads">Mais baixados</option>
-            <option value="updated">Atualizados</option>
+            <option value="relevance">{{ t('Relevância') }}</option>
+            <option value="downloads">{{ t('Mais baixados') }}</option>
+            <option value="updated">{{ t('Atualizados') }}</option>
           </select>
         </label>
-        <button v-else type="button" class="botao-2" @click="abrirPasta(instancia, tipo!)">Abrir a pasta</button>
+        <button v-else type="button" class="botao-2" @click="abrirPasta(instancia, tipo!)">{{ t('Abrir a pasta') }}</button>
       </div>
 
-      <p v-if="jogoAberto" class="nota apagado">O jogo está aberto nesta instância: as mudanças valem na próxima vez que ele abrir.</p>
+      <p v-if="jogoAberto" class="nota apagado">{{ t('O jogo está aberto nesta instância: as mudanças valem na próxima vez que ele abrir.') }}</p>
       <p v-if="aviso" class="nota ok" role="status">{{ aviso }}</p>
       <p v-if="erroAcao" class="nota erro" role="alert">{{ erroAcao }}</p>
 
-      <p v-if="progressoPack && progressoPack.total" class="nota apagado" role="status">Baixando o modpack: {{ progressoPack.feitos }} de {{ progressoPack.total }} arquivos…</p>
+      <p v-if="progressoPack && progressoPack.total" class="nota apagado" role="status">{{ t('Baixando o modpack: {feitos} de {total} arquivos…', { feitos: progressoPack.feitos, total: progressoPack.total }) }}</p>
       <section v-if="modo === 'explorar' || aba === 'modpack'" class="cartao lista" :aria-busy="buscando">
-        <div class="fonte">Fonte: Modrinth · {{ aba === 'modpack' ? 'modpacks de Fabric' : `compatível com ${atual.versao} ${atual.loaderRotulo}` }}{{ total ? ` · ${total.toLocaleString('pt-BR')} resultados` : '' }}</div>
-        <p v-if="erroBusca" class="linha-vazia erro" role="alert">Não deu para buscar no Modrinth: {{ erroBusca }}</p>
-        <p v-else-if="!buscando && !resultados.length" class="linha-vazia apagado">Nada encontrado{{ termo ? ` para "${termo}"` : '' }}.</p>
+        <div class="fonte">{{ t('Fonte: Modrinth') }} · {{ aba === 'modpack' ? t('modpacks de Fabric') : t('compatível com {versao} {loader}', { versao: atual.versao, loader: atual.loaderRotulo }) }}<template v-if="total"> · {{ t('{n} resultados', { n: total.toLocaleString(localidade()) }) }}</template></div>
+        <p v-if="erroBusca" class="linha-vazia erro" role="alert">{{ t('Não deu para buscar no Modrinth: {erro}', { erro: erroBusca }) }}</p>
+        <p v-else-if="!buscando && !resultados.length" class="linha-vazia apagado">{{ termo ? t('Nada encontrado para "{termo}".', { termo }) : t('Nada encontrado.') }}</p>
         <div v-for="r in resultados" :key="r.projeto" class="item">
           <img v-if="r.icone" class="icone" :src="r.icone" alt="" width="48" height="48" loading="lazy">
           <div v-else class="icone letra" aria-hidden="true">{{ inicial(r.titulo) }}</div>
@@ -417,31 +420,31 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
             <div class="nome-linha">
               <span class="nome">{{ r.titulo }}</span>
               <span v-if="categoriaPrincipal(r.categorias)" class="chip">{{ categoria(categoriaPrincipal(r.categorias)!) }}</span>
-              <span class="apagado meta">por {{ r.autor }} · {{ downloads(r.downloads) }} downloads</span>
+              <span class="apagado meta">{{ t('por {autor} · {n} downloads', { autor: r.autor, n: downloads(r.downloads) }) }}</span>
             </div>
             <span class="apagado desc">{{ r.descricao }}</span>
           </div>
           <span v-if="tipo && projetosInstalados.has(r.projeto)" class="instalado">
-            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10" /></svg>Instalado
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10" /></svg>{{ t('Instalado') }}
           </span>
-          <button v-else type="button" class="instalar" :disabled="instalando.has(r.projeto)" :aria-label="`Instalar ${r.titulo}`" @click="instalarItem(r)">
+          <button v-else type="button" class="instalar" :disabled="instalando.has(r.projeto)" :aria-label="t('Instalar {titulo}', { titulo: r.titulo })" @click="instalarItem(r)">
             <svg v-if="!instalando.has(r.projeto)" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14" /></svg>
             <span v-else class="girando" aria-hidden="true" />
-            {{ instalando.has(r.projeto) ? 'Instalando' : aba === 'modpack' ? 'Criar instância' : 'Instalar' }}
+            {{ instalando.has(r.projeto) ? t('Instalando') : aba === 'modpack' ? t('Criar instância') : t('Instalar') }}
           </button>
         </div>
         <div v-if="buscando && !resultados.length" class="item" aria-hidden="true">
           <div class="icone letra" /><div class="info"><span class="esqueleto" /><span class="esqueleto curto" /></div>
         </div>
         <div v-if="resultados.length && resultados.length < total" class="mais">
-          <button type="button" class="botao-2" :disabled="buscando" @click="pesquisar(true)">{{ buscando ? 'Carregando…' : 'Carregar mais' }}</button>
+          <button type="button" class="botao-2" :disabled="buscando" @click="pesquisar(true)">{{ buscando ? t('Carregando…') : t('Carregar mais') }}</button>
         </div>
       </section>
 
       <section v-else-if="aba !== 'modpack'" class="cartao lista">
-        <div class="fonte">Arraste arquivos {{ extensao }} para esta janela para adicionar.</div>
+        <div class="fonte">{{ t('Arraste arquivos {extensao} para esta janela para adicionar.', { extensao }) }}</div>
         <p v-if="erroLista" class="linha-vazia erro" role="alert">{{ erroLista }}</p>
-        <p v-else-if="!instalados.length" class="linha-vazia apagado">Nada instalado aqui ainda. Use Explorar ou arraste um arquivo {{ extensao }}.</p>
+        <p v-else-if="!instalados.length" class="linha-vazia apagado">{{ t('Nada instalado aqui ainda. Use Explorar ou arraste um arquivo {extensao}.', { extensao }) }}</p>
         <div v-for="i in instalados" :key="i.arquivo" class="item" :class="{ desligado: !i.ativo }">
           <img v-if="i.origem?.icone" class="icone" :src="i.origem.icone" alt="" width="48" height="48" loading="lazy">
           <img v-else-if="i.protegido" class="icone gato" src="/mascote-cabeca.svg" alt="" width="48" height="48">
@@ -450,16 +453,16 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
             <div class="nome-linha">
               <span class="nome">{{ i.nome }}</span>
               <span v-if="i.versao" class="chip">{{ i.versao }}</span>
-              <span v-if="i.protegido" class="chip">Incluso no launcher</span>
+              <span v-if="i.protegido" class="chip">{{ t('Incluso no launcher') }}</span>
             </div>
-            <span class="apagado desc">{{ i.protegido ? 'Menus, HUD e cosméticos do Ligeirinho. Fica sempre ligado.' : i.arquivo }}</span>
+            <span class="apagado desc">{{ i.protegido ? t('Menus, HUD e cosméticos do Ligeirinho. Fica sempre ligado.') : i.arquivo }}</span>
           </div>
           <template v-if="!i.protegido">
             <label class="interruptor">
               <input type="checkbox" :checked="i.ativo" @change="alternarItem(i)">
-              <span>{{ i.ativo ? 'Ligado' : 'Desligado' }}</span>
+              <span>{{ i.ativo ? t('Ligado') : t('Desligado') }}</span>
             </label>
-            <button type="button" class="botao-2 remover" :aria-label="`Remover ${i.nome}`" @click="confirmar = i">Remover</button>
+            <button type="button" class="botao-2 remover" :aria-label="t('Remover {nome}', { nome: i.nome })" @click="confirmar = i">{{ t('Remover') }}</button>
           </template>
         </div>
       </section>
@@ -472,18 +475,18 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
 
   <div v-if="arrastando" class="soltar" aria-hidden="true">
     <div>
-      <p class="titulo">Solte para adicionar</p>
-      <p class="apagado">em {{ ABAS.find((a) => a.tipo === aba)?.rotulo }} · {{ rotuloInstancia(atual) }}</p>
+      <p class="titulo">{{ t('Solte para adicionar') }}</p>
+      <p class="apagado">{{ t('em {aba} · {instancia}', { aba: t(ABAS.find((a) => a.tipo === aba)?.rotulo ?? ''), instancia: rotuloInstancia(atual) }) }}</p>
     </div>
   </div>
 
   <dialog ref="modal" class="modal" aria-labelledby="titulo-remover" @close="confirmar = null">
     <template v-if="confirmar">
-      <h2 id="titulo-remover" class="titulo">Remover {{ confirmar.nome }}?</h2>
-      <p class="apagado">O arquivo {{ confirmar.arquivo }} sai da pasta da instância. Para usar de novo, é preciso instalar outra vez.</p>
+      <h2 id="titulo-remover" class="titulo">{{ t('Remover {nome}?', { nome: confirmar.nome }) }}</h2>
+      <p class="apagado">{{ t('O arquivo {arquivo} sai da pasta da instância. Para usar de novo, é preciso instalar outra vez.', { arquivo: confirmar.arquivo }) }}</p>
       <div class="botoes">
-        <button type="button" class="botao-2" @click="confirmar = null">Cancelar</button>
-        <button type="button" class="botao" @click="removerConfirmado()">Remover</button>
+        <button type="button" class="botao-2" @click="confirmar = null">{{ t('Cancelar') }}</button>
+        <button type="button" class="botao" @click="removerConfirmado()">{{ t('Remover') }}</button>
       </div>
     </template>
   </dialog>

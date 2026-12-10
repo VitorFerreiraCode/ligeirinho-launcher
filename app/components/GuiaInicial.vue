@@ -14,7 +14,11 @@ const ativa = computed(() => contaAtiva(contas.value))
 const jogo = useJogo()
 const onde = ref<'pvp-classico' | 'mais-recente'>('pvp-classico')
 
-const PASSOS = ['Boas-vindas', 'Conta', 'Do seu jeito', 'Onde jogar'] as const
+const PASSOS = [_t('Boas-vindas'), _t('Conta'), _t('Do seu jeito'), _t('Onde jogar')] as const
+
+// Frases com um pedaço em destaque no meio: o texto traduzido é cortado no marcador.
+const textoConta = computed(() => t('Entre com a conta Microsoft que tem o {jogo}. A senha é digitada só no site da Microsoft.').split('{jogo}'))
+const textoDica = computed(() => t('Dica: {atalho} leva a qualquer tela ou joga qualquer instância.').split('{atalho}'))
 
 onMounted(async () => {
   if (!noTauri()) return
@@ -46,66 +50,66 @@ async function terminar() {
 </script>
 
 <template>
-  <Modal :aberto="aberto" titulo="Primeiros passos" largo @fechar="concluir">
-    <ol class="trilha" aria-label="Passos">
-      <li v-for="(p, n) in PASSOS" :key="p" :class="{ feito: n < passo, atual: n === passo }" :aria-current="n === passo ? 'step' : undefined">{{ p }}</li>
+  <Modal :aberto="aberto" :titulo="t('Primeiros passos')" largo @fechar="concluir">
+    <ol class="trilha" :aria-label="t('Passos')">
+      <li v-for="(p, n) in PASSOS" :key="p" :class="{ feito: n < passo, atual: n === passo }" :aria-current="n === passo ? 'step' : undefined">{{ t(p) }}</li>
     </ol>
 
     <div v-if="passo === 0" class="passo">
       <img src="/mascote.svg" alt="" width="120" height="129" class="gato">
-      <p><strong>Bem-vindo ao Ligeirinho!</strong> Ele instala o jogo, o loader e o Java sozinho, e traz o Ligeirinho Client no PvP clássico.</p>
-      <p class="apagado">Em quatro passos rápidos você deixa tudo pronto. Dá para mudar qualquer coisa depois em Configurações.</p>
+      <p><strong>{{ t('Bem-vindo ao Ligeirinho!') }}</strong> {{ t('Ele instala o jogo, o loader e o Java sozinho, e traz o Ligeirinho Client no PvP clássico.') }}</p>
+      <p class="apagado">{{ t('Em quatro passos rápidos você deixa tudo pronto. Dá para mudar qualquer coisa depois em Configurações.') }}</p>
       <p class="aviso apagado">NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.</p>
     </div>
 
     <div v-else-if="passo === 1" class="passo">
-      <p>Entre com a conta Microsoft que tem o <strong>Minecraft: Java Edition</strong>. A senha é digitada só no site da Microsoft.</p>
-      <p v-if="ativa" class="ok">Conta pronta: <strong>{{ ativa.nome }}</strong>.</p>
+      <p>{{ textoConta[0] }}<strong>Minecraft: Java Edition</strong>{{ textoConta[1] }}</p>
+      <p v-if="ativa" class="ok">{{ t('Conta pronta:') }} <strong>{{ ativa.nome }}</strong>.</p>
       <template v-else>
         <div class="linha">
           <button type="button" class="botao" :disabled="contas.login !== 'parado'" @click="entrar('navegador')">
-            {{ contas.login === 'navegador' ? 'Esperando o navegador…' : 'Entrar com a Microsoft' }}
+            {{ contas.login === 'navegador' ? t('Esperando o navegador…') : t('Entrar com a Microsoft') }}
           </button>
         </div>
         <p v-if="contas.erro" class="erro" role="alert">{{ contas.erro }}</p>
       </template>
-      <p class="apagado">Depois de entrar uma vez, dá para jogar sem internet nos mundos locais.</p>
+      <p class="apagado">{{ t('Depois de entrar uma vez, dá para jogar sem internet nos mundos locais.') }}</p>
     </div>
 
     <div v-else-if="passo === 2 && cfg" class="passo">
-      <label class="marcar"><input v-model="cfg.bandeja" type="checkbox"> Fechar a janela deixa o Ligeirinho na bandeja</label>
-      <label class="marcar"><input v-model="cfg.backupAutomatico" type="checkbox"> Backup automático dos mundos antes de jogar</label>
-      <label class="marcar"><input v-model="cfg.discord" type="checkbox"> Mostrar no Discord que estou jogando</label>
+      <label class="marcar"><input v-model="cfg.bandeja" type="checkbox"> {{ t('Fechar a janela deixa o Ligeirinho na bandeja') }}</label>
+      <label class="marcar"><input v-model="cfg.backupAutomatico" type="checkbox"> {{ t('Backup automático dos mundos antes de jogar') }}</label>
+      <label class="marcar"><input v-model="cfg.discord" type="checkbox"> {{ t('Mostrar no Discord que estou jogando') }}</label>
       <label class="campo-linha">
-        Quando o jogo abrir
+        {{ t('Quando o jogo abrir') }}
         <select v-model="cfg.aoJogar">
-          <option value="manter">Deixar o launcher aberto</option>
-          <option value="minimizar">Minimizar o launcher</option>
-          <option value="esconder">Esconder o launcher</option>
+          <option value="manter">{{ t('Deixar o launcher aberto') }}</option>
+          <option value="minimizar">{{ t('Minimizar o launcher') }}</option>
+          <option value="esconder">{{ t('Esconder o launcher') }}</option>
         </select>
       </label>
     </div>
 
     <div v-else-if="passo === 3" class="passo">
-      <p>Onde você quer começar?</p>
-      <div class="opcoes" role="radiogroup" aria-label="Instância">
+      <p>{{ t('Onde você quer começar?') }}</p>
+      <div class="opcoes" role="radiogroup" :aria-label="t('Instância')">
         <button type="button" role="radio" :aria-checked="onde === 'pvp-classico'" class="opcao" :class="{ ativa: onde === 'pvp-classico' }" @click="onde = 'pvp-classico'">
           <IconeInstancia icone="bloco:obsidiana" :tamanho="40" />
-          <span><strong>PvP clássico</strong><small class="apagado">1.8.9 com o Ligeirinho Client: HUD, módulos e cosméticos.</small></span>
+          <span><strong>{{ t('PvP clássico') }}</strong><small class="apagado">{{ t('1.8.9 com o Ligeirinho Client: HUD, módulos e cosméticos.') }}</small></span>
         </button>
         <button type="button" role="radio" :aria-checked="onde === 'mais-recente'" class="opcao" :class="{ ativa: onde === 'mais-recente' }" @click="onde = 'mais-recente'">
           <IconeInstancia icone="bloco:ametista" :tamanho="40" />
-          <span><strong>Mais recente</strong><small class="apagado">A versão nova do jogo, com o Boost de desempenho.</small></span>
+          <span><strong>{{ t('Mais recente') }}</strong><small class="apagado">{{ t('A versão nova do jogo, com o Boost de desempenho.') }}</small></span>
         </button>
       </div>
-      <p class="apagado">Dica: <kbd>Ctrl</kbd> <kbd>K</kbd> leva a qualquer tela ou joga qualquer instância.</p>
+      <p class="apagado">{{ textoDica[0] }}<kbd>Ctrl</kbd> <kbd>K</kbd>{{ textoDica[1] }}</p>
     </div>
 
     <template #botoes>
-      <button type="button" class="botao-2 pular" @click="concluir">Pular</button>
-      <button v-if="passo > 0" type="button" class="botao-2" @click="passo--">Voltar</button>
-      <button v-if="passo < PASSOS.length - 1" type="button" class="botao" @click="passo++">{{ passo === 1 && !ativa ? 'Depois' : 'Próximo' }}</button>
-      <button v-else type="button" class="botao" @click="terminar">Começar</button>
+      <button type="button" class="botao-2 pular" @click="concluir">{{ t('Pular') }}</button>
+      <button v-if="passo > 0" type="button" class="botao-2" @click="passo--">{{ t('Voltar') }}</button>
+      <button v-if="passo < PASSOS.length - 1" type="button" class="botao" @click="passo++">{{ passo === 1 && !ativa ? t('Depois') : t('Próximo') }}</button>
+      <button v-else type="button" class="botao" @click="terminar">{{ t('Começar') }}</button>
     </template>
   </Modal>
 </template>

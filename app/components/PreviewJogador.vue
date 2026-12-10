@@ -52,7 +52,7 @@ async function aplicarItens() {
     }),
   )
   if (meu !== pedido || !cena) return
-  if (carregados.some((c) => !c)) avisoItens.value = 'Não deu para carregar um dos itens. Tente de novo mais tarde.'
+  if (carregados.some((c) => !c)) avisoItens.value = _t('Não deu para carregar um dos itens. Tente de novo mais tarde.')
   cena.definirCosmeticos(carregados.filter((c): c is Equipado => !!c))
 }
 
@@ -65,7 +65,7 @@ onMounted(async () => {
   try {
     cena = new Cena(canvas.value!)
   } catch {
-    falhou.value = 'Não foi possível abrir a pré-visualização 3D neste computador.'
+    falhou.value = _t('Não foi possível abrir a pré-visualização 3D neste computador.')
     return
   }
   midia = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -119,15 +119,15 @@ function teclado(e: KeyboardEvent) {
       ref="canvas"
       role="img"
       tabindex="0"
-      :aria-label="rotulo ?? 'Pré-visualização do jogador. Arraste ou use as setas para girar.'"
+      :aria-label="rotulo ?? t('Pré-visualização do jogador. Arraste ou use as setas para girar.')"
       @pointerdown="apertar"
       @pointermove="mover"
       @pointerup="soltar"
       @pointercancel="soltar"
       @keydown="teclado"
     />
-    <p v-if="falhou" class="aviso" role="alert">{{ falhou }}</p>
-    <p v-else-if="avisoItens" class="aviso" role="status">{{ avisoItens }}</p>
+    <p v-if="falhou" class="aviso" role="alert">{{ t(falhou) }}</p>
+    <p v-else-if="avisoItens" class="aviso" role="status">{{ t(avisoItens) }}</p>
   </div>
 </template>
 

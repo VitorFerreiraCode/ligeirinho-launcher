@@ -26,11 +26,11 @@ onBeforeUnmount(() => {
     </div>
     <div class="acoes">
       <slot />
-      <span v-if="!online" class="offline" title="Dá para jogar nos mundos locais. Servidores online voltam com a internet.">
-        <Icone nome="semRede" :tamanho="16" />Offline
+      <span v-if="!online" class="offline" :title="t('Dá para jogar nos mundos locais. Servidores online voltam com a internet.')">
+        <Icone nome="semRede" :tamanho="16" />{{ t('Offline') }}
       </span>
       <NuxtLink to="/contas" class="conta">
-        <CabecaSkin :skin="ativa?.skin ?? null" />{{ ativa ? ativa.nome : 'Entrar' }}<Icone nome="seta" :tamanho="16" />
+        <CabecaSkin :skin="ativa?.skin ?? null" />{{ ativa ? ativa.nome : t('Entrar') }}<Icone nome="seta" :tamanho="16" />
       </NuxtLink>
     </div>
   </header>

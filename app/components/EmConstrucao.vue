@@ -7,8 +7,8 @@ defineProps<{ titulo: string; sub: string; fase: string }>()
   <section class="cartao aviso">
     <img src="/mascote-cabeca.svg" alt="" width="72" height="82">
     <div>
-      <p class="rotulo">Em construção</p>
-      <p>Esta tela entra na {{ fase }}. O desenho aprovado está no canvas de identidade visual.</p>
+      <p class="rotulo">{{ t('Em construção') }}</p>
+      <p>{{ t('Esta tela entra na {fase}. O desenho aprovado está no canvas de identidade visual.', { fase }) }}</p>
     </div>
   </section>
 </template>

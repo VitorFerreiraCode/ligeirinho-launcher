@@ -33,9 +33,9 @@ const confirmar = ref<{ tipo: 'restaurar' | 'apagar'; mundo: string; backup: Bac
 const noApp = ref(false)
 
 const MOTIVOS: Record<Backup['motivo'], string> = {
-  manual: 'Manual',
-  automatico: 'Automático',
-  'antes-de-restaurar': 'Antes de restaurar',
+  manual: _t('Manual'),
+  automatico: _t('Automático'),
+  'antes-de-restaurar': _t('Antes de restaurar'),
 }
 
 async function carregar() {
@@ -66,7 +66,7 @@ async function fazerBackup(mundo: string) {
   erro.value = ''
   try {
     await invoke('backup_criar', { instancia: instancia.value, mundo })
-    aviso.value = `Backup de "${mundo}" feito.`
+    aviso.value = t('Backup de "{mundo}" feito.', { mundo })
     await carregar()
   } catch (e) {
     erro.value = String(e)
@@ -84,7 +84,7 @@ async function executar() {
   try {
     if (c.tipo === 'restaurar') {
       await invoke('backup_restaurar', { instancia: instancia.value, mundo: c.mundo, arquivo: c.backup.arquivo })
-      aviso.value = `"${c.mundo}" voltou para ${data(c.backup.data)}. O mundo de antes ficou guardado num backup.`
+      aviso.value = t('"{mundo}" voltou para {data}. O mundo de antes ficou guardado num backup.', { mundo: c.mundo, data: data(c.backup.data) })
     } else {
       await invoke('backup_apagar', { instancia: instancia.value, mundo: c.mundo, arquivo: c.backup.arquivo })
     }
@@ -96,7 +96,7 @@ async function executar() {
   }
 }
 
-const data = (iso: string | null) => (iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'nunca')
+const data = (iso: string | null) => (iso ? new Date(iso).toLocaleString(localidade(), { dateStyle: 'short', timeStyle: 'short' }) : t('nunca'))
 const tamanho = (b: number) => (b > 1024 * 1024 * 1024 ? `${(b / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1024 / 1024))} MB`)
 
 watch(instancia, () => {
@@ -112,63 +112,63 @@ onMounted(async () => {
 </script>
 
 <template>
-  <Cabecalho titulo="Mundos" sub="Seus mundos de cada instância. Antes de abrir o jogo, o launcher faz um backup dos que mudaram (um por dia)." />
+  <Cabecalho :titulo="t('Mundos')" :sub="t('Seus mundos de cada instância. Antes de abrir o jogo, o launcher faz um backup dos que mudaram (um por dia).')" />
 
   <div class="topo">
     <label class="escolher">
-      <span class="apagado">Instância</span>
+      <span class="apagado">{{ t('Instância') }}</span>
       <select v-model="instancia">
         <option v-for="i in instancias" :key="i.id" :value="i.id">{{ rotuloInstancia(i) }}</option>
       </select>
     </label>
-    <button type="button" class="botao-2" :disabled="!noApp" @click="invoke('backup_abrir_pasta', { instancia })">Abrir pasta dos backups</button>
+    <button type="button" class="botao-2" :disabled="!noApp" @click="invoke('backup_abrir_pasta', { instancia })">{{ t('Abrir pasta dos backups') }}</button>
   </div>
 
-  <p v-if="!noApp" class="apagado">Abra pelo app (pnpm app:dev) para ver os mundos.</p>
+  <p v-if="!noApp" class="apagado">{{ t('Abra pelo app (pnpm app:dev) para ver os mundos.') }}</p>
   <p v-if="erro" class="erro" role="alert">{{ erro }}</p>
   <p v-if="aviso" class="ok" role="status">{{ aviso }}</p>
 
   <section v-if="noApp && !carregando && !mundos.length" class="cartao vazio">
-    <h2 class="titulo">Nenhum mundo ainda</h2>
-    <p class="apagado">Crie um mundo em Um jogador e ele aparece aqui, com backup automático.</p>
+    <h2 class="titulo">{{ t('Nenhum mundo ainda') }}</h2>
+    <p class="apagado">{{ t('Crie um mundo em Um jogador e ele aparece aqui, com backup automático.') }}</p>
   </section>
 
   <section v-for="m in mundos" :key="m.pasta" class="cartao mundo">
     <div class="linha">
       <div class="info">
         <h2 class="nome">{{ m.pasta }}</h2>
-        <span class="apagado">{{ tamanho(m.tamanho) }} · jogado em {{ data(m.modificado) }} · último backup: {{ data(m.ultimoBackup) }}</span>
+        <span class="apagado">{{ tamanho(m.tamanho) }} · {{ t('jogado em {data}', { data: data(m.modificado) }) }} · {{ t('último backup: {data}', { data: data(m.ultimoBackup) }) }}</span>
       </div>
       <div class="acoes">
         <button type="button" class="botao-2" :disabled="trabalhando === m.pasta" @click="fazerBackup(m.pasta)">
-          {{ trabalhando === m.pasta ? 'Fazendo backup…' : 'Fazer backup' }}
+          {{ trabalhando === m.pasta ? t('Fazendo backup…') : t('Fazer backup') }}
         </button>
         <button type="button" class="botao-2" :aria-expanded="aberto === m.pasta" @click="abrir(m.pasta)">
-          Backups ({{ m.backups }})
+          {{ t('Backups ({n})', { n: m.backups }) }}
         </button>
       </div>
     </div>
     <ul v-if="aberto === m.pasta" class="backups">
-      <li v-if="!backups.length" class="apagado">Nenhum backup deste mundo ainda.</li>
+      <li v-if="!backups.length" class="apagado">{{ t('Nenhum backup deste mundo ainda.') }}</li>
       <li v-for="b in backups" :key="b.arquivo">
         <span>{{ data(b.data) }}</span>
-        <span class="etiqueta" :class="b.motivo">{{ MOTIVOS[b.motivo] }}</span>
+        <span class="etiqueta" :class="b.motivo">{{ t(MOTIVOS[b.motivo]) }}</span>
         <span class="apagado">{{ tamanho(b.tamanho) }}</span>
         <span class="espaco" />
-        <button type="button" class="link" :disabled="jogo.fase === 'rodando'" @click="confirmar = { tipo: 'restaurar', mundo: m.pasta, backup: b }">Restaurar</button>
-        <button type="button" class="link perigo" @click="confirmar = { tipo: 'apagar', mundo: m.pasta, backup: b }">Apagar</button>
+        <button type="button" class="link" :disabled="jogo.fase === 'rodando'" @click="confirmar = { tipo: 'restaurar', mundo: m.pasta, backup: b }">{{ t('Restaurar') }}</button>
+        <button type="button" class="link perigo" @click="confirmar = { tipo: 'apagar', mundo: m.pasta, backup: b }">{{ t('Apagar') }}</button>
       </li>
     </ul>
   </section>
 
-  <Modal :aberto="!!confirmar" :titulo="confirmar?.tipo === 'restaurar' ? 'Restaurar o mundo?' : 'Apagar o backup?'" @fechar="confirmar = null">
+  <Modal :aberto="!!confirmar" :titulo="confirmar?.tipo === 'restaurar' ? t('Restaurar o mundo?') : t('Apagar o backup?')" @fechar="confirmar = null">
     <p v-if="confirmar?.tipo === 'restaurar'">
-      "{{ confirmar.mundo }}" volta a ficar como estava em {{ data(confirmar.backup.data) }}. O mundo de agora não se perde: ele vira um backup "Antes de restaurar".
+      {{ t('"{mundo}" volta a ficar como estava em {data}. O mundo de agora não se perde: ele vira um backup "Antes de restaurar".', { mundo: confirmar.mundo, data: data(confirmar.backup.data) }) }}
     </p>
-    <p v-else-if="confirmar">O backup de {{ data(confirmar.backup.data) }} de "{{ confirmar.mundo }}" será apagado. O mundo não muda.</p>
+    <p v-else-if="confirmar">{{ t('O backup de {data} de "{mundo}" será apagado. O mundo não muda.', { mundo: confirmar.mundo, data: data(confirmar.backup.data) }) }}</p>
     <template #botoes>
-      <button type="button" class="botao-2" @click="confirmar = null">Cancelar</button>
-      <button type="button" class="botao" @click="executar()">{{ confirmar?.tipo === 'restaurar' ? 'Restaurar' : 'Apagar' }}</button>
+      <button type="button" class="botao-2" @click="confirmar = null">{{ t('Cancelar') }}</button>
+      <button type="button" class="botao" @click="executar()">{{ confirmar?.tipo === 'restaurar' ? t('Restaurar') : t('Apagar') }}</button>
     </template>
   </Modal>
 </template>

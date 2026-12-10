@@ -2,7 +2,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import {
   abrirPastaInstancia, carregarInstancias, criarAtalho, definirIcone, duplicarInstancia, exportarModpack, importarModpack,
-  removerInstancia, renomearInstancia, rotuloLoader, useInstancias, type Instancia,
+  nomeInstancia, removerInstancia, renomearInstancia, rotuloLoader, useInstancias, type Instancia,
 } from '~/composables/useInstancias'
 import { jogar, useJogo } from '~/composables/useJogo'
 import { noTauri } from '~/composables/useNucleo'
@@ -14,8 +14,8 @@ const ocupado = computed(() => jogo.value.fase === 'preparando' || jogo.value.fa
 const aviso = ref('')
 const erro = ref('')
 
-function avisar(t: string) {
-  aviso.value = t
+function avisar(texto: string) {
+  aviso.value = texto
   erro.value = ''
 }
 async function tentar(acao: () => Promise<unknown>) {
@@ -28,14 +28,14 @@ async function tentar(acao: () => Promise<unknown>) {
 }
 
 function estado(i: Instancia) {
-  if (jogo.value.instancia === i.id && jogo.value.fase === 'rodando') return 'Jogando agora'
-  if (jogo.value.instancia === i.id && jogo.value.fase === 'preparando') return 'Preparando…'
-  return 'Pronta para jogar'
+  if (jogo.value.instancia === i.id && jogo.value.fase === 'rodando') return t('Jogando agora')
+  if (jogo.value.instancia === i.id && jogo.value.fase === 'preparando') return t('Preparando…')
+  return t('Pronta para jogar')
 }
 function descricao(i: Instancia) {
-  if (i.descricao) return i.descricao
-  if (i.modpack) return `Modpack ${i.modpack.nome}, versão ${i.modpack.versao}.`
-  return i.loader === 'vanilla' ? 'O jogo puro, sem mods.' : `Sua instância ${rotuloLoader(i.loader)}. Adicione mods em Mods e conteúdo.`
+  if (i.descricao) return i.fixa ? t(i.descricao) : i.descricao
+  if (i.modpack) return t('Modpack {nome}, versão {versao}.', { nome: i.modpack.nome, versao: i.modpack.versao })
+  return i.loader === 'vanilla' ? t('O jogo puro, sem mods.') : t('Sua instância {loader}. Adicione mods em Mods e conteúdo.', { loader: rotuloLoader(i.loader) })
 }
 
 async function jogarInstancia(i: Instancia) {
@@ -60,7 +60,7 @@ function abrirCriar() {
 }
 function criada(i: Instancia) {
   criando.value = false
-  avisar(`${i.nome} criada. Adicione mods em Mods e conteúdo ou exporte como .mrpack para mandar aos amigos.`)
+  avisar(t('{nome} criada. Adicione mods em Mods e conteúdo ou exporte como .mrpack para mandar aos amigos.', { nome: i.nome }))
 }
 
 // --- Ícone ------------------------------------------------------------------------------
@@ -111,49 +111,52 @@ async function confirmarRemover() {
   removendo.value = null
   if (i) await tentar(async () => {
     await removerInstancia(i.id)
-    avisar(`${i.nome} apagada.`)
+    avisar(t('{nome} apagada.', { nome: nomeInstancia(i) }))
   })
 }
 
 const trabalhando = ref('')
 async function duplicar(i: Instancia) {
   menuAberto.value = null
-  trabalhando.value = `Duplicando ${i.nome}…`
+  trabalhando.value = t('Duplicando {nome}…', { nome: nomeInstancia(i) })
   await tentar(async () => {
     const c = await duplicarInstancia(i.id)
-    avisar(`${c.nome} criada com os mods, configurações e mundos de ${i.nome}.`)
+    avisar(t('{copia} criada com os mods, configurações e mundos de {nome}.', { copia: c.nome, nome: nomeInstancia(i) }))
   })
   trabalhando.value = ''
 }
 const reparando = ref('')
-const ETAPAS_REPARO: Record<string, string> = { versao: 'versão', bibliotecas: 'bibliotecas', assets: 'assets (sons e texturas)', java: 'Java' }
+const ETAPAS_REPARO: Record<string, string> = { versao: _t('versão'), bibliotecas: _t('bibliotecas'), assets: _t('assets (sons e texturas)'), java: 'Java' }
 async function reparar(i: Instancia) {
   menuAberto.value = null
-  reparando.value = i.nome
-  trabalhando.value = `Verificando ${i.nome}…`
+  reparando.value = nomeInstancia(i)
+  trabalhando.value = t('Verificando {nome}…', { nome: reparando.value })
   progresso.value = null
   await tentar(async () => {
     const r = await invoke<{ assetsRuins: number; baixados: number }>('instancias_reparar', { id: i.id })
     avisar(r.baixados || r.assetsRuins
-      ? `${i.nome} reparada: ${r.baixados} ${r.baixados === 1 ? 'arquivo baixado' : 'arquivos baixados'} de novo. Os natives foram refeitos.`
-      : `${i.nome} está em ordem: todos os arquivos conferem. Os natives foram refeitos.`)
+      ? (r.baixados === 1
+          ? t('{nome} reparada: 1 arquivo baixado de novo. Os natives foram refeitos.', { nome: nomeInstancia(i) })
+          : t('{nome} reparada: {n} arquivos baixados de novo. Os natives foram refeitos.', { nome: nomeInstancia(i), n: r.baixados }))
+      : t('{nome} está em ordem: todos os arquivos conferem. Os natives foram refeitos.', { nome: nomeInstancia(i) }))
   })
   trabalhando.value = ''
+  reparando.value = ''
   progresso.value = null
 }
 async function atalho(i: Instancia) {
   menuAberto.value = null
   await tentar(async () => {
     const caminho = await criarAtalho(i.id)
-    avisar(`Atalho criado em ${caminho}. Ele abre o Ligeirinho já jogando ${i.nome}.`)
+    avisar(t('Atalho criado em {caminho}. Ele abre o Ligeirinho já jogando {nome}.', { caminho, nome: nomeInstancia(i) }))
   })
 }
 async function exportar(i: Instancia) {
   menuAberto.value = null
-  trabalhando.value = `Exportando ${i.nome}…`
+  trabalhando.value = t('Exportando {nome}…', { nome: nomeInstancia(i) })
   await tentar(async () => {
     const caminho = await exportarModpack(i.id)
-    avisar(`Modpack salvo em ${caminho}. Mande o arquivo para um amigo: no Ligeirinho, é só arrastar para esta tela.`)
+    avisar(t('Modpack salvo em {caminho}. Mande o arquivo para um amigo: no Ligeirinho, é só arrastar para esta tela.', { caminho }))
   })
   trabalhando.value = ''
 }
@@ -173,7 +176,7 @@ onMounted(async () => {
   parar.push(await listen<{ feitos: number; total: number }>('modpack-progresso', ({ payload }) => (progresso.value = payload)))
   parar.push(await listen<{ etapa: string; feitos: number; total: number }>('reparo-progresso', ({ payload }) => {
     progresso.value = payload
-    if (trabalhando.value.startsWith('Verificando')) trabalhando.value = `Verificando ${reparando.value}: ${ETAPAS_REPARO[payload.etapa] ?? payload.etapa}…`
+    if (trabalhando.value && reparando.value) trabalhando.value = t('Verificando {nome}: {etapa}…', { nome: reparando.value, etapa: ETAPAS_REPARO[payload.etapa] ? t(ETAPAS_REPARO[payload.etapa]!) : payload.etapa })
   }))
   parar.push(await getCurrentWebview().onDragDropEvent(async (ev) => {
     const p = ev.payload
@@ -183,14 +186,14 @@ onMounted(async () => {
       arrastando.value = false
       const pack = p.paths.find((c) => c.toLowerCase().endsWith('.mrpack'))
       if (!pack) {
-        erro.value = 'Arraste um arquivo .mrpack para importar um modpack.'
+        erro.value = t('Arraste um arquivo .mrpack para importar um modpack.')
         return
       }
-      trabalhando.value = 'Importando o modpack…'
+      trabalhando.value = t('Importando o modpack…')
       progresso.value = null
       await tentar(async () => {
         const i = await importarModpack(pack)
-        avisar(`${i.nome} importado (${i.versao} ${rotuloLoader(i.loader)}).`)
+        avisar(t('{nome} importado ({versao} {loader}).', { nome: i.nome, versao: i.versao, loader: rotuloLoader(i.loader) }))
       })
       trabalhando.value = ''
       progresso.value = null
@@ -202,13 +205,13 @@ onBeforeUnmount(() => {
   parar.forEach((f) => f())
 })
 
-const rotuloProgresso = computed(() => (progresso.value && progresso.value.total ? ` ${progresso.value.feitos} de ${progresso.value.total} arquivos` : ''))
+const rotuloProgresso = computed(() => (progresso.value && progresso.value.total ? ' ' + t('{feitos} de {total} arquivos', { feitos: progresso.value.feitos, total: progresso.value.total }) : ''))
 </script>
 
 <template>
-  <Cabecalho titulo="Instâncias" sub="Cada instância tem a sua versão, os seus mods e as suas configurações." />
+  <Cabecalho :titulo="t('Instâncias')" :sub="t('Cada instância tem a sua versão, os seus mods e as suas configurações.')" />
 
-  <p v-if="!noApp" class="cartao nota-app apagado">Abra pelo app (pnpm app:dev) para criar e gerenciar instâncias.</p>
+  <p v-if="!noApp" class="cartao nota-app apagado">{{ t('Abra pelo app (pnpm app:dev) para criar e gerenciar instâncias.') }}</p>
   <p v-if="trabalhando" class="nota apagado" role="status" aria-live="polite">{{ trabalhando }}{{ rotuloProgresso }}</p>
   <p v-else-if="aviso" class="nota ok" role="status">{{ aviso }}</p>
   <p v-if="erro" class="nota erro" role="alert">{{ erro }}</p>
@@ -216,7 +219,7 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
   <div class="grade">
     <article v-for="i in lista" :key="i.id" class="card">
       <div class="topo-card">
-        <button type="button" class="icone-card" :aria-label="`Trocar o ícone de ${i.nome}`" :disabled="!noApp" @click="abrirIcone(i)">
+        <button type="button" class="icone-card" :aria-label="t('Trocar o ícone de {nome}', { nome: nomeInstancia(i) })" :disabled="!noApp" @click="abrirIcone(i)">
           <IconeInstancia :icone="i.icone" :dados="i.iconeDados" :tamanho="56" />
         </button>
       <div class="selos">
@@ -226,32 +229,32 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
       </div>
       </div>
       <div class="corpo">
-        <h2 class="titulo">{{ i.nome }}</h2>
+        <h2 class="titulo">{{ nomeInstancia(i) }}</h2>
         <p class="apagado">{{ descricao(i) }}</p>
         <p class="status">{{ estado(i) }}</p>
       </div>
       <div class="acoes">
-        <button type="button" class="botao jogar" :disabled="ocupado || !noApp" @click="jogarInstancia(i)">JOGAR</button>
-        <button type="button" class="botao-2 icone" :aria-label="`Abrir a pasta de ${i.nome}`" :disabled="!noApp" @click="tentar(() => abrirPastaInstancia(i.id))">
+        <button type="button" class="botao jogar" :disabled="ocupado || !noApp" @click="jogarInstancia(i)">{{ t('JOGAR') }}</button>
+        <button type="button" class="botao-2 icone" :aria-label="t('Abrir a pasta de {nome}', { nome: nomeInstancia(i) })" :disabled="!noApp" @click="tentar(() => abrirPastaInstancia(i.id))">
           <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h6l2 2h10v11H3z" /></svg>
         </button>
         <div class="menu-card">
           <button
-            type="button" class="botao-2 icone" :aria-label="`Mais opções de ${i.nome}`" aria-haspopup="menu"
+            type="button" class="botao-2 icone" :aria-label="t('Mais opções de {nome}', { nome: nomeInstancia(i) })" aria-haspopup="menu"
             :aria-expanded="menuAberto === i.id" :disabled="!noApp" @click="alternarMenu(i.id)"
           >
             <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
           </button>
           <div v-if="menuAberto === i.id" class="menu" role="menu">
-            <NuxtLink role="menuitem" :to="`/conteudo?instancia=${i.id}`">Mods e conteúdo</NuxtLink>
-            <button type="button" role="menuitem" @click="abrirIcone(i)">Trocar ícone</button>
-            <button v-if="!i.fixa" type="button" role="menuitem" @click="abrirRenomear(i)">Renomear</button>
-            <button type="button" role="menuitem" @click="duplicar(i)">Duplicar</button>
-            <button type="button" role="menuitem" @click="exportar(i)">Exportar .mrpack</button>
-            <button type="button" role="menuitem" @click="atalho(i)">Criar atalho na área de trabalho</button>
-            <NuxtLink role="menuitem" class="item-menu" :to="{ path: '/logs', query: { instancia: i.id } }">Ver logs</NuxtLink>
-            <button type="button" role="menuitem" :disabled="ocupado" @click="reparar(i)">Verificar e reparar</button>
-            <button v-if="!i.fixa" type="button" role="menuitem" class="perigo" @click="menuAberto = null; removendo = i">Apagar</button>
+            <NuxtLink role="menuitem" :to="`/conteudo?instancia=${i.id}`">{{ t('Mods e conteúdo') }}</NuxtLink>
+            <button type="button" role="menuitem" @click="abrirIcone(i)">{{ t('Trocar ícone') }}</button>
+            <button v-if="!i.fixa" type="button" role="menuitem" @click="abrirRenomear(i)">{{ t('Renomear') }}</button>
+            <button type="button" role="menuitem" @click="duplicar(i)">{{ t('Duplicar') }}</button>
+            <button type="button" role="menuitem" @click="exportar(i)">{{ t('Exportar .mrpack') }}</button>
+            <button type="button" role="menuitem" @click="atalho(i)">{{ t('Criar atalho na área de trabalho') }}</button>
+            <NuxtLink role="menuitem" class="item-menu" :to="{ path: '/logs', query: { instancia: i.id } }">{{ t('Ver logs') }}</NuxtLink>
+            <button type="button" role="menuitem" :disabled="ocupado" @click="reparar(i)">{{ t('Verificar e reparar') }}</button>
+            <button v-if="!i.fixa" type="button" role="menuitem" class="perigo" @click="menuAberto = null; removendo = i">{{ t('Apagar') }}</button>
           </div>
         </div>
       </div>
@@ -260,50 +263,50 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
 
   <button type="button" class="criar" :disabled="!noApp" @click="abrirCriar()">
     <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
-    Criar instância
+    {{ t('Criar instância') }}
   </button>
 
   <section class="cartao importar">
-    <h2 class="titulo">Modpacks</h2>
-    <p class="apagado">Arraste um arquivo <strong>.mrpack</strong> para esta janela para criar uma instância com ele, ou instale um modpack do Modrinth. Para montar o seu, crie uma instância, adicione os mods e use <strong>Exportar .mrpack</strong> no menu dela.</p>
+    <h2 class="titulo">{{ t('Modpacks') }}</h2>
+    <p class="apagado" v-html="t('Arraste um arquivo <strong>.mrpack</strong> para esta janela para criar uma instância com ele, ou instale um modpack do Modrinth. Para montar o seu, crie uma instância, adicione os mods e use <strong>Exportar .mrpack</strong> no menu dela.')" />
     <div class="botoes-importar">
-      <NuxtLink to="/conteudo?aba=modpack" class="botao-2">Buscar modpacks no Modrinth</NuxtLink>
+      <NuxtLink to="/conteudo?aba=modpack" class="botao-2">{{ t('Buscar modpacks no Modrinth') }}</NuxtLink>
     </div>
   </section>
 
   <div v-if="arrastando" class="soltar" aria-hidden="true">
-    <div><p class="titulo">Solte o .mrpack</p><p class="apagado">para criar uma instância com o modpack</p></div>
+    <div><p class="titulo">{{ t('Solte o .mrpack') }}</p><p class="apagado">{{ t('para criar uma instância com o modpack') }}</p></div>
   </div>
 
   <CriarInstancia :aberto="criando" @fechar="criando = false" @criada="criada" />
 
-  <Modal :aberto="!!trocandoIcone" :titulo="`Ícone de ${trocandoIcone?.nome ?? ''}`" largo @fechar="trocandoIcone = null">
+  <Modal :aberto="!!trocandoIcone" :titulo="t('Ícone de {nome}', { nome: trocandoIcone ? nomeInstancia(trocandoIcone) : '' })" largo @fechar="trocandoIcone = null">
     <SeletorIcone v-model:icone="iconeEditado" v-model:dados="iconeDados" />
     <p v-if="erroModal" class="erro" role="alert">{{ erroModal }}</p>
     <template #botoes>
-      <button type="button" class="botao-2" @click="trocandoIcone = null">Cancelar</button>
-      <button type="button" class="botao" :disabled="iconeEditado === 'imagem' && !iconeDados" @click="confirmarIcone()">Salvar</button>
+      <button type="button" class="botao-2" @click="trocandoIcone = null">{{ t('Cancelar') }}</button>
+      <button type="button" class="botao" :disabled="iconeEditado === 'imagem' && !iconeDados" @click="confirmarIcone()">{{ t('Salvar') }}</button>
     </template>
   </Modal>
 
-  <Modal :aberto="!!renomeando" titulo="Renomear instância" @fechar="renomeando = null">
+  <Modal :aberto="!!renomeando" :titulo="t('Renomear instância')" @fechar="renomeando = null">
     <form class="form" @submit.prevent="confirmarRenomear()">
-      <label class="campo">Nome
+      <label class="campo">{{ t('Nome') }}
         <input v-model="nomeEditado" type="text" maxlength="40" required autofocus>
       </label>
       <p v-if="erroModal" class="erro" role="alert">{{ erroModal }}</p>
     </form>
     <template #botoes>
-      <button type="button" class="botao-2" @click="renomeando = null">Cancelar</button>
-      <button type="button" class="botao" :disabled="!nomeEditado.trim()" @click="confirmarRenomear()">Salvar</button>
+      <button type="button" class="botao-2" @click="renomeando = null">{{ t('Cancelar') }}</button>
+      <button type="button" class="botao" :disabled="!nomeEditado.trim()" @click="confirmarRenomear()">{{ t('Salvar') }}</button>
     </template>
   </Modal>
 
-  <Modal :aberto="!!removendo" :titulo="`Apagar ${removendo?.nome ?? ''}?`" @fechar="removendo = null">
-    <p class="apagado">Os mods, as configurações e os <strong>mundos</strong> desta instância são apagados do PC. Isso não tem volta.</p>
+  <Modal :aberto="!!removendo" :titulo="t('Apagar {nome}?', { nome: removendo ? nomeInstancia(removendo) : '' })" @fechar="removendo = null">
+    <p class="apagado" v-html="t('Os mods, as configurações e os <strong>mundos</strong> desta instância são apagados do PC. Isso não tem volta.')" />
     <template #botoes>
-      <button type="button" class="botao-2" @click="removendo = null">Cancelar</button>
-      <button type="button" class="botao perigo" @click="confirmarRemover()">Apagar</button>
+      <button type="button" class="botao-2" @click="removendo = null">{{ t('Cancelar') }}</button>
+      <button type="button" class="botao perigo" @click="confirmarRemover()">{{ t('Apagar') }}</button>
     </template>
   </Modal>
 </template>

@@ -91,26 +91,28 @@ watch(
 
 const rotuloPreview = computed(() => {
   const nomes = noBoneco.value.map((i) => i.nome)
-  return `Pré-visualização do jogador${nomes.length ? ` com ${nomes.join(', ')}` : ''}. Arraste ou use as setas para girar.`
+  return nomes.length
+    ? t('Pré-visualização do jogador com {itens}. Arraste ou use as setas para girar.', { itens: nomes.join(', ') })
+    : t('Pré-visualização do jogador. Arraste ou use as setas para girar.')
 })
 </script>
 
 <template>
-  <Cabecalho titulo="Cosméticos" sub="Clique para pré-visualizar. Você pode equipar um item de cada tipo." />
+  <Cabecalho :titulo="t('Cosméticos')" :sub="t('Clique para pré-visualizar. Você pode equipar um item de cada tipo.')" />
 
   <div class="tela">
-    <section class="palco" aria-label="Pré-visualização">
+    <section class="palco" :aria-label="t('Pré-visualização')">
       <PreviewJogador :skin="ativa?.skin ?? null" :itens="noBoneco" :foco="aba" :rotulo="rotuloPreview" />
-      <p class="dica apagado">Arraste para girar</p>
+      <p class="dica apagado">{{ t('Arraste para girar') }}</p>
     </section>
 
     <section class="lado">
-      <div class="abas" role="tablist" aria-label="Tipos de cosmético">
+      <div class="abas" role="tablist" :aria-label="t('Tipos de cosmético')">
         <button
-          v-for="t in TIPOS" :id="`aba-${t.tipo}`" :key="t.tipo" type="button" role="tab" class="aba"
-          :aria-selected="aba === t.tipo" aria-controls="painel-itens" @click="aba = t.tipo"
+          v-for="tp in TIPOS" :id="`aba-${tp.tipo}`" :key="tp.tipo" type="button" role="tab" class="aba"
+          :aria-selected="aba === tp.tipo" aria-controls="painel-itens" @click="aba = tp.tipo"
         >
-          {{ t.rotulo }}<span v-if="estado.carregado" class="qtd">{{ contagem(t.tipo) }}</span>
+          {{ t(tp.rotulo) }}<span v-if="estado.carregado" class="qtd">{{ contagem(tp.tipo) }}</span>
         </button>
       </div>
 
@@ -118,26 +120,26 @@ const rotuloPreview = computed(() => {
         <div v-if="!noApp" class="cartao aviso">
           <img src="/mascote-cabeca.svg" alt="" width="56" height="64">
           <div>
-            <p class="titulo forte">Abra pelo app</p>
-            <p class="apagado">Os cosméticos vêm do servidor do Ligeirinho. Abra pelo app (pnpm app:dev) para ver e equipar.</p>
+            <p class="titulo forte">{{ t('Abra pelo app') }}</p>
+            <p class="apagado">{{ t('Os cosméticos vêm do servidor do Ligeirinho. Abra pelo app (pnpm app:dev) para ver e equipar.') }}</p>
           </div>
         </div>
 
         <div v-else-if="estado.erro && !estado.carregando" class="cartao aviso" role="alert">
           <div>
-            <p class="titulo forte">Não deu para carregar os cosméticos</p>
+            <p class="titulo forte">{{ t('Não deu para carregar os cosméticos') }}</p>
             <p class="apagado">{{ estado.erro }}</p>
           </div>
-          <button type="button" class="botao-2" @click="carregarCosmeticos()">Tentar de novo</button>
+          <button type="button" class="botao-2" @click="carregarCosmeticos()">{{ t('Tentar de novo') }}</button>
         </div>
 
-        <div v-else-if="estado.carregando && !estado.carregado" class="grade" aria-busy="true" aria-label="Carregando cosméticos">
+        <div v-else-if="estado.carregando && !estado.carregado" class="grade" aria-busy="true" :aria-label="t('Carregando cosméticos')">
           <div v-for="n in 6" :key="n" class="card esqueleto" aria-hidden="true">
             <div class="miniatura" /><span class="nome">&nbsp;</span><span class="sub">&nbsp;</span>
           </div>
         </div>
 
-        <p v-else-if="!daAba.length" class="cartao vazio apagado">Ainda não há itens deste tipo. Novos itens chegam com as atualizações.</p>
+        <p v-else-if="!daAba.length" class="cartao vazio apagado">{{ t('Ainda não há itens deste tipo. Novos itens chegam com as atualizações.') }}</p>
 
         <div v-else class="grade">
           <button
@@ -150,7 +152,7 @@ const rotuloPreview = computed(() => {
             </span>
             <span class="nome">{{ i.nome }}</span>
             <span class="sub" :class="{ lilas: equipados[i.tipo] === i.id }">
-              {{ equipados[i.tipo] === i.id ? 'Equipado' : meus.has(i.id) ? TIPOS.find((t) => t.tipo === i.tipo)?.singular : 'Bloqueado' }}
+              {{ equipados[i.tipo] === i.id ? t('Equipado') : meus.has(i.id) ? t(TIPOS.find((tp) => tp.tipo === i.tipo)?.singular ?? '') : t('Bloqueado') }}
             </span>
           </button>
         </div>
@@ -160,20 +162,20 @@ const rotuloPreview = computed(() => {
         <div class="texto">
           <template v-if="selecionado">
             <span class="forte">{{ selecionado.nome }}</span>
-            <span class="apagado">{{ selecionadoEquipado ? 'Equipado. Seus amigos com o Ligeirinho veem no jogo.' : 'Pré-visualizando. Equipe para usar no jogo.' }}</span>
+            <span class="apagado">{{ selecionadoEquipado ? t('Equipado. Seus amigos com o Ligeirinho veem no jogo.') : t('Pré-visualizando. Equipe para usar no jogo.') }}</span>
           </template>
           <template v-else>
-            <span class="forte">Nada equipado aqui</span>
-            <span class="apagado">Clique num item para ver como fica.</span>
+            <span class="forte">{{ t('Nada equipado aqui') }}</span>
+            <span class="apagado">{{ t('Clique num item para ver como fica.') }}</span>
           </template>
         </div>
         <div class="botoes">
-          <button v-if="selecionado && !selecionadoEquipado && previa[aba]" type="button" class="botao-2" @click="desfazerPrevia()">Voltar</button>
+          <button v-if="selecionado && !selecionadoEquipado && previa[aba]" type="button" class="botao-2" @click="desfazerPrevia()">{{ t('Voltar') }}</button>
           <button
             v-if="selecionado" type="button" :class="selecionadoEquipado ? 'botao-2' : 'botao'"
             :disabled="salvando || (!selecionadoEquipado && !meus.has(selecionado.id))" @click="alternar()"
           >
-            {{ salvando ? 'Salvando…' : selecionadoEquipado ? 'Remover' : 'Equipar' }}
+            {{ salvando ? t('Salvando…') : selecionadoEquipado ? t('Remover') : t('Equipar') }}
           </button>
         </div>
         <p v-if="erroAcao" class="erro" role="alert">{{ erroAcao }}</p>

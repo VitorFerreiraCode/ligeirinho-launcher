@@ -48,17 +48,18 @@ export function porcentagem(e: EstadoJogo): number {
 }
 
 const NOMES: Record<EtapaPreparo, string> = {
-  versao: 'Preparando a versão',
-  bibliotecas: 'Baixando bibliotecas',
-  assets: 'Baixando sons e texturas',
-  java: 'Instalando o Java',
-  iniciando: 'Abrindo o jogo',
+  versao: _t('Preparando a versão'),
+  bibliotecas: _t('Baixando bibliotecas'),
+  assets: _t('Baixando sons e texturas'),
+  java: _t('Instalando o Java'),
+  iniciando: _t('Abrindo o jogo'),
 }
 
 export function textoEtapa(e: EstadoJogo): string {
   if (!e.etapa) return ''
-  const conta = e.total > 0 ? ` · ${e.feitos.toLocaleString('pt-BR')} de ${e.total.toLocaleString('pt-BR')}` : ''
-  return NOMES[e.etapa] + conta
+  const nome = t(NOMES[e.etapa])
+  if (e.total <= 0) return nome
+  return t('{etapa} · {feitos} de {total}', { etapa: nome, feitos: e.feitos.toLocaleString(localidade()), total: e.total.toLocaleString(localidade()) })
 }
 
 export async function jogar(instancia: string) {

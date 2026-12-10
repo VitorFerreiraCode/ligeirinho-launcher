@@ -23,34 +23,34 @@ const instancias = useInstancias()
 const router = useRouter()
 
 const TELAS = [
-  ['/', 'Início'],
-  ['/instancias', 'Instâncias'],
-  ['/conteudo', 'Mods e conteúdo'],
-  ['/mundos', 'Mundos e backups'],
-  ['/amigos', 'Amigos'],
-  ['/cosmeticos', 'Cosméticos'],
-  ['/logs', 'Logs do jogo'],
-  ['/contas', 'Contas'],
-  ['/configuracoes', 'Configurações'],
-  ['/privacidade', 'Privacidade e meus dados'],
+  ['/', _t('Início')],
+  ['/instancias', _t('Instâncias')],
+  ['/conteudo', _t('Mods e conteúdo')],
+  ['/mundos', _t('Mundos e backups')],
+  ['/amigos', _t('Amigos')],
+  ['/cosmeticos', _t('Cosméticos')],
+  ['/logs', _t('Logs do jogo')],
+  ['/contas', _t('Contas')],
+  ['/configuracoes', _t('Configurações')],
+  ['/privacidade', _t('Privacidade e meus dados')],
 ] as const
 
-/** Sem acento e minúsculo, para "configuracoes" achar "Configurações". */
+/** Sem acento e minúsculo, para "configuracoes" achar "Configurações". Os rótulos já vêm traduzidos: busca no que se vê. */
 const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 
 const comandos = computed<Comando[]>(() => {
   const ocupado = jogo.value.fase === 'preparando' || jogo.value.fase === 'rodando'
   const r: Comando[] = []
   if (jogo.value.fase === 'rodando') {
-    r.push({ id: 'fechar', rotulo: 'Fechar o jogo', dica: 'O jogo aberto agora', grupo: 'Jogo', executar: () => fecharJogo() })
+    r.push({ id: 'fechar', rotulo: t('Fechar o jogo'), dica: t('O jogo aberto agora'), grupo: t('Jogo'), executar: () => fecharJogo() })
   }
   if (!ocupado && noTauri()) {
     for (const i of porUltimoJogo(instancias.value)) {
       r.push({
         id: `jogar:${i.id}`,
-        rotulo: `Jogar ${i.nome}`,
+        rotulo: t('Jogar {nome}', { nome: nomeInstancia(i) }),
         dica: `${i.versao} ${rotuloLoader(i.loader)}`,
-        grupo: 'Jogar',
+        grupo: t('Jogar'),
         executar: async () => {
           await router.push('/')
           await jogar(i.id)
@@ -59,15 +59,15 @@ const comandos = computed<Comando[]>(() => {
     }
   }
   for (const [para, rotulo] of TELAS) {
-    r.push({ id: `ir:${para}`, rotulo, dica: 'Ir para a tela', grupo: 'Telas', executar: () => void router.push(para) })
+    r.push({ id: `ir:${para}`, rotulo: t(rotulo), dica: t('Ir para a tela'), grupo: t('Telas'), executar: () => void router.push(para) })
   }
   const busca = texto.value.trim()
   if (busca) {
     r.push({
       id: 'buscar',
-      rotulo: `Buscar "${busca}" no Modrinth`,
-      dica: 'Mods, resource packs e shaders',
-      grupo: 'Buscar',
+      rotulo: t('Buscar "{busca}" no Modrinth', { busca }),
+      dica: t('Mods, resource packs e shaders'),
+      grupo: t('Buscar'),
       executar: () => void router.push({ path: '/conteudo', query: { busca } }),
     })
   }
@@ -124,9 +124,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', teclaGlobal))
 
 <template>
   <div v-if="aberta" class="fundo" @mousedown.self="fechar">
-    <div class="paleta" role="dialog" aria-modal="true" aria-label="Paleta de comandos">
+    <div class="paleta" role="dialog" aria-modal="true" :aria-label="t('Paleta de comandos')">
       <input
-        ref="campo" v-model="texto" type="text" placeholder="Ir para, jogar ou buscar mods…" aria-label="Comando"
+        ref="campo" v-model="texto" type="text" :placeholder="t('Ir para, jogar ou buscar mods…')" :aria-label="t('Comando')"
         role="combobox" aria-expanded="true" aria-controls="paleta-lista" :aria-activedescendant="filtrados[marcado] ? `paleta-${marcado}` : undefined"
         @keydown="teclaNaPaleta"
       >
@@ -139,9 +139,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', teclaGlobal))
           <span class="rotulo-cmd">{{ c.rotulo }}</span>
           <span class="apagado dica">{{ c.dica }}</span>
         </li>
-        <li v-if="!filtrados.length" class="vazio apagado">Nada encontrado.</li>
+        <li v-if="!filtrados.length" class="vazio apagado">{{ t('Nada encontrado.') }}</li>
       </ul>
-      <p class="rodape apagado"><kbd>↑</kbd><kbd>↓</kbd> escolher · <kbd>Enter</kbd> abrir · <kbd>Esc</kbd> fechar</p>
+      <p class="rodape apagado"><kbd>↑</kbd><kbd>↓</kbd> {{ t('escolher') }} · <kbd>Enter</kbd> {{ t('abrir') }} · <kbd>Esc</kbd> {{ t('fechar') }}</p>
     </div>
   </div>
 </template>

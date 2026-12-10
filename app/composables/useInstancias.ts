@@ -35,15 +35,15 @@ export function porUltimoJogo(lista: Instancia[]): Instancia[] {
 export function haQuanto(iso: string | null | undefined, agora = Date.now()): string {
   if (!iso) return ''
   const min = Math.max(0, Math.round((agora - Date.parse(iso)) / 60000))
-  if (min < 5) return 'agora há pouco'
-  if (min < 60) return `há ${min} min`
+  if (min < 5) return t('agora há pouco')
+  if (min < 60) return t('há {n} min', { n: min })
   const h = Math.round(min / 60)
-  if (h < 24) return `há ${h} h`
+  if (h < 24) return t('há {n} h', { n: h })
   const d = Math.round(h / 24)
-  if (d === 1) return 'ontem'
-  if (d < 30) return `há ${d} dias`
+  if (d === 1) return t('ontem')
+  if (d < 30) return t('há {n} dias', { n: d })
   const m = Math.round(d / 30)
-  return m === 1 ? 'há 1 mês' : `há ${m} meses`
+  return m === 1 ? t('há 1 mês') : t('há {n} meses', { n: m })
 }
 
 /** 4500 → "1 h 15 min". */
@@ -51,22 +51,24 @@ export function tempoJogado(s: number | undefined): string {
   if (!s || s < 60) return ''
   const h = Math.floor(s / 3600)
   const m = Math.floor((s % 3600) / 60)
-  return h ? (m ? `${h} h ${m} min` : `${h} h`) : `${m} min`
+  return h ? (m ? t('{h} h {m} min', { h, m }) : t('{h} h', { h })) : t('{m} min', { m })
 }
 
 export const LOADERS: { id: Loader; rotulo: string; dica: string }[] = [
-  { id: 'fabric', rotulo: 'Fabric', dica: 'Mods modernos e o Boost de desempenho. Qualquer versão a partir da 1.14.' },
-  { id: 'forge', rotulo: 'Forge', dica: 'Mods antigos: 1.7.10, 1.8.9 e 1.12.2.' },
-  { id: 'vanilla', rotulo: 'Vanilla', dica: 'O jogo puro, sem mods. Aceita resource packs.' },
+  { id: 'fabric', rotulo: 'Fabric', dica: _t('Mods modernos e o Boost de desempenho. Qualquer versão a partir da 1.14.') },
+  { id: 'forge', rotulo: 'Forge', dica: _t('Mods antigos: 1.7.10, 1.8.9 e 1.12.2.') },
+  { id: 'vanilla', rotulo: 'Vanilla', dica: _t('O jogo puro, sem mods. Aceita resource packs.') },
 ]
 
 export const rotuloLoader = (l: string) => LOADERS.find((x) => x.id === l)?.rotulo ?? l
-export const rotuloInstancia = (i: Instancia) => `${i.nome} · ${i.versao} ${rotuloLoader(i.loader)}`
+/** Nome para mostrar: as duas prontas têm nome traduzido; as do jogador ficam como ele escreveu. */
+export const nomeInstancia = (i: Instancia) => (i.fixa ? t(i.nome) : i.nome)
+export const rotuloInstancia = (i: Instancia) => `${nomeInstancia(i)} · ${i.versao} ${rotuloLoader(i.loader)}`
 
-/** As duas prontas, para quando o núcleo não está disponível (navegador). */
+/** As duas prontas, para quando o núcleo não está disponível (navegador). Nome e descrição iguais aos do núcleo (traduzidos na tela). */
 const PADRAO: Instancia[] = [
-  { id: 'pvp-classico', nome: 'PvP clássico', versao: '1.8.9', loader: 'forge', descricao: 'Ligeirinho Client com seus mods Forge de PvP.', fixa: true, criadaEm: null, modpack: null, icone: 'bloco:obsidiana' },
-  { id: 'mais-recente', nome: 'Mais recente', versao: '26.3', loader: 'fabric', descricao: 'A versão nova do jogo, com o Boost de desempenho.', fixa: true, criadaEm: null, modpack: null, icone: 'bloco:ametista' },
+  { id: 'pvp-classico', nome: _t('PvP clássico'), versao: '1.8.9', loader: 'forge', descricao: _t('Ligeirinho Client com seus mods Forge de PvP.'), fixa: true, criadaEm: null, modpack: null, icone: 'bloco:obsidiana' },
+  { id: 'mais-recente', nome: _t('Mais recente'), versao: '26.3', loader: 'fabric', descricao: _t('A versão nova do jogo, com o Boost de desempenho.'), fixa: true, criadaEm: null, modpack: null, icone: 'bloco:ametista' },
 ]
 
 export const useInstancias = () => useState<Instancia[]>('instancias', () => PADRAO)

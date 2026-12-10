@@ -18,7 +18,7 @@ async function enviar(e: Event) {
   ;(e.target as HTMLInputElement).value = ''
   if (!f) return
   if (!f.type.startsWith('image/')) {
-    erro.value = 'Escolha um arquivo de imagem (PNG, JPG, GIF ou WebP).'
+    erro.value = t('Escolha um arquivo de imagem (PNG, JPG, GIF ou WebP).')
     return
   }
   try {
@@ -34,7 +34,7 @@ async function enviar(e: Event) {
     icone.value = 'imagem'
     erro.value = ''
   } catch {
-    erro.value = 'Não deu para abrir essa imagem.'
+    erro.value = t('Não deu para abrir essa imagem.')
   }
 }
 </script>
@@ -46,13 +46,13 @@ async function enviar(e: Event) {
       <div class="lado">
         <button type="button" class="botao-2" @click="arquivo?.click()">
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M6 10l6-6 6 6M4 20h16" /></svg>
-          Enviar imagem
+          {{ t('Enviar imagem') }}
         </button>
-        <span class="apagado dica">Ou escolha um bloco abaixo.</span>
+        <span class="apagado dica">{{ t('Ou escolha um bloco abaixo.') }}</span>
       </div>
       <input ref="arquivo" type="file" accept="image/*" hidden @change="enviar">
     </div>
-    <div class="blocos" role="radiogroup" aria-label="Blocos">
+    <div class="blocos" role="radiogroup" :aria-label="t('Blocos')">
       <button
         v-for="b in blocos()" :key="b.id" type="button" role="radio" class="bloco"
         :aria-checked="icone === `bloco:${b.id}`" :title="b.nome" :aria-label="b.nome" @click="escolherBloco(b.id)"

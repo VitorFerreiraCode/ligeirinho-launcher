@@ -20,7 +20,7 @@ async function pedir() {
   aviso.value = ''
   try {
     await invoke('amigos_pedir', { nome: nick.value })
-    aviso.value = `Pedido enviado para ${nick.value.trim()}.`
+    aviso.value = t('Pedido enviado para {nick}.', { nick: nick.value.trim() })
     nick.value = ''
     await carregarAmigos()
   } catch (e) {
@@ -56,37 +56,37 @@ onBeforeUnmount(() => clearInterval(timer))
 </script>
 
 <template>
-  <Cabecalho titulo="Amigos" :sub="lista ? `${online} online de ${lista.amigos.length}` : 'Adicione quem também joga com o Ligeirinho.'" />
+  <Cabecalho :titulo="t('Amigos')" :sub="lista ? t('{online} online de {total}', { online, total: lista.amigos.length }) : t('Adicione quem também joga com o Ligeirinho.')" />
 
-  <p v-if="!noApp" class="apagado">Abra pelo app (pnpm app:dev) para ver os amigos.</p>
+  <p v-if="!noApp" class="apagado">{{ t('Abra pelo app (pnpm app:dev) para ver os amigos.') }}</p>
   <p v-if="erro" class="erro" role="alert">{{ erro }}</p>
   <p v-if="aviso" class="ok" role="status">{{ aviso }}</p>
 
   <section class="cartao secao">
-    <h2 class="titulo">Adicionar amigo</h2>
+    <h2 class="titulo">{{ t('Adicionar amigo') }}</h2>
     <form class="adicionar" @submit.prevent="pedir()">
-      <input v-model="nick" type="text" placeholder="Nick do Minecraft" maxlength="16" aria-label="Nick do Minecraft do amigo" autocomplete="off" spellcheck="false">
-      <button type="submit" class="botao" :disabled="!noApp || enviando || nick.trim().length < 3">{{ enviando ? 'Enviando…' : 'Mandar pedido' }}</button>
+      <input v-model="nick" type="text" :placeholder="t('Nick do Minecraft')" maxlength="16" :aria-label="t('Nick do Minecraft do amigo')" autocomplete="off" spellcheck="false">
+      <button type="submit" class="botao" :disabled="!noApp || enviando || nick.trim().length < 3">{{ enviando ? t('Enviando…') : t('Mandar pedido') }}</button>
     </form>
-    <small class="apagado">Seu amigo precisa ter entrado no Ligeirinho ao menos uma vez.</small>
+    <small class="apagado">{{ t('Seu amigo precisa ter entrado no Ligeirinho ao menos uma vez.') }}</small>
   </section>
 
   <section v-if="lista?.recebidos.length" class="cartao secao">
-    <h2 class="titulo">Pedidos recebidos</h2>
+    <h2 class="titulo">{{ t('Pedidos recebidos') }}</h2>
     <ul class="pessoas">
       <li v-for="p in lista.recebidos" :key="p.uuid">
         <span class="inicial" aria-hidden="true">{{ p.nome[0] }}</span>
         <span class="nome">{{ p.nome }}</span>
         <span class="espaco" />
-        <button type="button" class="botao" @click="responder(p.uuid, true)">Aceitar</button>
-        <button type="button" class="botao-2" @click="responder(p.uuid, false)">Recusar</button>
+        <button type="button" class="botao" @click="responder(p.uuid, true)">{{ t('Aceitar') }}</button>
+        <button type="button" class="botao-2" @click="responder(p.uuid, false)">{{ t('Recusar') }}</button>
       </li>
     </ul>
   </section>
 
   <section class="cartao secao">
-    <h2 class="titulo">Seus amigos</h2>
-    <p v-if="lista && !lista.amigos.length" class="apagado">Ainda nenhum. Mande um pedido pelo nick acima.</p>
+    <h2 class="titulo">{{ t('Seus amigos') }}</h2>
+    <p v-if="lista && !lista.amigos.length" class="apagado">{{ t('Ainda nenhum. Mande um pedido pelo nick acima.') }}</p>
     <ul class="pessoas">
       <li v-for="a in lista?.amigos ?? []" :key="a.uuid" :class="{ off: !a.online }">
         <span class="inicial" aria-hidden="true">{{ a.nome[0] }}<i class="bolinha" :class="a.online ? (a.status === 'jogando' ? 'jogando' : 'on') : ''" /></span>
@@ -95,28 +95,28 @@ onBeforeUnmount(() => clearInterval(timer))
           <span class="apagado">{{ textoAmigo(a) }}</span>
         </span>
         <span class="espaco" />
-        <button type="button" class="link perigo" @click="remover = a">Remover</button>
+        <button type="button" class="link perigo" @click="remover = a">{{ t('Remover') }}</button>
       </li>
     </ul>
   </section>
 
   <section v-if="lista?.enviados.length" class="cartao secao">
-    <h2 class="titulo">Pedidos enviados</h2>
+    <h2 class="titulo">{{ t('Pedidos enviados') }}</h2>
     <ul class="pessoas">
       <li v-for="p in lista.enviados" :key="p.uuid">
         <span class="inicial" aria-hidden="true">{{ p.nome[0] }}</span>
         <span class="nome">{{ p.nome }}</span>
         <span class="espaco" />
-        <button type="button" class="link" @click="cancelar(p.uuid)">Cancelar</button>
+        <button type="button" class="link" @click="cancelar(p.uuid)">{{ t('Cancelar') }}</button>
       </li>
     </ul>
   </section>
 
-  <Modal :aberto="!!remover" titulo="Remover amigo?" @fechar="remover = null">
-    <p v-if="remover">{{ remover.nome }} sai da sua lista e você some da lista dele.</p>
+  <Modal :aberto="!!remover" :titulo="t('Remover amigo?')" @fechar="remover = null">
+    <p v-if="remover">{{ t('{nome} sai da sua lista e você some da lista dele.', { nome: remover.nome }) }}</p>
     <template #botoes>
-      <button type="button" class="botao-2" @click="remover = null">Cancelar</button>
-      <button type="button" class="botao" @click="confirmarRemocao()">Remover</button>
+      <button type="button" class="botao-2" @click="remover = null">{{ t('Cancelar') }}</button>
+      <button type="button" class="botao" @click="confirmarRemocao()">{{ t('Remover') }}</button>
     </template>
   </Modal>
 </template>

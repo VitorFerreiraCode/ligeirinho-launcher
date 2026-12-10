@@ -24,14 +24,14 @@ export const useAtualizacao = () =>
   }))
 
 export function textoClient(e: EstadoClient | null): string {
-  if (!e) return 'Conferindo o Ligeirinho Client…'
+  if (!e) return t('Conferindo o Ligeirinho Client…')
   switch (e.fase) {
     case 'verificando':
-      return 'Conferindo o Ligeirinho Client…'
+      return t('Conferindo o Ligeirinho Client…')
     case 'baixando':
-      return e.total ? `Baixando o Ligeirinho Client… ${Math.round((e.feitos / e.total) * 100)}%` : 'Baixando o Ligeirinho Client…'
+      return e.total ? t('Baixando o Ligeirinho Client… {pct}%', { pct: Math.round((e.feitos / e.total) * 100) }) : t('Baixando o Ligeirinho Client…')
     case 'pronto':
-      return e.offline ? `Ligeirinho Client ${e.versao} · sem internet, usando a última versão baixada` : `Ligeirinho Client ${e.versao} · atualizado`
+      return e.offline ? t('Ligeirinho Client {versao} · sem internet, usando a última versão baixada', { versao: e.versao }) : t('Ligeirinho Client {versao} · atualizado', { versao: e.versao })
     case 'erro':
       return e.mensagem
   }

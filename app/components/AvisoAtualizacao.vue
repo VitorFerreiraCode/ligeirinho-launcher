@@ -12,15 +12,15 @@ const jogando = computed(() => jogo.value.fase === 'rodando' || jogo.value.fase 
 <template>
   <div v-if="a.disponivel && !fechado" class="aviso" role="status">
     <span class="ponto" aria-hidden="true" />
-    <span v-if="a.baixando">Baixando o Ligeirinho Launcher {{ a.disponivel.versao }}… {{ pct }}%. Ele reabre sozinho.</span>
-    <span v-else-if="a.erro">Não deu para atualizar: {{ a.erro }}</span>
+    <span v-if="a.baixando">{{ t('Baixando o Ligeirinho Launcher {versao}… {pct}%. Ele reabre sozinho.', { versao: a.disponivel.versao, pct }) }}</span>
+    <span v-else-if="a.erro">{{ t('Não deu para atualizar: {erro}', { erro: a.erro }) }}</span>
     <span v-else>
-      Versão nova do launcher: <strong>{{ a.disponivel.versao }}</strong>.
-      <template v-if="jogando">Atualize depois de fechar o jogo.</template>
+      {{ t('Versão nova do launcher:') }} <strong>{{ a.disponivel.versao }}</strong>.
+      <template v-if="jogando">{{ t('Atualize depois de fechar o jogo.') }}</template>
     </span>
     <span class="acoes">
-      <button v-if="!a.baixando" type="button" class="botao-2 pequeno" :disabled="jogando" @click="instalarAtualizacao()">Atualizar agora</button>
-      <button v-if="!a.baixando" type="button" class="fechar" aria-label="Lembrar depois" @click="fechado = true">×</button>
+      <button v-if="!a.baixando" type="button" class="botao-2 pequeno" :disabled="jogando" @click="instalarAtualizacao()">{{ t('Atualizar agora') }}</button>
+      <button v-if="!a.baixando" type="button" class="fechar" :aria-label="t('Lembrar depois')" @click="fechado = true">×</button>
     </span>
   </div>
 </template>

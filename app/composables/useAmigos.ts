@@ -41,7 +41,10 @@ export async function carregarAmigos() {
 
 export function textoAmigo(a: Amigo) {
   if (!a.online) return 'Offline'
-  if (a.status === 'jogando') return a.servidor ? `Jogando ${a.instancia ?? ''} · ${a.servidor}` : `Jogando ${a.instancia ?? ''}`.trim()
-  return 'No launcher'
+  if (a.status === 'jogando') {
+    if (a.servidor) return t('Jogando {instancia} · {servidor}', { instancia: a.instancia ?? '', servidor: a.servidor })
+    return a.instancia ? t('Jogando {instancia}', { instancia: a.instancia }) : t('Jogando')
+  }
+  return t('No launcher')
 }
 

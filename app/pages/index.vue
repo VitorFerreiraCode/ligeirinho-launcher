@@ -18,7 +18,7 @@ const instancias = computed(() =>
     id: i.id,
     versao: i.versao,
     loader: rotuloLoader(i.loader),
-    desc: i.nome,
+    desc: nomeInstancia(i),
     icone: i.icone,
     dados: i.iconeDados,
     quando: i.ultimoJogo ? [haQuanto(i.ultimoJogo), tempoJogado(i.tempoJogadoS)].filter(Boolean).join(' · ') : '',
@@ -40,8 +40,8 @@ function escolher(id: string) {
 }
 const atual = computed(() => instancias.value.find((i) => i.id === escolhida.value) ?? instancias.value[0]!)
 const tituloDestaque = computed(() => {
-  if (jogo.value.fase === 'rodando') return 'Bom jogo!'
-  return lista.value.some((i) => i.ultimoJogo) ? 'Continuar jogando' : 'Pronto para jogar'
+  if (jogo.value.fase === 'rodando') return t('Bom jogo!')
+  return lista.value.some((i) => i.ultimoJogo) ? t('Continuar jogando') : t('Pronto para jogar')
 })
 const ocupado = computed(() => jogo.value.fase === 'preparando' || jogo.value.fase === 'rodando')
 const pct = computed(() => porcentagem(jogo.value))
@@ -86,14 +86,14 @@ onMounted(() => void carregarAmigos())
 </script>
 
 <template>
-  <Cabecalho titulo="Início" />
+  <Cabecalho :titulo="t('Início')" />
   <section class="cartao destaque">
     <img class="gato" src="/mascote.svg" alt="" width="260" height="280">
     <div class="topo">
       <h2 class="titulo">{{ tituloDestaque }}</h2>
-      <p class="apagado">Escolha a instância. O Ligeirinho instala o jogo, o loader e o Java sozinho.</p>
+      <p class="apagado">{{ t('Escolha a instância. O Ligeirinho instala o jogo, o loader e o Java sozinho.') }}</p>
     </div>
-    <div class="versoes" role="radiogroup" aria-label="Versão do jogo">
+    <div class="versoes" role="radiogroup" :aria-label="t('Versão do jogo')">
       <button
         v-for="i in instancias" :key="i.id" type="button" role="radio" :aria-checked="escolhida === i.id"
         class="versao" :class="{ ativa: escolhida === i.id }" :disabled="ocupado" @click="escolher(i.id)"
@@ -106,64 +106,64 @@ onMounted(() => void carregarAmigos())
           <span v-if="i.quando" class="apagado quando">{{ i.quando }}</span>
         </span>
       </button>
-      <NuxtLink v-if="escondidas" to="/instancias" class="mais">+{{ escondidas }} {{ escondidas === 1 ? 'instância' : 'instâncias' }}</NuxtLink>
+      <NuxtLink v-if="escondidas" to="/instancias" class="mais">{{ escondidas === 1 ? t('+1 instância') : t('+{n} instâncias', { n: escondidas }) }}</NuxtLink>
     </div>
     <div class="jogar">
       <button v-if="jogo.fase !== 'rodando'" type="button" class="botao grande" :disabled="ocupado || !noApp" @click="jogar(escolhida)">
-        {{ jogo.fase === 'preparando' ? `${pct}%` : 'JOGAR »' }}
+        {{ jogo.fase === 'preparando' ? `${pct}%` : t('JOGAR »') }}
       </button>
-      <button v-else type="button" class="botao-2" @click="fecharJogo()">Fechar o jogo</button>
+      <button v-else type="button" class="botao-2" @click="fecharJogo()">{{ t('Fechar o jogo') }}</button>
       <span v-if="jogo.fase === 'preparando'" class="apagado" aria-live="polite">{{ textoEtapa(jogo) }}</span>
-      <span v-else-if="jogo.fase === 'rodando'" class="apagado">{{ atual.versao }} {{ atual.loader }} aberto. O log está logo abaixo.</span>
-      <span v-else-if="!noApp" class="apagado">Abra pelo app (pnpm app:dev) para jogar.</span>
+      <span v-else-if="jogo.fase === 'rodando'" class="apagado">{{ t('{versao} {loader} aberto. O log está logo abaixo.', { versao: atual.versao, loader: atual.loader }) }}</span>
+      <span v-else-if="!noApp" class="apagado">{{ t('Abra pelo app (pnpm app:dev) para jogar.') }}</span>
       <span v-else class="apagado">{{ atual.versao }} {{ atual.loader }} · {{ atual.desc }}</span>
     </div>
-    <div v-if="jogo.fase === 'preparando'" class="barra" role="progressbar" :aria-valuenow="pct" aria-valuemin="0" aria-valuemax="100" aria-label="Progresso do download">
+    <div v-if="jogo.fase === 'preparando'" class="barra" role="progressbar" :aria-valuenow="pct" aria-valuemin="0" aria-valuemax="100" :aria-label="t('Progresso do download')">
       <div :style="{ width: pct + '%' }" />
     </div>
     <p v-if="noApp && ehPvp && jogo.fase !== 'rodando'" class="estado-client" :class="client?.fase" aria-live="polite">
       <span class="ponto" aria-hidden="true" />
       {{ textoClient(client) }}
-      <button v-if="client?.fase === 'erro'" type="button" class="link" @click="verificarClient()">Tentar de novo</button>
+      <button v-if="client?.fase === 'erro'" type="button" class="link" @click="verificarClient()">{{ t('Tentar de novo') }}</button>
     </p>
-    <p v-if="jogo.fase === 'falhou' || jogo.mensagem" class="erro" role="alert">{{ jogo.fase === 'falhou' ? 'Não deu para abrir o jogo: ' : '' }}{{ jogo.mensagem }}</p>
+    <p v-if="jogo.fase === 'falhou' || jogo.mensagem" class="erro" role="alert">{{ jogo.fase === 'falhou' ? t('Não deu para abrir o jogo: {erro}', { erro: jogo.mensagem }) : jogo.mensagem }}</p>
   </section>
 
   <section v-if="jogo.crash && jogo.fase !== 'rodando' && jogo.fase !== 'preparando'" class="cartao crash" role="alert">
-    <h2 class="titulo">O jogo fechou com erro</h2>
+    <h2 class="titulo">{{ t('O jogo fechou com erro') }}</h2>
     <p v-if="jogo.crash.crash.resumo" class="causa"><code>{{ jogo.crash.crash.resumo }}</code></p>
-    <p class="apagado">Mods incompatíveis e pouca memória são as causas mais comuns. O arquivo abaixo mostra o que aconteceu.</p>
+    <p class="apagado">{{ t('Mods incompatíveis e pouca memória são as causas mais comuns. O arquivo abaixo mostra o que aconteceu.') }}</p>
     <div class="acoes-crash">
-      <NuxtLink class="botao-2" :to="{ path: '/logs', query: { instancia: jogo.crash.instancia, arquivo: jogo.crash.crash.arquivo } }">Ver o que aconteceu</NuxtLink>
-      <span v-if="envioAutomatico" class="apagado">Relatório enviado automaticamente.</span>
+      <NuxtLink class="botao-2" :to="{ path: '/logs', query: { instancia: jogo.crash.instancia, arquivo: jogo.crash.crash.arquivo } }">{{ t('Ver o que aconteceu') }}</NuxtLink>
+      <span v-if="envioAutomatico" class="apagado">{{ t('Relatório enviado automaticamente.') }}</span>
       <template v-else>
         <button type="button" class="botao-2" :disabled="enviandoCrash === 'enviando' || enviandoCrash === 'enviado'" @click="mandarCrash">
-          {{ enviandoCrash === 'enviado' ? 'Relatório enviado' : enviandoCrash === 'enviando' ? 'Enviando…' : 'Enviar relatório anônimo' }}
+          {{ enviandoCrash === 'enviado' ? t('Relatório enviado') : enviandoCrash === 'enviando' ? t('Enviando…') : t('Enviar relatório anônimo') }}
         </button>
-        <span v-if="enviandoCrash === 'erro'" class="erro">Não deu para enviar agora.</span>
+        <span v-if="enviandoCrash === 'erro'" class="erro">{{ t('Não deu para enviar agora.') }}</span>
       </template>
-      <button type="button" class="link-fechar" @click="jogo.crash = null">Dispensar</button>
+      <button type="button" class="link-fechar" @click="jogo.crash = null">{{ t('Dispensar') }}</button>
     </div>
   </section>
 
   <details v-if="jogo.log.length" class="cartao log" :open="logAberto" @toggle="logAberto = ($event.target as HTMLDetailsElement).open">
-    <summary>Log do jogo <span class="apagado">({{ jogo.log.length }} linhas)</span></summary>
+    <summary>{{ t('Log do jogo') }} <span class="apagado">{{ jogo.log.length === 1 ? t('(1 linha)') : t('({n} linhas)', { n: jogo.log.length }) }}</span></summary>
     <pre ref="caixaLog">{{ jogo.log.join('\n') }}</pre>
-    <NuxtLink :to="{ path: '/logs', query: { instancia: jogo.instancia ?? undefined } }" class="todos-logs">Abrir no visualizador de logs</NuxtLink>
+    <NuxtLink :to="{ path: '/logs', query: { instancia: jogo.instancia ?? undefined } }" class="todos-logs">{{ t('Abrir no visualizador de logs') }}</NuxtLink>
   </details>
 
   <div class="paineis">
     <section class="cartao painel">
-      <h2 class="titulo">Amigos online</h2>
-      <p v-if="!amigosOnline.length" class="apagado">{{ amigos ? 'Nenhum amigo online agora.' : 'Adicione amigos e veja aqui quem está jogando.' }}</p>
+      <h2 class="titulo">{{ t('Amigos online') }}</h2>
+      <p v-if="!amigosOnline.length" class="apagado">{{ amigos ? t('Nenhum amigo online agora.') : t('Adicione amigos e veja aqui quem está jogando.') }}</p>
       <ul v-else class="amigos-on">
         <li v-for="a in amigosOnline" :key="a.uuid"><strong>{{ a.nome }}</strong> <span class="apagado">{{ textoAmigo(a) }}</span></li>
       </ul>
-      <NuxtLink to="/amigos" class="ver-amigos">Ver amigos</NuxtLink>
+      <NuxtLink to="/amigos" class="ver-amigos">{{ t('Ver amigos') }}</NuxtLink>
     </section>
     <section class="cartao painel">
-      <h2 class="titulo">Servidores da galera</h2>
-      <p class="apagado">Ping e jogadores online, entrar com um clique.</p>
+      <h2 class="titulo">{{ t('Servidores da galera') }}</h2>
+      <p class="apagado">{{ t('Ping e jogadores online, entrar com um clique.') }}</p>
     </section>
   </div>
 </template>

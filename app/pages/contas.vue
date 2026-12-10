@@ -38,60 +38,60 @@ async function copiarCodigo() {
 </script>
 
 <template>
-  <Cabecalho titulo="Contas" sub="Entre com a conta Microsoft que tem o Minecraft: Java Edition." />
+  <Cabecalho :titulo="t('Contas')" :sub="t('Entre com a conta Microsoft que tem o Minecraft: Java Edition.')" />
 
   <section class="cartao entrar">
     <div v-if="contas.login === 'parado'" class="linha">
       <div>
-        <h2 class="titulo">{{ contas.lista.length ? 'Adicionar outra conta' : 'Entrar com a Microsoft' }}</h2>
-        <p class="apagado">O login abre no seu navegador. A senha fica com a Microsoft; o Ligeirinho guarda só os tokens, cifrados.</p>
+        <h2 class="titulo">{{ contas.lista.length ? t('Adicionar outra conta') : t('Entrar com a Microsoft') }}</h2>
+        <p class="apagado">{{ t('O login abre no seu navegador. A senha fica com a Microsoft; o Ligeirinho guarda só os tokens, cifrados.') }}</p>
       </div>
       <div class="botoes">
-        <button type="button" class="botao" :disabled="!noApp" @click="entrar('navegador')">Entrar com a Microsoft</button>
-        <button type="button" class="botao-2" :disabled="!noApp" @click="entrar('codigo')">Entrar com código</button>
+        <button type="button" class="botao" :disabled="!noApp" @click="entrar('navegador')">{{ t('Entrar com a Microsoft') }}</button>
+        <button type="button" class="botao-2" :disabled="!noApp" @click="entrar('codigo')">{{ t('Entrar com código') }}</button>
       </div>
     </div>
 
     <div v-else-if="contas.login === 'navegador'" class="linha" aria-live="polite">
       <div>
-        <h2 class="titulo">Termine o login no navegador</h2>
-        <p class="apagado">Abrimos a página da Microsoft. Quando terminar, volte aqui. Se a página não abriu, cancele e use "Entrar com código".</p>
+        <h2 class="titulo">{{ t('Termine o login no navegador') }}</h2>
+        <p class="apagado">{{ t('Abrimos a página da Microsoft. Quando terminar, volte aqui. Se a página não abriu, cancele e use "Entrar com código".') }}</p>
       </div>
-      <button type="button" class="botao-2" @click="cancelarLogin()">Cancelar</button>
+      <button type="button" class="botao-2" @click="cancelarLogin()">{{ t('Cancelar') }}</button>
     </div>
 
     <div v-else class="linha" aria-live="polite">
       <div v-if="contas.codigo">
-        <h2 class="titulo">Digite este código na página da Microsoft</h2>
+        <h2 class="titulo">{{ t('Digite este código na página da Microsoft') }}</h2>
         <p class="codigo titulo">{{ contas.codigo.userCode }}</p>
-        <p class="apagado">A página {{ contas.codigo.verificationUri }} abriu no navegador. Ela também funciona no celular.</p>
+        <p class="apagado">{{ t('A página {url} abriu no navegador. Ela também funciona no celular.', { url: contas.codigo.verificationUri }) }}</p>
       </div>
       <div v-else>
-        <h2 class="titulo">Pedindo um código à Microsoft…</h2>
+        <h2 class="titulo">{{ t('Pedindo um código à Microsoft…') }}</h2>
       </div>
       <div class="botoes">
-        <button v-if="contas.codigo" type="button" class="botao" @click="copiarCodigo()">{{ copiado ? 'Copiado!' : 'Copiar código' }}</button>
-        <button type="button" class="botao-2" @click="cancelarLogin()">Cancelar</button>
+        <button v-if="contas.codigo" type="button" class="botao" @click="copiarCodigo()">{{ copiado ? t('Copiado!') : t('Copiar código') }}</button>
+        <button type="button" class="botao-2" @click="cancelarLogin()">{{ t('Cancelar') }}</button>
       </div>
     </div>
 
     <p v-if="contas.erro || erroAcao" class="erro" role="alert">{{ contas.erro || erroAcao }}</p>
-    <p v-if="!noApp" class="apagado">Abra pelo app (pnpm app:dev) para entrar.</p>
+    <p v-if="!noApp" class="apagado">{{ t('Abra pelo app (pnpm app:dev) para entrar.') }}</p>
   </section>
 
   <section v-if="contas.lista.length" class="cartao lista">
-    <h2 class="titulo">Suas contas</h2>
+    <h2 class="titulo">{{ t('Suas contas') }}</h2>
     <ul>
       <li v-for="c in contas.lista" :key="c.id" :class="{ ativa: c.ativa }">
         <CabecaSkin :skin="c.skin" :tamanho="44" />
         <div class="nome">
           <strong>{{ c.nome }}</strong>
-          <span v-if="c.ativa" class="rotulo">Em uso</span>
+          <span v-if="c.ativa" class="rotulo">{{ t('Em uso') }}</span>
         </div>
         <div class="botoes">
-          <button v-if="!c.ativa" type="button" class="botao-2" :disabled="ocupado" @click="acao(() => ativarConta(c.id))">Usar esta</button>
+          <button v-if="!c.ativa" type="button" class="botao-2" :disabled="ocupado" @click="acao(() => ativarConta(c.id))">{{ t('Usar esta') }}</button>
           <button type="button" class="botao-2 perigo" :disabled="ocupado" @click="remover(c.id)" @blur="confirmando = null">
-            {{ confirmando === c.id ? 'Confirmar remoção' : 'Remover' }}
+            {{ confirmando === c.id ? t('Confirmar remoção') : t('Remover') }}
           </button>
         </div>
       </li>

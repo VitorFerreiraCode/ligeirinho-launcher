@@ -23,10 +23,10 @@ export interface Eu {
 }
 
 export const TIPOS: { tipo: TipoCosmetico; rotulo: string; singular: string }[] = [
-  { tipo: 'capa', rotulo: 'Capas', singular: 'Capa' },
-  { tipo: 'asas', rotulo: 'Asas', singular: 'Asas' },
-  { tipo: 'cabeca', rotulo: 'Cabeça', singular: 'Cabeça' },
-  { tipo: 'aura', rotulo: 'Auras', singular: 'Aura' },
+  { tipo: 'capa', rotulo: _t('Capas'), singular: _t('Capa') },
+  { tipo: 'asas', rotulo: _t('Asas'), singular: _t('Asas') },
+  { tipo: 'cabeca', rotulo: _t('Cabeça'), singular: _t('Cabeça') },
+  { tipo: 'aura', rotulo: _t('Auras'), singular: _t('Aura') },
 ]
 
 interface EstadoCosmeticos {

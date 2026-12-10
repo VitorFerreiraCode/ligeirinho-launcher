@@ -19,7 +19,7 @@ async function limparCache() {
   limpando.value = true
   try {
     const b = await invoke<number>('cache_limpar')
-    limpeza.value = b ? `${(b / 1024 / 1024).toFixed(1)} MB liberados.` : 'Nada para limpar: tudo no cache ainda é usado por alguma instância.'
+    limpeza.value = b ? t('{mb} MB liberados.', { mb: (b / 1024 / 1024).toFixed(1) }) : t('Nada para limpar: tudo no cache ainda é usado por alguma instância.')
   } catch (e) {
     limpeza.value = String(e)
   } finally {
@@ -30,11 +30,11 @@ const client = useClient()
 
 /** Estágio pela versão (decisão 0007 do client): 0.0.N pré-alpha, -alpha.N, -beta.N, -rc.N, sem sufixo estável. */
 function estagio(v: string): string {
-  if (v.startsWith('0.0.')) return 'pré-alpha'
+  if (v.startsWith('0.0.')) return t('pré-alpha')
   if (v.includes('-alpha')) return 'alpha'
   if (v.includes('-beta')) return 'beta'
   if (v.includes('-rc')) return 'release candidate'
-  return 'estável'
+  return t('estável')
 }
 
 const RESOLUCOES: [number, number][] = [[854, 480], [1280, 720], [1600, 900], [1920, 1080], [2560, 1440]]
@@ -86,12 +86,12 @@ watch(
   },
   { deep: true },
 )
-const gb = (mb: number) => `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
+const gb = (mb: number) => `${(mb / 1024).toLocaleString(localidade(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} GB`
 </script>
 
 <template>
-  <Cabecalho titulo="Configurações" sub="Valem para todas as instâncias. Salvas na hora." />
-  <p v-if="!noTauri()" class="apagado">Abra pelo app (pnpm app:dev) para mudar as configurações.</p>
+  <Cabecalho :titulo="t('Configurações')" :sub="t('Valem para todas as instâncias. Salvas na hora.')" />
+  <p v-if="!noTauri()" class="apagado">{{ t('Abra pelo app (pnpm app:dev) para mudar as configurações.') }}</p>
   <p v-if="erro" class="erro" role="alert">{{ erro }}</p>
 
   <!-- Fora do v-if: dá para trocar o idioma mesmo no navegador, sem o núcleo. -->
@@ -111,26 +111,26 @@ const gb = (mb: number) => `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
   <template v-if="cfg && tela">
     <section class="cartao secao">
       <div class="linha-titulo">
-        <h2 class="titulo">Jogo</h2>
-        <span v-if="salvo" class="salvo" aria-live="polite">Salvo</span>
+        <h2 class="titulo">{{ t('Jogo') }}</h2>
+        <span v-if="salvo" class="salvo" aria-live="polite">{{ t('Salvo') }}</span>
       </div>
 
       <div class="campo">
         <div class="rotulo-campo">
-          <span>Memória do jogo</span>
-          <small class="apagado">O PC tem {{ gb(tela.memoriaTotalMb) }}. No automático, a memória cresce com o número de mods.</small>
+          <span>{{ t('Memória do jogo') }}</span>
+          <small class="apagado">{{ t('O PC tem {total}. No automático, a memória cresce com o número de mods.', { total: gb(tela.memoriaTotalMb) }) }}</small>
         </div>
-        <label class="marcar"><input v-model="automatica" type="checkbox"> Automático</label>
+        <label class="marcar"><input v-model="automatica" type="checkbox"> {{ t('Automático') }}</label>
       </div>
       <div v-if="!automatica" class="deslizar">
-        <input v-model.number="cfg.memoriaMb" type="range" min="1024" :max="tetoMemoria" step="512" aria-label="Memória do jogo">
+        <input v-model.number="cfg.memoriaMb" type="range" min="1024" :max="tetoMemoria" step="512" :aria-label="t('Memória do jogo')">
         <strong>{{ gb(cfg.memoriaMb ?? 0) }}</strong>
       </div>
 
       <div class="campo">
         <div class="rotulo-campo">
-          <span>Resolução da janela</span>
-          <small class="apagado">Tamanho da janela quando o jogo abre.</small>
+          <span>{{ t('Resolução da janela') }}</span>
+          <small class="apagado">{{ t('Tamanho da janela quando o jogo abre.') }}</small>
         </div>
         <select v-model="resolucao" :disabled="cfg.telaCheia">
           <option v-for="[l, a] in RESOLUCOES" :key="`${l}x${a}`" :value="`${l}x${a}`">{{ l }} × {{ a }}</option>
@@ -138,112 +138,112 @@ const gb = (mb: number) => `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
         </select>
       </div>
       <div class="campo">
-        <div class="rotulo-campo"><span>Tela cheia</span><small class="apagado">Abre o jogo em tela cheia.</small></div>
-        <label class="marcar"><input v-model="cfg.telaCheia" type="checkbox"> Ligada</label>
+        <div class="rotulo-campo"><span>{{ t('Tela cheia') }}</span><small class="apagado">{{ t('Abre o jogo em tela cheia.') }}</small></div>
+        <label class="marcar"><input v-model="cfg.telaCheia" type="checkbox"> {{ t('Ligada') }}</label>
       </div>
 
       <div class="campo">
         <div class="rotulo-campo">
-          <span>Quando o jogo abrir</span>
-          <small class="apagado">O launcher volta sozinho quando o jogo fechar.</small>
+          <span>{{ t('Quando o jogo abrir') }}</span>
+          <small class="apagado">{{ t('O launcher volta sozinho quando o jogo fechar.') }}</small>
         </div>
         <select v-model="cfg.aoJogar">
-          <option value="manter">Deixar o launcher aberto</option>
-          <option value="minimizar">Minimizar o launcher</option>
-          <option value="esconder">Esconder o launcher</option>
+          <option value="manter">{{ t('Deixar o launcher aberto') }}</option>
+          <option value="minimizar">{{ t('Minimizar o launcher') }}</option>
+          <option value="esconder">{{ t('Esconder o launcher') }}</option>
         </select>
       </div>
 
       <div class="campo">
         <div class="rotulo-campo">
-          <span>Placa de vídeo dedicada</span>
-          <small class="apagado">Em notebooks com duas placas, abre o jogo na mais forte. Sem efeito com uma placa só.</small>
+          <span>{{ t('Placa de vídeo dedicada') }}</span>
+          <small class="apagado">{{ t('Em notebooks com duas placas, abre o jogo na mais forte. Sem efeito com uma placa só.') }}</small>
         </div>
-        <label class="marcar"><input v-model="cfg.gpuDedicada" type="checkbox"> Ligado</label>
+        <label class="marcar"><input v-model="cfg.gpuDedicada" type="checkbox"> {{ t('Ligado') }}</label>
       </div>
 
       <div class="campo">
         <div class="rotulo-campo">
-          <span>Fechar para a bandeja</span>
-          <small class="apagado">Fechar a janela deixa o Ligeirinho perto do relógio, com Jogar e Sair no menu. Desligado, fechar a janela fecha o launcher.</small>
+          <span>{{ t('Fechar para a bandeja') }}</span>
+          <small class="apagado">{{ t('Fechar a janela deixa o Ligeirinho perto do relógio, com Jogar e Sair no menu. Desligado, fechar a janela fecha o launcher.') }}</small>
         </div>
-        <label class="marcar"><input v-model="cfg.bandeja" type="checkbox"> Ligado</label>
+        <label class="marcar"><input v-model="cfg.bandeja" type="checkbox"> {{ t('Ligado') }}</label>
       </div>
 
       <div class="campo">
         <div class="rotulo-campo">
-          <span>Backup automático dos mundos</span>
-          <small class="apagado">Antes de abrir o jogo, guarda os mundos que mudaram (um por dia, ficam os 10 últimos). Veja em Mundos.</small>
+          <span>{{ t('Backup automático dos mundos') }}</span>
+          <small class="apagado">{{ t('Antes de abrir o jogo, guarda os mundos que mudaram (um por dia, ficam os 10 últimos). Veja em Mundos.') }}</small>
         </div>
-        <label class="marcar"><input v-model="cfg.backupAutomatico" type="checkbox"> Ligado</label>
+        <label class="marcar"><input v-model="cfg.backupAutomatico" type="checkbox"> {{ t('Ligado') }}</label>
       </div>
 
       <details class="avancado">
-        <summary>Avançado</summary>
+        <summary>{{ t('Avançado') }}</summary>
         <label class="rotulo-campo" for="jvm">
-          <span>Argumentos do Java</span>
-          <small class="apagado">Separados por espaço, por exemplo <code>-XX:+UseG1GC</code>. Memória (-Xmx/-Xms), classpath e agentes são ignorados.</small>
+          <span>{{ t('Argumentos do Java') }}</span>
+          <small class="apagado">{{ t('Separados por espaço, por exemplo') }} <code>-XX:+UseG1GC</code>. {{ t('Memória (-Xmx/-Xms), classpath e agentes são ignorados.') }}</small>
         </label>
         <input id="jvm" v-model="cfg.jvmExtra" type="text" class="texto" spellcheck="false" placeholder="-XX:+UseG1GC">
       </details>
     </section>
 
     <section class="cartao secao">
-      <h2 class="titulo">Discord e amigos</h2>
+      <h2 class="titulo">{{ t('Discord e amigos') }}</h2>
       <div class="campo">
         <div class="rotulo-campo">
-          <span>Mostrar no Discord</span>
-          <small class="apagado">O seu perfil no Discord mostra que você está no Ligeirinho, a instância e há quanto tempo. Só funciona com o Discord aberto.</small>
+          <span>{{ t('Mostrar no Discord') }}</span>
+          <small class="apagado">{{ t('O seu perfil no Discord mostra que você está no Ligeirinho, a instância e há quanto tempo. Só funciona com o Discord aberto.') }}</small>
         </div>
-        <label class="marcar"><input v-model="cfg.discord" type="checkbox"> Ligado</label>
+        <label class="marcar"><input v-model="cfg.discord" type="checkbox"> {{ t('Ligado') }}</label>
       </div>
       <div class="campo">
         <div class="rotulo-campo">
-          <span>Mostrar o servidor</span>
-          <small class="apagado">Mostra o endereço do servidor em que você está no Discord e para os seus amigos. Desligado, aparece só "Jogando".</small>
+          <span>{{ t('Mostrar o servidor') }}</span>
+          <small class="apagado">{{ t('Mostra o endereço do servidor em que você está no Discord e para os seus amigos. Desligado, aparece só "Jogando".') }}</small>
         </div>
-        <label class="marcar"><input v-model="cfg.mostrarServidor" type="checkbox"> Ligado</label>
+        <label class="marcar"><input v-model="cfg.mostrarServidor" type="checkbox"> {{ t('Ligado') }}</label>
       </div>
     </section>
 
     <section class="cartao secao">
-      <h2 class="titulo">Privacidade</h2>
-      <p class="apagado">O que sai do seu PC, relatórios de crash, amigos online e os seus dados na nuvem (LGPD).</p>
-      <NuxtLink to="/privacidade">Abrir Privacidade</NuxtLink>
+      <h2 class="titulo">{{ t('Privacidade') }}</h2>
+      <p class="apagado">{{ t('O que sai do seu PC, relatórios de crash, amigos online e os seus dados na nuvem (LGPD).') }}</p>
+      <NuxtLink to="/privacidade">{{ t('Abrir Privacidade') }}</NuxtLink>
     </section>
 
     <section class="cartao secao">
       <h2 class="titulo">Downloads</h2>
       <div class="campo">
         <div class="rotulo-campo">
-          <span>Cache compartilhado</span>
-          <small class="apagado">Um mod baixado para uma instância é reaproveitado pelas outras, sem baixar de novo nem ocupar espaço. Downloads que caem continuam de onde pararam.</small>
+          <span>{{ t('Cache compartilhado') }}</span>
+          <small class="apagado">{{ t('Um mod baixado para uma instância é reaproveitado pelas outras, sem baixar de novo nem ocupar espaço. Downloads que caem continuam de onde pararam.') }}</small>
         </div>
-        <button type="button" class="botao-2" :disabled="limpando" @click="limparCache">{{ limpando ? 'Limpando…' : 'Limpar o que não é usado' }}</button>
+        <button type="button" class="botao-2" :disabled="limpando" @click="limparCache">{{ limpando ? t('Limpando…') : t('Limpar o que não é usado') }}</button>
       </div>
       <p v-if="limpeza" class="apagado" role="status">{{ limpeza }}</p>
     </section>
 
     <section class="cartao secao">
       <h2 class="titulo">Ligeirinho Client</h2>
-      <p class="apagado">O client da instância PvP clássico é baixado e atualizado sozinho, e é obrigatório nela. Os arquivos são conferidos antes de entrar.</p>
+      <p class="apagado">{{ t('O client da instância PvP clássico é baixado e atualizado sozinho, e é obrigatório nela. Os arquivos são conferidos antes de entrar.') }}</p>
       <div class="campo">
         <span>{{ textoClient(client) }}</span>
-        <button type="button" class="botao-2" :disabled="client?.fase === 'baixando' || client?.fase === 'verificando'" @click="verificarClient()">Procurar atualização</button>
+        <button type="button" class="botao-2" :disabled="client?.fase === 'baixando' || client?.fase === 'verificando'" @click="verificarClient()">{{ t('Procurar atualização') }}</button>
       </div>
     </section>
   </template>
 
   <section class="cartao secao">
-    <h2 class="titulo">Sobre</h2>
+    <h2 class="titulo">{{ t('Sobre') }}</h2>
     <dl v-if="info">
-      <dt>Versão</dt><dd>{{ info.versao }} ({{ estagio(info.versao) }})</dd>
-      <dt>Sistema</dt><dd>{{ info.sistema }}</dd>
-      <dt>Memória do PC</dt><dd>{{ (info.memoriaTotalMb / 1024).toFixed(1) }} GB</dd>
-      <dt>Pasta de dados</dt><dd><code>{{ info.pastaDados }}</code></dd>
+      <dt>{{ t('Versão') }}</dt><dd>{{ info.versao }} ({{ estagio(info.versao) }})</dd>
+      <dt>{{ t('Sistema') }}</dt><dd>{{ info.sistema }}</dd>
+      <dt>{{ t('Memória do PC') }}</dt><dd>{{ (info.memoriaTotalMb / 1024).toFixed(1) }} GB</dd>
+      <dt>{{ t('Pasta de dados') }}</dt><dd><code>{{ info.pastaDados }}</code></dd>
     </dl>
-    <p>Software livre sob a licença GPL-3.0 · <a href="https://github.com/VitorFerreiraCode/ligeirinho-launcher" target="_blank" rel="noopener">código-fonte no GitHub</a></p>
-    <p class="apagado aviso">NÃO É UM PRODUTO OFICIAL DO MINECRAFT. NÃO É APROVADO PELA MOJANG OU PELA MICROSOFT NEM ASSOCIADO A ELAS.</p>
+    <p>{{ t('Software livre sob a licença GPL-3.0') }} · <a href="https://github.com/VitorFerreiraCode/ligeirinho-launcher" target="_blank" rel="noopener">{{ t('código-fonte no GitHub') }}</a></p>
+    <p class="apagado aviso">{{ t('NÃO É UM PRODUTO OFICIAL DO MINECRAFT. NÃO É APROVADO PELA MOJANG OU PELA MICROSOFT NEM ASSOCIADO A ELAS.') }}</p>
   </section>
 </template>
 

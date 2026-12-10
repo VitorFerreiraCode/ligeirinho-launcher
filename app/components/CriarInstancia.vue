@@ -23,7 +23,7 @@ async function carregarVersoes() {
     lista.value = await versoes(loader.value)
     versao.value = lista.value[0] ?? ''
   } catch (e) {
-    erro.value = `Não deu para buscar as versões: ${e}`
+    erro.value = t('Não deu para buscar as versões: {erro}', { erro: String(e) })
     lista.value = []
   } finally {
     carregando.value = false
@@ -65,10 +65,10 @@ async function confirmar() {
 </script>
 
 <template>
-  <Modal :aberto="aberto" titulo="Criar instância" largo @fechar="emit('fechar')">
+  <Modal :aberto="aberto" :titulo="t('Criar instância')" largo @fechar="emit('fechar')">
     <form class="form" @submit.prevent="confirmar()">
-      <label class="campo">Nome
-        <input v-model="nome" type="text" maxlength="40" required placeholder="Ex.: Survival da galera" autofocus>
+      <label class="campo">{{ t('Nome') }}
+        <input v-model="nome" type="text" maxlength="40" required :placeholder="t('Ex.: Survival da galera')" autofocus>
       </label>
       <fieldset class="campo">
         <legend>Loader</legend>
@@ -78,24 +78,24 @@ async function confirmar() {
             <span class="forte">{{ l.rotulo }}</span>
           </label>
         </div>
-        <span class="apagado dica">{{ LOADERS.find((l) => l.id === loader)?.dica }}</span>
+        <span class="apagado dica">{{ t(LOADERS.find((l) => l.id === loader)?.dica ?? '') }}</span>
       </fieldset>
-      <label class="campo">Versão do jogo
+      <label class="campo">{{ t('Versão do jogo') }}
         <select v-model="versao" :disabled="carregando || !lista.length">
-          <option v-if="carregando" value="">Carregando…</option>
+          <option v-if="carregando" value="">{{ t('Carregando…') }}</option>
           <option v-for="v in lista" :key="v" :value="v">{{ v }}</option>
         </select>
       </label>
       <fieldset class="campo">
-        <legend>Ícone</legend>
+        <legend>{{ t('Ícone') }}</legend>
         <SeletorIcone v-model:icone="icone" v-model:dados="iconeDados" />
       </fieldset>
       <p v-if="erro" class="erro" role="alert">{{ erro }}</p>
       <button type="submit" hidden />
     </form>
     <template #botoes>
-      <button type="button" class="botao-2" @click="emit('fechar')">Cancelar</button>
-      <button type="button" class="botao" :disabled="salvando || !nome.trim() || !versao" @click="confirmar()">{{ salvando ? 'Criando…' : 'Criar' }}</button>
+      <button type="button" class="botao-2" @click="emit('fechar')">{{ t('Cancelar') }}</button>
+      <button type="button" class="botao" :disabled="salvando || !nome.trim() || !versao" @click="confirmar()">{{ salvando ? t('Criando…') : t('Criar') }}</button>
     </template>
   </Modal>
 </template>
