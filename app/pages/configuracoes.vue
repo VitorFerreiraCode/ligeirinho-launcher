@@ -3,6 +3,9 @@ import { invoke } from '@tauri-apps/api/core'
 import { infoApp, noTauri, type InfoApp } from '~/composables/useNucleo'
 import { textoClient, useClient, verificarClient } from '~/composables/useClient'
 import type { Config, ConfigTela } from '~/composables/useConfig'
+import type { Idioma } from '~/composables/useIdioma'
+
+const idioma = useIdioma()
 
 
 const info = ref<InfoApp | null>(null)
@@ -90,6 +93,20 @@ const gb = (mb: number) => `${(mb / 1024).toFixed(1).replace('.', ',')} GB`
   <Cabecalho titulo="Configurações" sub="Valem para todas as instâncias. Salvas na hora." />
   <p v-if="!noTauri()" class="apagado">Abra pelo app (pnpm app:dev) para mudar as configurações.</p>
   <p v-if="erro" class="erro" role="alert">{{ erro }}</p>
+
+  <!-- Fora do v-if: dá para trocar o idioma mesmo no navegador, sem o núcleo. -->
+  <section class="cartao secao">
+    <div class="campo">
+      <div class="rotulo-campo">
+        <span>Idioma · Language</span>
+        <small class="apagado">{{ t('O launcher inteiro muda na hora. O jogo segue o idioma escolhido dentro dele.') }}</small>
+      </div>
+      <select :value="idioma" aria-label="Idioma · Language" @change="trocarIdioma(($event.target as HTMLSelectElement).value as Idioma)">
+        <option value="pt">Português (Brasil)</option>
+        <option value="en">English</option>
+      </select>
+    </div>
+  </section>
 
   <template v-if="cfg && tela">
     <section class="cartao secao">
