@@ -92,3 +92,9 @@ Escolhas do Vitor: a nuvem vai para o Railway (troca o Cloudflare da decisão 00
 - **Amigos:** rotas na API do Railway (`client/api`, contrato em `client/docs/api.md`, "Amigos e presença"), com o mesmo login do desafio da Mojang que os cosméticos usam (`Cosmeticos::chamar`). Pedido pelo nick de quem já entrou no Ligeirinho; aceitar, recusar, remover. Tela **Amigos** e painel "Amigos online" no Início (atualiza a cada 30 s). Sem avatar de serviço de terceiros: a inicial do nick.
 - **Presença:** a cada 5 s o launcher junta "no launcher" ou "jogando <instância>" com `<instância>/ligeirinho/estado.json` do mod (menu, um jogador ou servidor). Vai para os amigos (`PUT /v1/eu/presenca` a cada 30 s ou quando muda; offline depois de 90 s sem sinal) e para o Discord.
 - **Discord Rich Presence:** crate `discord-rich-presence` (MIT), IPC local numa thread própria, reconecta a cada 20 s se o Discord não estiver aberto. Id do aplicativo em `LIGEIRINHO_DISCORD_ID` (compilação; sem ele fica desligado), imagem `logo` cadastrada no portal do Discord, botão "Baixar o Ligeirinho" (`LIGEIRINHO_SITE_URL`). Opções em Configurações: mostrar no Discord e mostrar o servidor (vale também para os amigos).
+
+## 0022 — Versão por etapa e launcher completo, parte 1 (10/12/2026)
+- **Versões:** cada etapa concluída sobe a versão do projeto que mudou (`0.0.N` no pré-alpha). Lista em `docs/etapas.md`.
+- **Offline permitido (0.0.3):** ver decisão 0015.
+- **Continuar jogando (0.0.5):** `instancias::registrar_inicio`/`registrar_tempo` gravam `jogado-ligeirinho.json` na pasta da instância (última vez e tempo total). O Início mostra as 4 jogadas por último, já com a mais recente escolhida, e "há 2 h · 1 h 15 min"; o resto fica em Instâncias. A cópia de uma instância começa sem histórico.
+- **Ctrl+K (0.0.5):** paleta com jogar qualquer instância, ir para qualquer tela, fechar o jogo e buscar no Modrinth (`/conteudo?busca=`). Também abre pelo botão "Ir para…" do menu.

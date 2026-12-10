@@ -18,6 +18,40 @@ export interface Instancia {
   /** `bloco:<id>` (lib/blocos.ts) ou `imagem` (então `iconeDados` traz o PNG em data URL). */
   icone: string
   iconeDados?: string | null
+  /** Última vez que o jogo abriu (ISO), para o "continuar jogando". */
+  ultimoJogo?: string | null
+  tempoJogadoS?: number
+}
+
+/** Mais recentes primeiro; as nunca jogadas mantêm a ordem (prontas primeiro). */
+export function porUltimoJogo(lista: Instancia[]): Instancia[] {
+  return lista
+    .map((i, n) => ({ i, n }))
+    .sort((a, b) => (b.i.ultimoJogo ?? '').localeCompare(a.i.ultimoJogo ?? '') || a.n - b.n)
+    .map(({ i }) => i)
+}
+
+/** "agora há pouco", "há 3 h", "ontem", "há 5 dias". */
+export function haQuanto(iso: string | null | undefined, agora = Date.now()): string {
+  if (!iso) return ''
+  const min = Math.max(0, Math.round((agora - Date.parse(iso)) / 60000))
+  if (min < 5) return 'agora há pouco'
+  if (min < 60) return `há ${min} min`
+  const h = Math.round(min / 60)
+  if (h < 24) return `há ${h} h`
+  const d = Math.round(h / 24)
+  if (d === 1) return 'ontem'
+  if (d < 30) return `há ${d} dias`
+  const m = Math.round(d / 30)
+  return m === 1 ? 'há 1 mês' : `há ${m} meses`
+}
+
+/** 4500 → "1 h 15 min". */
+export function tempoJogado(s: number | undefined): string {
+  if (!s || s < 60) return ''
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  return h ? (m ? `${h} h ${m} min` : `${h} h`) : `${m} min`
 }
 
 export const LOADERS: { id: Loader; rotulo: string; dica: string }[] = [

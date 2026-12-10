@@ -352,6 +352,11 @@ async fn rodar(
     )
     .map_err(|e| e.to_string())?;
     let _ = app.emit("jogo-estado", EstadoJogo::Rodando);
+    // "Continuar jogando": a instância aberta por último vem primeiro no Início.
+    let aberto_em = std::time::Instant::now();
+    if let Err(e) = instancias::registrar_inicio(&pastas, pasta) {
+        eprintln!("[instâncias] não gravou o último jogo: {e}");
+    }
     let nome = instancias::achar(&pastas, pasta).map(|i| i.nome).unwrap_or_else(|| pasta.to_string());
     *jogo.atual.lock().unwrap() = Some((nome, pasta.to_string(), chrono_ms()));
     let janela = app.get_webview_window("main");
@@ -369,6 +374,9 @@ async fn rodar(
             Ok(None)
         }
     };
+    if let Err(e) = instancias::registrar_tempo(&pastas, pasta, aberto_em.elapsed().as_secs()) {
+        eprintln!("[instâncias] não gravou o tempo jogado: {e}");
+    }
     // O jogo fechou: o launcher volta para a frente.
     if let Some(j) = &janela
         && cfg.ao_jogar != "manter"

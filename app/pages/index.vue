@@ -2,17 +2,44 @@
 import { carregarAmigos, textoAmigo, useAmigos } from '~/composables/useAmigos'
 import { fecharJogo, jogar, porcentagem, textoEtapa, useJogo } from '~/composables/useJogo'
 import { noTauri } from '~/composables/useNucleo'
-import { carregarInstancias, rotuloLoader, useInstancias } from '~/composables/useInstancias'
+import { carregarInstancias, haQuanto, porUltimoJogo, rotuloLoader, tempoJogado, useInstancias } from '~/composables/useInstancias'
 import { textoClient, useClient, verificarClient } from '~/composables/useClient'
 
 const client = useClient()
 const ehPvp = computed(() => escolhida.value === 'pvp-classico')
 
 const lista = useInstancias()
-const instancias = computed(() => lista.value.map((i) => ({ id: i.id, versao: i.versao, loader: rotuloLoader(i.loader), desc: i.nome, icone: i.icone, dados: i.iconeDados })))
+/** Cartões no Início: as jogadas por último primeiro ("continuar jogando"); o resto fica em Instâncias. */
+const MAX_CARTOES = 4
+const ordenadas = computed(() => porUltimoJogo(lista.value))
+const instancias = computed(() =>
+  ordenadas.value.slice(0, MAX_CARTOES).map((i) => ({
+    id: i.id,
+    versao: i.versao,
+    loader: rotuloLoader(i.loader),
+    desc: i.nome,
+    icone: i.icone,
+    dados: i.iconeDados,
+    quando: i.ultimoJogo ? [haQuanto(i.ultimoJogo), tempoJogado(i.tempoJogadoS)].filter(Boolean).join(' · ') : '',
+  })),
+)
+const escondidas = computed(() => Math.max(0, lista.value.length - MAX_CARTOES))
 const jogo = useJogo()
-const escolhida = ref(jogo.value.instancia ?? 'pvp-classico')
+const escolhida = ref(jogo.value.instancia ?? ordenadas.value[0]?.id ?? 'pvp-classico')
+// Ao carregar a lista, cai na última jogada (se ninguém escolheu nada nem o jogo está aberto).
+let tocou = false
+watch(ordenadas, (o) => {
+  if (!tocou && !jogo.value.instancia && o[0]) escolhida.value = o[0].id
+})
+function escolher(id: string) {
+  tocou = true
+  escolhida.value = id
+}
 const atual = computed(() => instancias.value.find((i) => i.id === escolhida.value) ?? instancias.value[0]!)
+const tituloDestaque = computed(() => {
+  if (jogo.value.fase === 'rodando') return 'Bom jogo!'
+  return lista.value.some((i) => i.ultimoJogo) ? 'Continuar jogando' : 'Pronto para jogar'
+})
 const ocupado = computed(() => jogo.value.fase === 'preparando' || jogo.value.fase === 'rodando')
 const pct = computed(() => porcentagem(jogo.value))
 const noApp = ref(false)
@@ -41,21 +68,23 @@ onMounted(() => void carregarAmigos())
   <section class="cartao destaque">
     <img class="gato" src="/mascote.svg" alt="" width="260" height="280">
     <div class="topo">
-      <h2 class="titulo">{{ jogo.fase === 'rodando' ? 'Bom jogo!' : 'Pronto para jogar' }}</h2>
+      <h2 class="titulo">{{ tituloDestaque }}</h2>
       <p class="apagado">Escolha a instância. O Ligeirinho instala o jogo, o loader e o Java sozinho.</p>
     </div>
     <div class="versoes" role="radiogroup" aria-label="Versão do jogo">
       <button
         v-for="i in instancias" :key="i.id" type="button" role="radio" :aria-checked="escolhida === i.id"
-        class="versao" :class="{ ativa: escolhida === i.id }" :disabled="ocupado" @click="escolhida = i.id"
+        class="versao" :class="{ ativa: escolhida === i.id }" :disabled="ocupado" @click="escolher(i.id)"
       >
         <IconeInstancia :icone="i.icone" :dados="i.dados" :tamanho="44" />
         <span class="textos">
           <span class="titulo numero">{{ i.versao }}</span>
           <span class="loader">{{ i.loader }}</span>
           <span class="apagado desc">{{ i.desc }}</span>
+          <span v-if="i.quando" class="apagado quando">{{ i.quando }}</span>
         </span>
       </button>
+      <NuxtLink v-if="escondidas" to="/instancias" class="mais">+{{ escondidas }} {{ escondidas === 1 ? 'instância' : 'instâncias' }}</NuxtLink>
     </div>
     <div class="jogar">
       <button v-if="jogo.fase !== 'rodando'" type="button" class="botao grande" :disabled="ocupado || !noApp" @click="jogar(escolhida)">
@@ -119,6 +148,8 @@ onMounted(() => void carregarAmigos())
 .numero { font-size: 30px; line-height: 1; }
 .loader { font-weight: 600; font-size: 14px; }
 .desc { font-size: 13px; }
+.quando { font-size: 12px; }
+.mais { align-self: center; color: var(--lilas-claro); font-size: 14px; }
 .jogar { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
 .grande { min-height: 64px; min-width: 240px; padding: 0 56px; font-size: 30px; font-weight: 900; letter-spacing: 1px; transform: skewX(-14deg); }
 .barra { height: 6px; background: #221d2e; margin-top: -12px; }

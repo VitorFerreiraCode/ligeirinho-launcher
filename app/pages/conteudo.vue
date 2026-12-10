@@ -19,7 +19,9 @@ const escolhida = ref<string | null>(typeof rota.query.instancia === 'string' ? 
 const instancia = computed(() => escolhida.value ?? '')
 const escolhendo = computed(() => !escolhida.value && aba.value !== 'modpack')
 const modo = ref<'explorar' | 'instalados'>('explorar')
-const termo = ref('')
+// A paleta (Ctrl+K) chega aqui com ?busca=<termo>.
+const termo = ref(typeof rota.query.busca === 'string' ? rota.query.busca : '')
+watch(() => rota.query.busca, (b) => { if (typeof b === 'string') termo.value = b })
 const ordem = ref<Ordem>('relevance')
 
 const atual = computed(() => {

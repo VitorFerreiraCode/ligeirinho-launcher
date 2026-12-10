@@ -5,6 +5,7 @@
       <AvisoAtualizacao />
       <NuxtPage />
     </main>
+    <Paleta />
   </div>
 </template>
 

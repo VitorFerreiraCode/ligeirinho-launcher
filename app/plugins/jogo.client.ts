@@ -2,6 +2,7 @@
 import { listen } from '@tauri-apps/api/event'
 import { LIMITE_LOG, useJogo, type EtapaPreparo } from '~/composables/useJogo'
 import { noTauri } from '~/composables/useNucleo'
+import { carregarInstancias } from '~/composables/useInstancias'
 
 type EventoEstado = { fase: 'preparando' | 'rodando' } | { fase: 'fechado'; codigo: number | null } | { fase: 'falhou'; mensagem: string }
 
@@ -32,7 +33,10 @@ export default defineNuxtPlugin(async () => {
 
   await listen<EventoEstado>('jogo-estado', ({ payload }) => {
     if (payload.fase === 'preparando') jogo.value.fase = 'preparando'
-    else if (payload.fase === 'rodando') jogo.value.fase = 'rodando'
+    else if (payload.fase === 'rodando') {
+      jogo.value.fase = 'rodando'
+      void carregarInstancias().catch(() => {})
+    }
     else if (payload.fase === 'falhou') {
       jogo.value.fase = 'falhou'
       jogo.value.mensagem = payload.mensagem
@@ -40,6 +44,8 @@ export default defineNuxtPlugin(async () => {
       jogo.value.fase = 'parado'
       jogo.value.etapa = null
       jogo.value.mensagem = payload.codigo && payload.codigo !== 0 ? `O jogo fechou com o código ${payload.codigo}. Veja o log abaixo.` : ''
+      // Atualiza "jogado há…" e o tempo total.
+      void carregarInstancias().catch(() => {})
     }
   })
 })

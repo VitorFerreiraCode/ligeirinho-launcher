@@ -14,6 +14,49 @@ const ARQUIVO: &str = "instancia-ligeirinho.json";
 /// Ícone escolhido (`bloco:<nome>` ou `imagem`), igual para prontas e criadas.
 const ARQUIVO_ICONE: &str = "icone-ligeirinho.txt";
 const IMAGEM_ICONE: &str = "icone.png";
+/// Última vez e tempo total jogado. Fica fora do `instancia-ligeirinho.json`, como o ícone.
+const ARQUIVO_JOGADO: &str = "jogado-ligeirinho.json";
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Jogado {
+    ultimo: Option<String>,
+    #[serde(default)]
+    total_s: u64,
+}
+
+fn ler_jogado(pasta: &Path) -> Jogado {
+    std::fs::read(pasta.join(ARQUIVO_JOGADO)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn gravar_jogado(pasta: &Path, j: &Jogado) -> Resultado<()> {
+    std::fs::create_dir_all(pasta).map_err(|e| Erro::io(pasta, e))?;
+    let destino = pasta.join(ARQUIVO_JOGADO);
+    let temporario = destino.with_extension("json.tmp");
+    std::fs::write(&temporario, serde_json::to_vec(j).expect("serializa")).map_err(|e| Erro::io(&temporario, e))?;
+    std::fs::rename(&temporario, &destino).map_err(|e| Erro::io(&destino, e))
+}
+
+/// O jogo abriu agora: vira a primeira do "continuar jogando".
+pub fn registrar_inicio(p: &Pastas, id: &str) -> Resultado<()> {
+    if !id_seguro(id) {
+        return Err(Erro::Validacao("instância inválida".into()));
+    }
+    let pasta = p.instancia(id);
+    let mut j = ler_jogado(&pasta);
+    j.ultimo = Some(chrono::Utc::now().to_rfc3339());
+    gravar_jogado(&pasta, &j)
+}
+
+/// O jogo fechou depois de `segundos` aberto.
+pub fn registrar_tempo(p: &Pastas, id: &str, segundos: u64) -> Resultado<()> {
+    if !id_seguro(id) {
+        return Err(Erro::Validacao("instância inválida".into()));
+    }
+    let pasta = p.instancia(id);
+    let mut j = ler_jogado(&pasta);
+    j.total_s = j.total_s.saturating_add(segundos);
+    gravar_jogado(&pasta, &j)
+}
 /// Imagem enviada pelo jogador: PNG pequeno (a tela já reduz para 128×128).
 const MAX_IMAGEM: usize = 512 * 1024;
 
@@ -52,6 +95,12 @@ pub struct Instancia {
     /// A imagem enviada, como data URL, quando `icone == "imagem"`.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub icone_dados: Option<String>,
+    /// Quando foi aberta pela última vez (RFC 3339), de `jogado.json`. Ordena o "continuar jogando".
+    #[serde(default, skip_deserializing)]
+    pub ultimo_jogo: Option<String>,
+    /// Tempo total com o jogo aberto, em segundos.
+    #[serde(default, skip_deserializing)]
+    pub tempo_jogado_s: u64,
 }
 
 fn fixas() -> [Instancia; 2] {
@@ -66,6 +115,8 @@ fn fixas() -> [Instancia; 2] {
         modpack: None,
         icone: icone.into(),
         icone_dados: None,
+        ultimo_jogo: None,
+        tempo_jogado_s: 0,
     };
     [
         f("pvp-classico", "PvP clássico", "1.8.9", "forge", "Ligeirinho Client com seus mods Forge de PvP.", "bloco:obsidiana"),
@@ -87,6 +138,9 @@ const BLOCOS_PADRAO: [&str; 8] = ["grama", "pedra", "madeira", "areia", "diamant
 
 fn com_icone(p: &Pastas, mut i: Instancia) -> Instancia {
     let pasta = p.instancia(&i.id);
+    let jogado = ler_jogado(&pasta);
+    i.ultimo_jogo = jogado.ultimo;
+    i.tempo_jogado_s = jogado.total_s;
     match std::fs::read_to_string(pasta.join(ARQUIVO_ICONE)).map(|t| t.trim().to_string()) {
         Ok(t) if t == "imagem" => match std::fs::read(pasta.join(IMAGEM_ICONE)) {
             Ok(png) => {
@@ -226,6 +280,8 @@ pub fn criar(p: &Pastas, nome: &str, versao: &str, loader: &str, modpack: Option
         modpack,
         icone: String::new(),
         icone_dados: None,
+        ultimo_jogo: None,
+        tempo_jogado_s: 0,
     };
     gravar(p, &i)?;
     Ok(i)
@@ -289,8 +345,10 @@ pub fn duplicar(p: &Pastas, id: &str) -> Resultado<Instancia> {
         gravar(p, &nova)?;
         // O mod do Ligeirinho é instalado pelo launcher só na instância pronta.
         let _ = std::fs::remove_file(para.join("mods").join("ligeirinho.jar"));
+        // A cópia começa sem histórico de jogo.
+        let _ = std::fs::remove_file(para.join(ARQUIVO_JOGADO));
     }
-    Ok(nova)
+    Ok(achar(p, &nova.id).unwrap_or(nova))
 }
 
 // --- Versões disponíveis ------------------------------------------------------
@@ -320,6 +378,25 @@ pub async fn versoes(http: &reqwest::Client, loader: &str) -> Resultado<Vec<Stri
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn guarda_ultimo_jogo_e_tempo() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Pastas::em(dir.path());
+        assert!(achar(&p, "pvp-classico").unwrap().ultimo_jogo.is_none());
+        registrar_inicio(&p, "pvp-classico").unwrap();
+        registrar_tempo(&p, "pvp-classico", 90).unwrap();
+        registrar_tempo(&p, "pvp-classico", 30).unwrap();
+        let i = achar(&p, "pvp-classico").unwrap();
+        assert!(i.ultimo_jogo.is_some());
+        assert_eq!(i.tempo_jogado_s, 120);
+        assert!(registrar_inicio(&p, "../fora").is_err());
+
+        let minha = criar(&p, "Minha", "26.3", "fabric", None).unwrap();
+        registrar_inicio(&p, &minha.id).unwrap();
+        let copia = duplicar(&p, &minha.id).unwrap();
+        assert!(copia.ultimo_jogo.is_none());
+    }
 
     #[test]
     fn cria_renomeia_duplica_e_remove() {

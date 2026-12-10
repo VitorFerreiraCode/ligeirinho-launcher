@@ -9,7 +9,7 @@ Etapas que dependem de contas e segredos (Railway, client ID do Azure, id do Dis
 | E0 | versão por etapa, estágio ao lado da versão em Configurações | — | 0.0.2 | ✅ 10/12 |
 | E1 | offline permitido estilo Prism | 1.5 | 0.0.3 | ✅ 10/12 |
 | E2 | asas articuladas na prévia do boneco | 2 | 0.0.4 | ✅ 10/12 |
-| E3 | continuar jogando e Ctrl+K | 4 | 0.0.5 | |
+| E3 | continuar jogando e Ctrl+K | 4 | 0.0.5 | ✅ 10/12 |
 | E4 | bandeja e atalhos | 4 | 0.0.6 | |
 | E5 | primeira execução guiada | 4 | 0.0.7 | |
 | E6 | visualizador de logs, verificar e reparar | 4 | 0.0.8 | |

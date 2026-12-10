@@ -11,6 +11,7 @@ const rodape = [
   { para: '/contas', rotulo: 'Contas', icone: 'contas' },
   { para: '/configuracoes', rotulo: 'Configurações', icone: 'configuracoes' },
 ] as const
+const paleta = usePaleta()
 </script>
 
 <template>
@@ -19,6 +20,9 @@ const rodape = [
       <img src="/mascote-cabeca.svg" alt="" width="36" height="41">
       <span class="titulo">LIGEIRINHO</span>
     </NuxtLink>
+    <button type="button" class="buscar" title="Paleta de comandos" @click="paleta = true">
+      <span>Ir para…</span><kbd>Ctrl K</kbd>
+    </button>
     <NuxtLink v-for="i in principais" :key="i.para" :to="i.para" class="item" exact-active-class="ativo">
       <Icone :nome="i.icone" />{{ i.rotulo }}
     </NuxtLink>
@@ -37,4 +41,7 @@ const rodape = [
 .item:hover { color: var(--texto); background: #17131f; }
 .item.ativo { color: var(--texto); background: var(--superficie-2); border-left: 3px solid var(--roxo); padding-left: 12px; font-weight: 600; }
 .espaco { flex: 1; }
+.buscar { display: flex; justify-content: space-between; align-items: center; margin: 0 0 12px; padding: 8px 12px; background: var(--superficie); border: 1px solid var(--borda); color: var(--apagado); font: inherit; font-size: 14px; cursor: pointer; }
+.buscar:hover { color: var(--texto); border-color: var(--borda-forte); }
+.buscar kbd { font: inherit; font-size: 11px; padding: 1px 6px; border: 1px solid var(--borda-forte); }
 </style>
