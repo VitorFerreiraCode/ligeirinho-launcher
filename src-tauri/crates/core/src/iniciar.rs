@@ -127,6 +127,55 @@ pub async fn preparar(http: &reqwest::Client, pastas: &Pastas, id: &str, ao_avan
     Ok(Preparada { versao, java, classpath, natives, assets_virtuais, log_config })
 }
 
+/// O que o "verificar e reparar" encontrou.
+#[derive(Debug, Default, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Reparo {
+    /// Assets com conteúdo errado, apagados e baixados de novo.
+    pub assets_ruins: usize,
+    /// Arquivos baixados de novo no preparo (bibliotecas, jar, assets e Java).
+    pub baixados: usize,
+}
+
+/// Confere tudo de uma versão já instalada e baixa de novo o que estiver estragado:
+/// natives refeitos, assets e Java conferidos por SHA-1 (o preparo normal só olha o tamanho),
+/// bibliotecas e jar já são conferidos a cada início.
+pub async fn reparar(http: &reqwest::Client, pastas: &Pastas, id: &str, ao_avancar: AoAvancar) -> Resultado<Reparo> {
+    ao_avancar(Etapa::Versao);
+    let versao = carregar_versao(http, pastas, id).await?;
+    let mut r = Reparo::default();
+    let natives = pastas.natives(id);
+    if natives.exists() {
+        std::fs::remove_dir_all(&natives).map_err(|e| Erro::io(&natives, e))?;
+    }
+    if let Some(idx) = &versao.asset_index {
+        let (p, i) = (pastas.clone(), idx.id.clone());
+        r.assets_ruins = tokio::task::spawn_blocking(move || crate::assets::conferir(&p, &i)).await.map_err(|e| Erro::Validacao(e.to_string()))??;
+    }
+    let componente = versao.java_version.as_ref().map(|j| j.component.as_str()).unwrap_or(java::COMPONENTE_LEGADO);
+    java::forcar_conferencia(pastas, componente);
+    // Conta o que o preparo baixou de verdade (o total de cada lote é só o que faltava).
+    let baixados = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let conta = baixados.clone();
+    let repassar = ao_avancar.clone();
+    preparar(
+        http,
+        pastas,
+        id,
+        Arc::new(move |e| {
+            if let Etapa::Bibliotecas(p) | Etapa::Assets(p) | Etapa::Java(p) = &e
+                && p.feitos == 0
+            {
+                conta.fetch_add(p.total, std::sync::atomic::Ordering::Relaxed);
+            }
+            repassar(e)
+        }),
+    )
+    .await?;
+    r.baixados = baixados.load(std::sync::atomic::Ordering::Relaxed);
+    Ok(r)
+}
+
 /// Para perfis de loader, o jar é o da versão vanilla de origem.
 fn jar_base(pastas: &Pastas, id: &str) -> String {
     let json = pastas.versao_json(id);

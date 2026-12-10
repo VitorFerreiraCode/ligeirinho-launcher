@@ -1,4 +1,4 @@
-//! Teste de ponta a ponta: `cargo run -p ligeirinho-core --example jogar -- 1.8.9 [forge|fabric] [--so-preparar]`.
+//! Teste de ponta a ponta: `cargo run -p ligeirinho-core --example jogar -- 1.8.9 [forge|fabric] [--so-preparar] [--reparar]`.
 //! Usa a sessão offline de desenvolvimento (só existe em builds de debug).
 
 use std::sync::Arc;
@@ -27,6 +27,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let id = loaders::garantir(&http, &pastas, loader, &jogo).await?;
     println!("[loader] {id}");
 
+    if args.iter().any(|a| a == "--reparar") {
+        let r = iniciar::reparar(&http, &pastas, &id, Arc::new(|_| {})).await?;
+        println!("[reparo] {r:?} em {:.1}s", inicio.elapsed().as_secs_f32());
+        return Ok(());
+    }
     let ultimo = Arc::new(std::sync::Mutex::new(String::new()));
     let aviso = ultimo.clone();
     let preparada = iniciar::preparar(

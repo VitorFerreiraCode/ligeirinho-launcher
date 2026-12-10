@@ -112,6 +112,7 @@ onMounted(() => void carregarAmigos())
   <details v-if="jogo.log.length" class="cartao log" :open="logAberto" @toggle="logAberto = ($event.target as HTMLDetailsElement).open">
     <summary>Log do jogo <span class="apagado">({{ jogo.log.length }} linhas)</span></summary>
     <pre ref="caixaLog">{{ jogo.log.join('\n') }}</pre>
+    <NuxtLink :to="{ path: '/logs', query: { instancia: jogo.instancia ?? undefined } }" class="todos-logs">Abrir no visualizador de logs</NuxtLink>
   </details>
 
   <div class="paineis">
@@ -166,5 +167,6 @@ onMounted(() => void carregarAmigos())
 .painel p { margin: 0; line-height: 1.5; font-size: 14px; }
 @media (max-width: 1100px) { .gato { opacity: 0.25; } }
 .amigos-on { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.todos-logs { display: inline-block; margin: 0 20px 16px; font-size: 14px; }
 .ver-amigos { color: var(--lilas-claro); font-size: 14px; }
 </style>

@@ -76,3 +76,29 @@ pub async fn instalar(http: &reqwest::Client, pastas: &Pastas, indice: &AssetInd
     }
     Ok(Some(destino))
 }
+
+/// Confere o SHA-1 de todos os objetos do índice e apaga os estragados, para o próximo
+/// `instalar` baixar de novo. Devolve quantos foram apagados. Lento: só no "reparar".
+pub fn conferir(pastas: &Pastas, indice_id: &str) -> Resultado<usize> {
+    let assets = pastas.assets();
+    let caminho_indice = assets.join("indexes").join(format!("{indice_id}.json"));
+    let Ok(bytes) = std::fs::read(&caminho_indice) else { return Ok(0) };
+    let Ok(idx) = serde_json::from_slice::<Indice>(&bytes) else {
+        // Índice estragado: apaga, e o próximo preparo baixa de novo.
+        let _ = std::fs::remove_file(&caminho_indice);
+        return Ok(1);
+    };
+    let mut ruins = 0;
+    for o in idx.objects.values().filter(|o| o.hash.len() == 40 && o.hash.chars().all(|c| c.is_ascii_hexdigit())) {
+        let arq = assets.join("objects").join(&o.hash[..2]).join(&o.hash);
+        if !arq.is_file() {
+            continue;
+        }
+        let bom = download::sha1_arquivo(&arq).is_ok_and(|h| h.eq_ignore_ascii_case(&o.hash));
+        if !bom {
+            let _ = std::fs::remove_file(&arq);
+            ruins += 1;
+        }
+    }
+    Ok(ruins)
+}

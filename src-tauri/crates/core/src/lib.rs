@@ -19,6 +19,7 @@ pub mod instancias;
 pub mod java;
 pub mod loaders;
 pub mod log4j;
+pub mod logs;
 pub mod meta;
 pub mod modpack;
 pub mod net;

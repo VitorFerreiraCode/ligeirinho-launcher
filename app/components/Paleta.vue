@@ -29,6 +29,7 @@ const TELAS = [
   ['/mundos', 'Mundos e backups'],
   ['/amigos', 'Amigos'],
   ['/cosmeticos', 'Cosméticos'],
+  ['/logs', 'Logs do jogo'],
   ['/contas', 'Contas'],
   ['/configuracoes', 'Configurações'],
 ] as const

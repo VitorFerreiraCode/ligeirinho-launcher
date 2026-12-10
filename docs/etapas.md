@@ -12,7 +12,7 @@ Etapas que dependem de contas e segredos (Railway, client ID do Azure, id do Dis
 | E3 | continuar jogando e Ctrl+K | 4 | 0.0.5 | ✅ 10/12 |
 | E4 | bandeja e atalhos | 4 | 0.0.6 | ✅ 10/12 |
 | E5 | primeira execução guiada | 4 | 0.0.7 | ✅ 10/12 |
-| E6 | visualizador de logs, verificar e reparar | 4 | 0.0.8 | |
+| E6 | visualizador de logs, verificar e reparar | 4 | 0.0.8 | ✅ 10/12 |
 | E7 | downloads paralelos com retomada | 4 | 0.0.9 | |
 | E8 | Java por versão e GPU dedicada | 4 | 0.0.10 | |
 | E9 | relatório de crash opcional e página de privacidade | 4 | 0.0.11 | |

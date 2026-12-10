@@ -18,6 +18,7 @@ use ligeirinho_core::cosmeticos::{self, Catalogo, Cosmeticos, Equipados, Eu, Tip
 use ligeirinho_core::iniciar::{self, Etapa, Opcoes};
 use ligeirinho_core::loaders::{self, Loader};
 use ligeirinho_core::log4j::Conversor;
+use ligeirinho_core::logs;
 use ligeirinho_core::paths::{self, Pastas};
 use ligeirinho_core::sessao::Sessao;
 use ligeirinho_core::{net, system};
@@ -819,6 +820,48 @@ async fn modpack_exportar(id: String) -> Result<String, String> {
     Ok(arq.display().to_string())
 }
 
+/// Verificar e reparar: confere e baixa de novo o que estiver estragado (com o jogo fechado).
+#[tauri::command]
+async fn instancias_reparar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, id: String) -> Result<iniciar::Reparo, String> {
+    if jogo.fechar.lock().unwrap().is_some() {
+        return Err("Feche o jogo antes de reparar.".into());
+    }
+    let (loader, versao, _) = instancia(&id).ok_or("instância desconhecida")?;
+    let http = net::cliente();
+    let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
+    let emissor = app.clone();
+    let progresso = Arc::new(move |e: Etapa| {
+        let (etapa, feitos, total) = match e {
+            Etapa::Versao => ("versao", 0, 0),
+            Etapa::Bibliotecas(p) => ("bibliotecas", p.feitos, p.total),
+            Etapa::Assets(p) => ("assets", p.feitos, p.total),
+            Etapa::Java(p) => ("java", p.feitos, p.total),
+            Etapa::Iniciando => ("iniciando", 0, 0),
+        };
+        let _ = emissor.emit("reparo-progresso", Progresso { etapa, feitos, total });
+    });
+    let id_versao = loaders::garantir(&http, &pastas, loader, &versao).await.map_err(|e| e.to_string())?;
+    iniciar::reparar(&http, &pastas, &id_versao, progresso).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn logs_listar(instancia: String) -> Result<Vec<logs::ArquivoLog>, String> {
+    let (_, _, pasta) = self::instancia(&instancia).ok_or("instância desconhecida")?;
+    Ok(logs::listar(&pastas()?, &pasta))
+}
+
+#[tauri::command]
+async fn logs_ler(instancia: String, arquivo: String) -> Result<String, String> {
+    let (_, _, pasta) = self::instancia(&instancia).ok_or("instância desconhecida")?;
+    bloqueante(move |p| logs::ler(&p, &pasta, &arquivo)).await
+}
+
+/// Só quando o jogador pede, depois de confirmar na tela: publica no mclo.gs.
+#[tauri::command]
+async fn logs_publicar(texto: String) -> Result<String, String> {
+    logs::publicar(&net::cliente(), &texto).await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn instancias_atalho(id: String) -> Result<String, String> {
     let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
@@ -956,6 +999,10 @@ pub fn run() {
             instancias_abrir_pasta,
             instancias_icone,
             instancias_atalho,
+            instancias_reparar,
+            logs_listar,
+            logs_ler,
+            logs_publicar,
             modpack_buscar,
             modpack_instalar,
             modpack_importar,

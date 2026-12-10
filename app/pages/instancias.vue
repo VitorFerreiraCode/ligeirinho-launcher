@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { invoke } from '@tauri-apps/api/core'
 import {
   abrirPastaInstancia, carregarInstancias, criarAtalho, definirIcone, duplicarInstancia, exportarModpack, importarModpack,
   removerInstancia, renomearInstancia, rotuloLoader, useInstancias, type Instancia,
@@ -124,6 +125,22 @@ async function duplicar(i: Instancia) {
   })
   trabalhando.value = ''
 }
+const reparando = ref('')
+const ETAPAS_REPARO: Record<string, string> = { versao: 'versão', bibliotecas: 'bibliotecas', assets: 'assets (sons e texturas)', java: 'Java' }
+async function reparar(i: Instancia) {
+  menuAberto.value = null
+  reparando.value = i.nome
+  trabalhando.value = `Verificando ${i.nome}…`
+  progresso.value = null
+  await tentar(async () => {
+    const r = await invoke<{ assetsRuins: number; baixados: number }>('instancias_reparar', { id: i.id })
+    avisar(r.baixados || r.assetsRuins
+      ? `${i.nome} reparada: ${r.baixados} ${r.baixados === 1 ? 'arquivo baixado' : 'arquivos baixados'} de novo. Os natives foram refeitos.`
+      : `${i.nome} está em ordem: todos os arquivos conferem. Os natives foram refeitos.`)
+  })
+  trabalhando.value = ''
+  progresso.value = null
+}
 async function atalho(i: Instancia) {
   menuAberto.value = null
   await tentar(async () => {
@@ -154,6 +171,10 @@ onMounted(async () => {
   const { getCurrentWebview } = await import('@tauri-apps/api/webview')
   const { listen } = await import('@tauri-apps/api/event')
   parar.push(await listen<{ feitos: number; total: number }>('modpack-progresso', ({ payload }) => (progresso.value = payload)))
+  parar.push(await listen<{ etapa: string; feitos: number; total: number }>('reparo-progresso', ({ payload }) => {
+    progresso.value = payload
+    if (trabalhando.value.startsWith('Verificando')) trabalhando.value = `Verificando ${reparando.value}: ${ETAPAS_REPARO[payload.etapa] ?? payload.etapa}…`
+  }))
   parar.push(await getCurrentWebview().onDragDropEvent(async (ev) => {
     const p = ev.payload
     if (p.type === 'enter' || p.type === 'over') arrastando.value = true
@@ -228,6 +249,8 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
             <button type="button" role="menuitem" @click="duplicar(i)">Duplicar</button>
             <button type="button" role="menuitem" @click="exportar(i)">Exportar .mrpack</button>
             <button type="button" role="menuitem" @click="atalho(i)">Criar atalho na área de trabalho</button>
+            <NuxtLink role="menuitem" class="item-menu" :to="{ path: '/logs', query: { instancia: i.id } }">Ver logs</NuxtLink>
+            <button type="button" role="menuitem" :disabled="ocupado" @click="reparar(i)">Verificar e reparar</button>
             <button v-if="!i.fixa" type="button" role="menuitem" class="perigo" @click="menuAberto = null; removendo = i">Apagar</button>
           </div>
         </div>

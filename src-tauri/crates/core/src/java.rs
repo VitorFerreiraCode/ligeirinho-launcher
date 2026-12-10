@@ -148,7 +148,8 @@ pub async fn garantir(http: &reqwest::Client, pastas: &Pastas, componente: &str,
     let entrada = match achar_entrada(http, componente).await {
         Ok(e) => e,
         // Sem internet, mas já instalado: segue sem procurar atualização.
-        Err(_) if instalado.is_some() && java_em(&pasta).is_file() => return Ok(java_em(&pasta)),
+        // (Sem o marcador, depois de um "reparar", também segue: a conferência fica para quando a rede voltar.)
+        Err(_) if java_em(&pasta).is_file() => return Ok(java_em(&pasta)),
         Err(e) => return Err(e),
     };
     if instalado.as_deref() == Some(entrada.version.name.as_str()) && java_em(&pasta).is_file() {
@@ -179,4 +180,12 @@ pub async fn garantir(http: &reqwest::Client, pastas: &Pastas, componente: &str,
         return Err(Erro::Inicio(format!("o Java foi instalado, mas {} não existe", java.display())));
     }
     Ok(java)
+}
+
+/// Faz o próximo `garantir` conferir o SHA-1 de cada arquivo do Java e baixar o que estiver
+/// estragado (sem o marcador, ele refaz a lista e o download pula os arquivos bons).
+pub fn forcar_conferencia(pastas: &Pastas, componente: &str) {
+    if componente_seguro(componente) {
+        let _ = std::fs::remove_file(pastas.runtimes().join(componente).join(MARCADOR));
+    }
 }
