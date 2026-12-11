@@ -7,6 +7,11 @@
 // cima, +z para a frente e +x para a esquerda do jogador (as mesmas do three.js com o boneco
 // olhando para +z).
 import * as THREE from 'three'
+import { invoke } from '@tauri-apps/api/core'
+import { noTauri } from '~/composables/useNucleo'
+
+/** Arquivo do servidor de cosméticos pelo núcleo (sem CORS): data URL de PNG ou texto JSON. */
+const arquivoPeloNucleo = (url: string) => invoke<string>('cosmeticos_arquivo', { url })
 
 // --- Formato dos cosméticos -------------------------------------------------------------------
 
@@ -206,14 +211,21 @@ const imagens = new Map<string, Promise<HTMLImageElement>>()
 export function carregarImagem(url: string): Promise<HTMLImageElement> {
   let p = imagens.get(url)
   if (!p) {
-    p = new Promise((resolve, reject) => {
-      const img = new Image()
-      img.crossOrigin = 'anonymous'
-      img.decoding = 'async'
-      img.onload = () => resolve(img)
-      img.onerror = () => reject(new Error(`não carregou ${url}`))
-      img.src = url
-    })
+    p = new Promise<string>((resolve, reject) => {
+      if (noTauri() && /^https?:/.test(url) && !url.startsWith('https://textures.minecraft.net/')) {
+        arquivoPeloNucleo(url).then(resolve, reject)
+      } else resolve(url)
+    }).then(
+      (src) =>
+        new Promise<HTMLImageElement>((resolve, reject) => {
+          const img = new Image()
+          img.crossOrigin = 'anonymous'
+          img.decoding = 'async'
+          img.onload = () => resolve(img)
+          img.onerror = () => reject(new Error(`não carregou ${url.slice(0, 200)}`))
+          img.src = src
+        }),
+    )
     p.catch(() => imagens.delete(url))
     imagens.set(url, p)
   }
@@ -225,10 +237,12 @@ const modelos = new Map<string, Promise<Modelo>>()
 export function carregarModelo(url: string): Promise<Modelo> {
   let p = modelos.get(url)
   if (!p) {
-    p = fetch(url).then(async (r) => {
-      if (!r.ok) throw new Error(`modelo ${r.status}`)
-      return validarModelo(await r.json())
-    })
+    p = noTauri()
+      ? arquivoPeloNucleo(url).then((t) => validarModelo(JSON.parse(t)))
+      : fetch(url).then(async (r) => {
+          if (!r.ok) throw new Error(`modelo ${r.status}`)
+          return validarModelo(await r.json())
+        })
     p.catch(() => modelos.delete(url))
     modelos.set(url, p)
   }
@@ -533,8 +547,8 @@ export function montarCosmetico(modelo: Modelo, imagem: HTMLImageElement | HTMLC
   }
 }
 
-/** Batidas das asas por segundo × 2π na prévia (o mod acelera com o movimento; aqui o boneco está parado). */
-const RITMO_ASAS = 2.4
+/** Frequência das asas em rad/s, constante (só do tempo). No mod, DesenhoCosmetico.parte deve usar o mesmo valor: andar só aumenta a amplitude, nunca a frequência. */
+const RITMO_ASAS = 4
 
 /** Pose parada para `prefers-reduced-motion` e miniaturas: capa um pouco afastada do corpo. */
 export function poseParada(c: Cosmetico) {

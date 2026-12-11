@@ -315,6 +315,29 @@ impl Cosmeticos {
         serde_json::from_slice(&corpo).map_err(|e| Erro::Api(format!("Resposta inválida do servidor de cosméticos ({e}).")))
     }
 
+    /// Baixa um arquivo de cosmético (`{API}/v1/arquivos/...`) pelo núcleo, sem CORS: PNG vira data URL,
+    /// JSON volta como texto. Recusa URL fora desse prefixo e arquivos acima de 4 MiB.
+    pub async fn arquivo(&self, url: &str) -> Resultado<String> {
+        const MAX: usize = 4 * 1024 * 1024;
+        let prefixo = self.url("/v1/arquivos/")?;
+        let valida = url::Url::parse(url).ok().map(|u| u.to_string()).filter(|u| u.starts_with(&prefixo) && !u.contains("/../"));
+        let Some(url) = valida else {
+            return Err(Erro::Validacao("Arquivo de cosmético fora do servidor de cosméticos.".into()));
+        };
+        let (status, corpo) = self.enviar(self.http.get(&url)).await?;
+        if !(200..300).contains(&status) {
+            return Err(Erro::Api(mensagem_erro(status, &corpo)));
+        }
+        if corpo.len() > MAX {
+            return Err(Erro::Api("Arquivo de cosmético grande demais.".into()));
+        }
+        if corpo.starts_with(b"\x89PNG") {
+            use base64::Engine;
+            return Ok(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&corpo)));
+        }
+        String::from_utf8(corpo).map_err(|_| Erro::Api("Arquivo de cosmético inválido.".into()))
+    }
+
     /// Catálogo público.
     pub async fn catalogo(&self) -> Resultado<Catalogo> {
         let url = self.url("/v1/catalogo")?;
