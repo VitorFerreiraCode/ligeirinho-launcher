@@ -106,7 +106,8 @@ export const abrirPastaInstancia = (id: string) => invoke<void>('instancias_abri
 /** Atalho na área de trabalho que abre o launcher já jogando esta instância. Devolve o caminho. */
 export const criarAtalho = (id: string) => invoke<string>('instancias_atalho', { id })
 
-export const buscarModpacks = (termo: string, ordem: string, offset: number) => invoke<Pagina>('modpack_buscar', { termo, ordem, offset })
+export const buscarModpacks = (termo: string, ordem: string, offset: number, quantidade = 25) =>
+  invoke<Pagina>('modpack_buscar', { termo, ordem, offset, quantidade })
 export async function instalarModpack(projeto: string) {
   const i = await invoke<Instancia>('modpack_instalar', { projeto })
   await carregarInstancias()

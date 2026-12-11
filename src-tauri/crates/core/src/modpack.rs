@@ -134,9 +134,9 @@ pub async fn importar(http: &reqwest::Client, pastas: &Pastas, arquivo: &Path, p
 // --- Modrinth -------------------------------------------------------------
 
 /// Modpacks de Fabric (o loader que o Ligeirinho instala em qualquer versão).
-pub async fn buscar(http: &reqwest::Client, termo: &str, ordem: &str, offset: u32) -> Resultado<Pagina> {
+pub async fn buscar(http: &reqwest::Client, termo: &str, ordem: &str, offset: u32, quantidade: u32) -> Resultado<Pagina> {
     let facetas = vec![vec!["project_type:modpack".to_string()], vec!["categories:fabric".to_string()]];
-    conteudo::pesquisar(http, &facetas, termo, ordem, offset).await
+    conteudo::pesquisar(http, &facetas, termo, ordem, offset, quantidade).await
 }
 
 #[derive(Deserialize)]

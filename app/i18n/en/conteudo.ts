@@ -170,4 +170,5 @@ export default {
   'Malware': 'Malware',
   'Conferido no Modrinth': 'Verified on Modrinth',
   'Origem desconhecida': 'Unknown source',
+  '{n} por página': '{n} per page',
 }

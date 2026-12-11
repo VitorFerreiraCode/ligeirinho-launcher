@@ -937,8 +937,10 @@ fn conteudo_listar(instancia: String, tipo: String) -> Result<Vec<Instalado>, St
 }
 
 #[tauri::command]
-async fn conteudo_buscar(instancia: String, tipo: String, termo: String, ordem: String, offset: u32) -> Result<Pagina, String> {
-    conteudo::buscar(&net::cliente(), &alvo(&instancia)?, ler_tipo(&tipo)?, &termo, &ordem, offset).await.map_err(|e| e.to_string())
+async fn conteudo_buscar(instancia: String, tipo: String, termo: String, ordem: String, offset: u32, quantidade: Option<u32>) -> Result<Pagina, String> {
+    conteudo::buscar(&net::cliente(), &alvo(&instancia)?, ler_tipo(&tipo)?, &termo, &ordem, offset, quantidade.unwrap_or(25))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1143,8 +1145,8 @@ fn progresso_modpack(app: &AppHandle) -> ligeirinho_core::download::AoProgredir 
 }
 
 #[tauri::command]
-async fn modpack_buscar(termo: String, ordem: String, offset: u32) -> Result<Pagina, String> {
-    modpack::buscar(&net::cliente(), &termo, &ordem, offset).await.map_err(|e| e.to_string())
+async fn modpack_buscar(termo: String, ordem: String, offset: u32, quantidade: Option<u32>) -> Result<Pagina, String> {
+    modpack::buscar(&net::cliente(), &termo, &ordem, offset, quantidade.unwrap_or(25)).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

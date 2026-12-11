@@ -113,8 +113,12 @@ export function downloads(n: number) {
 }
 
 export const listar = (instancia: string, tipo: TipoConteudo) => invoke<Instalado[]>('conteudo_listar', { instancia, tipo })
-export const buscar = (instancia: string, tipo: TipoConteudo, termo: string, ordem: Ordem, offset: number) =>
-  invoke<Pagina>('conteudo_buscar', { instancia, tipo, termo, ordem, offset })
+/** Quantos resultados por página (o núcleo aceita só estes). */
+export const QUANTIDADES = [25, 50, 100, 200] as const
+export type Quantidade = (typeof QUANTIDADES)[number]
+
+export const buscar = (instancia: string, tipo: TipoConteudo, termo: string, ordem: Ordem, offset: number, quantidade: Quantidade = 25) =>
+  invoke<Pagina>('conteudo_buscar', { instancia, tipo, termo, ordem, offset, quantidade })
 export const instalar = (instancia: string, tipo: TipoConteudo, projeto: string) => invoke<string[]>('conteudo_instalar', { instancia, tipo, projeto })
 export const alternar = (instancia: string, tipo: TipoConteudo, arquivo: string, ativo: boolean) =>
   invoke<string>('conteudo_alternar', { instancia, tipo, arquivo, ativo })

@@ -484,7 +484,7 @@ struct HitModrinth {
 }
 
 /// Ordem da busca: `relevance`, `downloads` ou `updated`.
-pub async fn buscar(http: &reqwest::Client, alvo: &Alvo, tipo: Tipo, termo: &str, ordem: &str, offset: u32) -> Resultado<Pagina> {
+pub async fn buscar(http: &reqwest::Client, alvo: &Alvo, tipo: Tipo, termo: &str, ordem: &str, offset: u32, quantidade: u32) -> Resultado<Pagina> {
     alvo.aceita(tipo)?;
     let mut facetas = vec![vec![format!("project_type:{}", tipo.modrinth())], vec![format!("versions:{}", alvo.versao)]];
     match tipo {
@@ -492,11 +492,38 @@ pub async fn buscar(http: &reqwest::Client, alvo: &Alvo, tipo: Tipo, termo: &str
         Tipo::Shader => facetas.push(vec!["categories:iris".into()]),
         Tipo::Resourcepack => {}
     }
-    pesquisar(http, &facetas, termo, ordem, offset).await
+    pesquisar(http, &facetas, termo, ordem, offset, quantidade).await
 }
 
-/// Busca no Modrinth com as facetas prontas (também usada pelos modpacks).
-pub(crate) async fn pesquisar(http: &reqwest::Client, facetas: &[Vec<String>], termo: &str, ordem: &str, offset: u32) -> Resultado<Pagina> {
+/// Quantos resultados por página o jogador pode escolher.
+pub const QUANTIDADES: [u32; 4] = [25, 50, 100, 200];
+
+/// Quantidade pedida, ou a menor permitida.
+pub fn quantidade_valida(q: u32) -> u32 {
+    if QUANTIDADES.contains(&q) { q } else { QUANTIDADES[0] }
+}
+
+/// Busca no Modrinth com as facetas prontas (também usada pelos modpacks). O Modrinth devolve
+/// no máximo 100 por pedido: 200 viram dois pedidos seguidos.
+pub(crate) async fn pesquisar(http: &reqwest::Client, facetas: &[Vec<String>], termo: &str, ordem: &str, offset: u32, quantidade: u32) -> Resultado<Pagina> {
+    let quantidade = quantidade_valida(quantidade);
+    let mut pagina = Pagina { itens: Vec::new(), total: 0 };
+    let mut feitos = 0;
+    while feitos < quantidade {
+        let lote = (quantidade - feitos).min(100);
+        let p = pesquisar_lote(http, facetas, termo, ordem, offset + feitos, lote).await?;
+        let veio = p.itens.len() as u32;
+        pagina.total = p.total;
+        pagina.itens.extend(p.itens);
+        feitos += lote;
+        if veio < lote || u64::from(offset + feitos) >= pagina.total {
+            break;
+        }
+    }
+    Ok(pagina)
+}
+
+async fn pesquisar_lote(http: &reqwest::Client, facetas: &[Vec<String>], termo: &str, ordem: &str, offset: u32, limite: u32) -> Resultado<Pagina> {
     let ordem = match ordem {
         "downloads" | "updated" => ordem,
         _ => "relevance",
@@ -506,7 +533,7 @@ pub(crate) async fn pesquisar(http: &reqwest::Client, facetas: &[Vec<String>], t
         .append_pair("query", termo.trim())
         .append_pair("facets", &serde_json::to_string(facetas).expect("facetas"))
         .append_pair("index", ordem)
-        .append_pair("limit", "20")
+        .append_pair("limit", &limite.to_string())
         .append_pair("offset", &offset.to_string());
     let r: BuscaModrinth = crate::net::json(http, url.as_str()).await?;
     let itens = r
@@ -899,7 +926,7 @@ mod testes {
         let dir = tempfile::tempdir().unwrap();
         let a = alvo(dir.path(), "fabric");
         let http = crate::net::cliente();
-        let p = buscar(&http, &a, Tipo::Mod, "mod menu", "relevance", 0).await.unwrap();
+        let p = buscar(&http, &a, Tipo::Mod, "mod menu", "relevance", 0, 25).await.unwrap();
         assert!(p.total > 0);
         let feitos = instalar(&http, &a, Tipo::Mod, "modmenu").await.unwrap();
         assert!(feitos.len() >= 2, "{feitos:?}"); // Mod Menu + Fabric API
@@ -1040,5 +1067,18 @@ mod testes {
         let a = alvo(dir.path(), "forge");
         let e = instalar(&reqwest::Client::new(), &a, Tipo::Shader, "complementary").await.unwrap_err();
         assert!(e.to_string().contains("OptiFine"));
+    }
+}
+
+#[cfg(test)]
+mod testes_quantidade {
+    use super::*;
+
+    #[test]
+    fn so_aceita_25_50_100_200() {
+        assert_eq!(quantidade_valida(50), 50);
+        assert_eq!(quantidade_valida(200), 200);
+        assert_eq!(quantidade_valida(20), 25);
+        assert_eq!(quantidade_valida(1000), 25);
     }
 }

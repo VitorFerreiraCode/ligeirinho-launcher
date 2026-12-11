@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {
-  ABAS, MODS_BOOST, abrirPasta, adicionar, alternar, boost, buscar, categoria, categoriaPrincipal, downloads, estadoBoost, instalar, listar, remover,
+  ABAS, MODS_BOOST, QUANTIDADES, type Quantidade, abrirPasta, adicionar, alternar, boost, buscar, categoria, categoriaPrincipal, downloads, estadoBoost, instalar, listar, remover,
   type EstadoBoost, type Instalado, type Ordem, type ResultadoBusca, type TipoConteudo,
   atualizacoes, atualizarTodos, verificarMods, type AtualizacaoMod, type Verificacao,
 } from '~/composables/useConteudo'
@@ -24,6 +24,11 @@ const modo = ref<'explorar' | 'instalados'>('explorar')
 const termo = ref(typeof rota.query.busca === 'string' ? rota.query.busca : '')
 watch(() => rota.query.busca, (b) => { if (typeof b === 'string') termo.value = b })
 const ordem = ref<Ordem>('relevance')
+/** Quantos mods por página: 25, 50, 100 ou 200 (lembrado entre as visitas). */
+const quantidade = ref<string>((() => {
+  const q = Number(globalThis.localStorage?.getItem('ligeirinho.quantidade'))
+  return String((QUANTIDADES as readonly number[]).includes(q) ? q : 25)
+})())
 
 const atual = computed(() => {
   const i = lista.value.find((x) => x.id === instancia.value) ?? lista.value[0]!
@@ -154,7 +159,8 @@ async function pesquisar(mais = false) {
     // Sem termo, mostra os mais baixados.
     const o: Ordem = termo.value.trim() || ordem.value !== 'relevance' ? ordem.value : 'downloads'
     const offset = mais ? resultados.value.length : 0
-    const p = tipo.value ? await buscar(instancia.value, tipo.value, termo.value, o, offset) : await buscarModpacks(termo.value, o, offset)
+    const q = Number(quantidade.value) as Quantidade
+    const p = tipo.value ? await buscar(instancia.value, tipo.value, termo.value, o, offset, q) : await buscarModpacks(termo.value, o, offset, q)
     if (meu !== pedido) return
     resultados.value = mais ? [...resultados.value, ...p.itens] : p.itens
     total.value = p.total
@@ -184,6 +190,10 @@ watch([aba, instancia], () => {
   void pesquisar()
 })
 watch(ordem, () => void pesquisar())
+watch(quantidade, (q) => {
+  globalThis.localStorage?.setItem('ligeirinho.quantidade', q)
+  void pesquisar()
+})
 
 onMounted(async () => {
   noApp.value = noTauri()
@@ -450,6 +460,9 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
         </div>
         <label v-if="modo === 'explorar'" class="campo linha">{{ t('Ordenar') }}
           <Seletor v-model="ordem" :opcoes="[{ valor: 'relevance', rotulo: t('Relevância') }, { valor: 'downloads', rotulo: t('Mais baixados') }, { valor: 'updated', rotulo: t('Atualizados') }]" />
+        </label>
+        <label v-if="modo === 'explorar'" class="campo linha">{{ t('Mostrar') }}
+          <Seletor v-model="quantidade" :opcoes="QUANTIDADES.map((n) => ({ valor: String(n), rotulo: t('{n} por página', { n }) }))" />
         </label>
         <button v-else type="button" class="botao-2" @click="abrirPasta(instancia, tipo!)">{{ t('Abrir a pasta') }}</button>
       </div>
