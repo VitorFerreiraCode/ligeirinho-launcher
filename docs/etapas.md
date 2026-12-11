@@ -45,12 +45,12 @@ Situação em 10/12/2026 (noite). Detalhes dos comandos em `docs/release.md`.
 - **Downloads do mod sem API:** pré-release `ligeirinho-client` no repositório do launcher, com `manifesto.json`, o jar e o zip de cosméticos. O launcher sem `LIGEIRINHO_API_URL` lê `releases/download/ligeirinho-client/manifesto.json` (`client_mod::url_manifesto`). Versão nova do mod: compilar em `client/mod`, refazer o manifesto (sha256 e tamanho) e `gh release upload ligeirinho-client <arquivos> --clobber`. A pré-release nunca vira a "latest", então não atrapalha o updater.
 
 **Falta, em ordem**
-3. [ ] Railway: projeto, API, Postgres, bucket e segredos (`client/docs/nuvem.md`). Depois:
+3. [ ] Railway (adiado por decisão do Vitor em 11/12; o site/API não sobem agora): projeto, API, Postgres, bucket e segredos (`client/docs/nuvem.md`). Depois:
    `gh variable set LIGEIRINHO_API_URL -R VitorFerreiraCode/ligeirinho-launcher --body "https://<api>"` e
    `gh variable set LIGEIRINHO_SITE_URL -R VitorFerreiraCode/ligeirinho-launcher --body "https://<site>"`.
    Sem a API, amigos, cosméticos e Premium só funcionam na máquina de desenvolvimento.
-4. [ ] Discord: conferir no Developer Portal o asset `logo` em Rich Presence. Id já no GitHub.
-5. [ ] Publicar a v0.0.24 (conferir o rascunho e o `latest.json` com 4 plataformas). Só release publicada entra no updater.
+4. [x] Discord: asset `logo` em Rich Presence conferido, Rich Presence funcionando (confirmado pelo Vitor em 11/12). Id já no GitHub.
+5. [x] Release v1.0.0-beta.1 publicada em 11/12 (a v0.0.24 já estava publicada): CI verde, `latest.json` com as 4 plataformas assinadas, publicada como release normal (não pré-release) para entrar no `releases/latest` do updater.
 6. [ ] Testes na mão: HUD e telas novas, OptiFine pelo launcher, `.exe` com um amigo, atualização automática N → N+1.
 
 ## Mod (chat dos mods)
