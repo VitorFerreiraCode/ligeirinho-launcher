@@ -29,6 +29,7 @@ Etapas que dependem de contas e segredos (Railway, client ID do Azure, id do Dis
 | E20 | preparo do beta: instaladores sem certificado (macOS ad-hoc), roteiro de release, site com Como instalar, privacidade e termos atualizados | 4 | 0.0.22 | ✅ 10/12 |
 | E21 | atualização automática também no macOS (alvo `app` no bundle) | 4 | 0.0.23 | ✅ 10/12 |
 | E22 | Ligeirinho Client baixado do GitHub enquanto não há API (o 0.0.23 instalado não abria o PvP); passo Comunidade nos primeiros passos e convite do Discord no menu, em Configurações e em Servidores | 4 | 0.0.24 | ✅ 10/12 |
+| E23 | **beta**: versão 1.0.0-beta.1 (launcher e mod), cosméticos só pela API no Render (Neon), mod baixado da pré-release ligeirinho-client do GitHub (`LIGEIRINHO_MOD_MANIFESTO` na CI) | 4 | 1.0.0-beta.1 | ✅ 11/12 |
 
 ## Depende do Vitor
 
