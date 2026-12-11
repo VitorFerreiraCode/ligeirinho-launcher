@@ -110,6 +110,39 @@ pub fn remover(dados: &Path, endereco: &str) -> Resultado<()> {
     gravar(dados, &l)
 }
 
+/// Troca nome e/ou endereço de um servidor salvo (o endereço novo não pode repetir outro).
+pub fn editar(dados: &Path, endereco: &str, nome: &str, novo_endereco: &str) -> Resultado<Servidor> {
+    validar_endereco(novo_endereco)?;
+    let nome = nome.trim();
+    if nome.is_empty() || nome.chars().count() > 40 {
+        return Err(Erro::Validacao("O nome precisa ter de 1 a 40 caracteres.".into()));
+    }
+    let novo = novo_endereco.trim().to_ascii_lowercase();
+    let mut l = salvos(dados);
+    let pos = l.iter().position(|s| s.endereco.eq_ignore_ascii_case(endereco)).ok_or_else(|| Erro::Validacao("Servidor não encontrado.".into()))?;
+    let repetido = l.iter().enumerate().any(|(i, s)| i != pos && s.endereco.eq_ignore_ascii_case(&novo)) || destaques().iter().any(|s| s.endereco.eq_ignore_ascii_case(&novo));
+    if repetido {
+        return Err(Erro::Validacao("Esse servidor já está na lista.".into()));
+    }
+    l[pos].nome = nome.into();
+    l[pos].endereco = novo;
+    let s = l[pos].clone();
+    gravar(dados, &l)?;
+    Ok(s)
+}
+
+/// Sobe (`delta` < 0) ou desce (`delta` > 0) um servidor salvo na lista.
+pub fn mover(dados: &Path, endereco: &str, delta: i32) -> Resultado<()> {
+    let mut l = salvos(dados);
+    let Some(pos) = l.iter().position(|s| s.endereco.eq_ignore_ascii_case(endereco)) else {
+        return Ok(());
+    };
+    let destino = (pos as i64 + delta as i64).clamp(0, l.len() as i64 - 1) as usize;
+    let s = l.remove(pos);
+    l.insert(destino, s);
+    gravar(dados, &l)
+}
+
 // --- Último servidor jogado ---------------------------------------------------
 
 const ULTIMO: &str = "ultimo-servidor-ligeirinho.json";
@@ -315,6 +348,12 @@ mod testes {
         assert!(adicionar(d.path(), "De novo", "MEU.servidor.com:25570").is_err());
         assert!(adicionar(d.path(), "Mush 2", "mush.com.br").is_err());
         assert_eq!(listar(d.path()).len(), destaques().len() + 1);
+        adicionar(d.path(), "Outro", "outro.com").unwrap();
+        mover(d.path(), "outro.com", -1).unwrap();
+        assert_eq!(salvos(d.path())[0].endereco, "outro.com");
+        editar(d.path(), "outro.com", "Outro 2", "outro2.com").unwrap();
+        assert!(editar(d.path(), "outro2.com", "X", "meu.servidor.com:25570").is_err());
+        remover(d.path(), "outro2.com").unwrap();
         remover(d.path(), "meu.servidor.com:25570").unwrap();
         assert!(ultimo(d.path()).is_none());
         registrar_ultimo(d.path(), "Mush.com.br", "pvp-classico").unwrap();

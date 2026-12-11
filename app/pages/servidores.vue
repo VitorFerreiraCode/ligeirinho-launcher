@@ -5,7 +5,7 @@ import { abrirDiscord } from '~/composables/useDiscord'
 import { carregarInstancias, haQuanto, nomeInstancia, useInstancias } from '~/composables/useInstancias'
 import { jogar, useJogo } from '~/composables/useJogo'
 import {
-  adicionarServidor, instanciaPara, listarServidores, nivelPing, pingServidor, removerServidor, ultimoServidor, type Medicao, type Servidor, type Ultimo,
+  hostDe, iconeGuardado, adicionarServidor, editarServidor, moverServidor, instanciaPara, listarServidores, nivelPing, pingServidor, removerServidor, ultimoServidor, type Medicao, type Servidor, type Ultimo,
 } from '~/composables/useServidores'
 
 const noApp = ref(false)
@@ -23,6 +23,51 @@ const novoNome = ref('')
 const novoEndereco = ref('')
 const removendo = ref<Servidor | null>(null)
 const ultimo = ref<Ultimo | null>(null)
+const carregando = ref(true)
+const editando = ref<Servidor | null>(null)
+const editNome = ref('')
+const editEndereco = ref('')
+const salvandoEdicao = ref(false)
+const salvos = computed(() => lista.value.filter((s) => !s.destaque))
+const posicao = (s: Servidor) => salvos.value.findIndex((x) => x.endereco === s.endereco)
+
+function abrirEdicao(s: Servidor) {
+  editando.value = s
+  editNome.value = s.nome
+  editEndereco.value = s.endereco
+}
+
+async function salvarEdicao() {
+  const s = editando.value
+  if (!s || salvandoEdicao.value) return
+  erro.value = ''
+  salvandoEdicao.value = true
+  try {
+    const novo = await editarServidor(s.endereco, editNome.value, editEndereco.value)
+    if (novo.endereco !== s.endereco) {
+      escolha.value[novo.endereco] = escolha.value[s.endereco] ?? instanciaPara(novo, instancias.value)
+      delete escolha.value[s.endereco]
+      delete medicoes.value[s.endereco]
+    }
+    editando.value = null
+    aviso.value = t('{nome} atualizado.', { nome: novo.nome })
+    await carregar()
+  } catch (e) {
+    erro.value = String(e)
+  } finally {
+    salvandoEdicao.value = false
+  }
+}
+
+async function mover(s: Servidor, delta: number) {
+  erro.value = ''
+  try {
+    await moverServidor(s.endereco, delta)
+    lista.value = await listarServidores()
+  } catch (e) {
+    erro.value = String(e)
+  }
+}
 /** O último jogado como um servidor da lista (com o nome salvo, se estiver nela). */
 const ultimoNaLista = computed<Servidor | null>(() => {
   const u = ultimo.value
@@ -52,6 +97,8 @@ async function carregar() {
     if (ultimoNaLista.value && !lista.value.some((s) => s.endereco === ultimoNaLista.value!.endereco)) void medir(ultimoNaLista.value)
   } catch (e) {
     erro.value = String(e)
+  } finally {
+    carregando.value = false
   }
 }
 
@@ -96,6 +143,8 @@ async function remover() {
 }
 
 const medicao = (s: Servidor) => medicoes.value[s.endereco]
+/** Logo do ping; sem ping (offline), a última guardada. */
+const logo = (s: Servidor) => status(s)?.icone ?? iconeGuardado(s.endereco)
 const status = (s: Servidor) => { const m = medicao(s); return m && 'status' in m ? m.status : null }
 const falha = (s: Servidor) => { const m = medicao(s); return m && 'erro' in m ? m.erro : null }
 </script>
@@ -113,11 +162,11 @@ const falha = (s: Servidor) => { const m = medicao(s); return m && 'erro' in m ?
     </div>
 
     <section v-if="ultimoNaLista && ultimo" class="cartao ultimo">
-      <img v-if="status(ultimoNaLista)?.icone" class="icone" :src="status(ultimoNaLista)!.icone!" alt="" width="48" height="48">
+      <img v-if="logo(ultimoNaLista)" class="icone" :src="logo(ultimoNaLista)!" alt="" width="48" height="48">
       <div v-else class="icone vazio" aria-hidden="true"><Icone nome="servidores" /></div>
       <div class="info">
         <span class="rotulo">{{ t('Último servidor') }}</span>
-        <strong>{{ ultimoNaLista.nome }}</strong>
+        <strong>{{ hostDe(ultimoNaLista.nome) }}</strong>
         <span class="apagado pequeno">
           {{ instanciaUltimo ? nomeInstancia(instanciaUltimo) : ultimo.instancia }} · {{ haQuanto(ultimo.em) }}
           <template v-if="status(ultimoNaLista)"> · {{ t('{online} de {max} online', { online: status(ultimoNaLista)!.online.toLocaleString(localidade()), max: status(ultimoNaLista)!.max.toLocaleString(localidade()) }) }}</template>
@@ -126,15 +175,23 @@ const falha = (s: Servidor) => { const m = medicao(s); return m && 'erro' in m ?
       <button type="button" class="botao" :disabled="ocupado || !instanciaUltimo" @click="entrar(ultimoNaLista)">{{ t('Entrar de novo') }}</button>
     </section>
 
+    <p v-if="carregando" class="cartao apagado nota-app" role="status">{{ t('Carregando servidores…') }}</p>
+    <section v-else-if="!salvos.length" class="cartao vazio-lista">
+      <Icone nome="servidores" />
+      <strong>{{ t('Nenhum servidor por aqui ainda') }}</strong>
+      <p class="apagado pequeno">{{ t('Adicione o primeiro servidor para ver o ping, os jogadores online e entrar com um clique.') }}</p>
+      <button type="button" class="botao" @click="adicionando = true">{{ t('Adicionar o primeiro servidor') }}</button>
+    </section>
+
     <ul class="servidores">
       <li v-for="s in lista" :key="s.endereco" class="cartao servidor">
-        <img v-if="status(s)?.icone" class="icone" :src="status(s)!.icone!" alt="" width="64" height="64">
+        <img v-if="logo(s)" class="icone" :src="logo(s)!" alt="" width="64" height="64">
         <div v-else class="icone vazio" aria-hidden="true"><Icone nome="servidores" /></div>
         <div class="info">
           <div class="nome-linha">
             <strong class="nome">{{ s.nome }}</strong>
             <span v-if="s.destaque" class="chip">{{ t('Destaque') }}</span>
-            <span class="apagado endereco">{{ s.endereco }}</span>
+            <span class="apagado endereco">{{ hostDe(s.endereco) }}</span>
           </div>
           <p v-if="status(s)?.motd" class="motd">{{ status(s)!.motd }}</p>
           <p v-if="falha(s)" class="erro pequeno">{{ falha(s) }}</p>
@@ -148,7 +205,12 @@ const falha = (s: Servidor) => { const m = medicao(s); return m && 'erro' in m ?
         <div class="acoes">
           <Seletor v-model="escolha[s.endereco]!" :rotulo="t('Instância para {nome}', { nome: s.nome })" :opcoes="instancias.map((i) => ({ valor: i.id, rotulo: nomeInstancia(i), detalhe: i.versao }))" />
           <button type="button" class="botao" :disabled="ocupado" @click="entrar(s)">{{ t('Entrar') }}</button>
-          <button v-if="!s.destaque" type="button" class="botao-2" :aria-label="t('Remover {nome}', { nome: s.nome })" @click="removendo = s">{{ t('Remover') }}</button>
+          <template v-if="!s.destaque">
+            <button type="button" class="botao-2 mini" :disabled="posicao(s) <= 0" :aria-label="t('Subir {nome}', { nome: s.nome })" :title="t('Subir')" @click="mover(s, -1)">↑</button>
+            <button type="button" class="botao-2 mini" :disabled="posicao(s) >= salvos.length - 1" :aria-label="t('Descer {nome}', { nome: s.nome })" :title="t('Descer')" @click="mover(s, 1)">↓</button>
+            <button type="button" class="botao-2" :aria-label="t('Editar {nome}', { nome: s.nome })" @click="abrirEdicao(s)">{{ t('Editar') }}</button>
+            <button type="button" class="botao-2" :aria-label="t('Remover {nome}', { nome: s.nome })" @click="removendo = s">{{ t('Remover') }}</button>
+          </template>
         </div>
       </li>
     </ul>
@@ -163,6 +225,17 @@ const falha = (s: Servidor) => { const m = medicao(s); return m && 'erro' in m ?
     <template #botoes>
       <button type="button" class="botao-2" @click="adicionando = false">{{ t('Cancelar') }}</button>
       <button type="button" class="botao" :disabled="!novoNome.trim() || !novoEndereco.trim()" @click="salvar">{{ t('Salvar') }}</button>
+    </template>
+  </Modal>
+
+  <Modal :aberto="!!editando" :titulo="t('Editar servidor')" @fechar="editando = null">
+    <form class="form" @submit.prevent="salvarEdicao">
+      <label>{{ t('Nome') }}<input v-model="editNome" maxlength="40" required></label>
+      <label>{{ t('Endereço') }}<input v-model="editEndereco" :placeholder="t('ex.: jogar.servidor.com ou 1.2.3.4:25565')" required></label>
+    </form>
+    <template #botoes>
+      <button type="button" class="botao-2" @click="editando = null">{{ t('Cancelar') }}</button>
+      <button type="button" class="botao" :disabled="salvandoEdicao || !editNome.trim() || !editEndereco.trim()" @click="salvarEdicao">{{ t('Salvar') }}</button>
     </template>
   </Modal>
 
@@ -200,6 +273,10 @@ const falha = (s: Servidor) => { const m = medicao(s); return m && 'erro' in m ?
 .ping.medio { color: #facc15; }
 .ping.ruim { color: #f87171; }
 .acoes { display: flex; gap: 8px; align-items: center; }
+.acoes { flex-wrap: wrap; }
+.mini { min-width: 40px; padding-inline: 0; }
+.vazio-lista { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 32px 20px; text-align: center; margin-bottom: 16px; }
+.vazio-lista :deep(svg) { width: 40px; height: 40px; color: var(--apagado); }
 .acoes select { min-height: 40px; max-width: 200px; }
 .ultimo { display: flex; align-items: center; gap: 16px; padding: 16px; margin-bottom: 16px; border-left: 3px solid var(--roxo); }
 .ultimo .icone { width: 48px; height: 48px; }

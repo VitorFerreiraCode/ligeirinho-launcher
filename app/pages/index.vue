@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { listarServidores, pingServidor, type Servidor, type Status } from '~/composables/useServidores'
+import { iconeGuardado, listarServidores, pingServidor, type Servidor, type Status } from '~/composables/useServidores'
 import { carregarAmigos, skinDe, textoAmigo, useAmigos } from '~/composables/useAmigos'
 import { enviarCrash, fecharJogo, jogar, porcentagem, textoEtapa, useJogo } from '~/composables/useJogo'
 import { lerConfig } from '~/composables/useConfig'
@@ -190,19 +190,19 @@ onMounted(async () => {
       <ul v-else class="amigos-on">
         <li v-for="a in amigosOnline" :key="a.uuid" class="com-icone"><CabecaSkin :skin="skinDe(a.uuid)" :tamanho="24" /><strong>{{ a.nome }}</strong> <span class="apagado">{{ textoAmigo(a) }}</span></li>
       </ul>
-      <NuxtLink to="/amigos" class="ver-amigos">{{ t('Ver amigos') }}</NuxtLink>
+      <NuxtLink to="/amigos" class="botao-2 ver-mais"><Icone nome="amigos" :tamanho="16" />{{ t('Ver amigos') }}</NuxtLink>
     </section>
     <section class="cartao painel">
       <h2 class="titulo">{{ t('Servidores da galera') }}</h2>
       <p v-if="!servidores.length" class="apagado">{{ t('Ping e jogadores online, entrar com um clique.') }}</p>
       <ul v-else class="amigos-on">
         <li v-for="s in servidores" :key="s.endereco" class="com-icone">
-          <img v-if="pings[s.endereco]?.icone" :src="pings[s.endereco]!.icone!" alt="" width="24" height="24" class="icone-servidor">
+          <img v-if="pings[s.endereco]?.icone ?? iconeGuardado(s.endereco)" :src="(pings[s.endereco]?.icone ?? iconeGuardado(s.endereco))!" alt="" width="24" height="24" class="icone-servidor">
           <span v-else class="icone-servidor vazio" aria-hidden="true"><Icone nome="servidores" :tamanho="14" /></span>
           <strong>{{ s.nome }}</strong> <span class="apagado">{{ textoPing(s.endereco) }}</span>
         </li>
       </ul>
-      <NuxtLink to="/servidores" class="ver-amigos">{{ t('Ver servidores') }}</NuxtLink>
+      <NuxtLink to="/servidores" class="botao-2 ver-mais"><Icone nome="servidores" :tamanho="16" />{{ t('Ver servidores') }}</NuxtLink>
     </section>
   </div>
 </template>
@@ -255,5 +255,5 @@ onMounted(async () => {
 .acoes-crash .botao-2 { text-decoration: none; }
 .link-fechar { margin-left: auto; background: none; border: 0; color: var(--apagado); text-decoration: underline; font: inherit; font-size: 14px; cursor: pointer; }
 .todos-logs { display: inline-block; margin: 0 20px 16px; font-size: 14px; }
-.ver-amigos { color: var(--lilas-claro); font-size: 14px; }
+.ver-mais { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; margin-top: 12px; padding: 0 14px; font-size: 14px; text-decoration: none; }
 </style>
