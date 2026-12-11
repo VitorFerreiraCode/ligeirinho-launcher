@@ -504,6 +504,8 @@ fn iniciar_presenca(jogo: Arc<Jogo>, contas: Arc<Contas>, api: Arc<ApiAmigos>) {
     tauri::async_runtime::spawn(async move {
         let mut anterior: Option<(presenca::Estado, bool, bool)> = None;
         let mut ultimo_envio = std::time::Instant::now() - std::time::Duration::from_secs(3600);
+        let mut ultimo_ping = std::time::Instant::now() - std::time::Duration::from_secs(3600);
+        let http = net::cliente();
         loop {
             let pastas = Pastas::padrao().ok();
             let cfg = pastas.as_ref().map(|p| config::ler(p, system::memoria_total_mb())).unwrap_or_default();
@@ -535,6 +537,17 @@ fn iniciar_presenca(jogo: Arc<Jogo>, contas: Arc<Contas>, api: Arc<ApiAmigos>) {
                 let (status, instancia, servidor) = estado.para_amigos(cfg.mostrar_servidor);
                 // Sem conta ou sem internet: tenta de novo na próxima volta, sem avisar ninguém.
                 let _ = amigos::presenca(&api.0, &contas, status, instancia.as_deref(), servidor.as_deref(), cfg.mostrar_servidor).await;
+            }
+            // Mantém a API acordada enquanto o launcher está aberto: no plano grátis do Render ela dorme
+            // depois de 15 min sem pedidos e leva até 1 min para voltar. Um GET leve ao abrir (acorda antes
+            // de o jogo precisar) e a cada 10 min; a presença acima já conta quando há conta logada.
+            if cfg.online && client_mod::API.starts_with("https://") && ultimo_ping.elapsed() >= std::time::Duration::from_secs(600) {
+                ultimo_ping = std::time::Instant::now();
+                let url = format!("{}/saude", client_mod::API.trim_end_matches('/'));
+                let http = http.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = http.get(url).timeout(std::time::Duration::from_secs(90)).send().await;
+                });
             }
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         }
