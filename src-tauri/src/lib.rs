@@ -401,11 +401,13 @@ async fn rodar(
                 jvm_extra.push(format!("-Dligeirinho.api={}", dev_local::API));
             }
         } else {
-            // Cosméticos online: o mod entra na API e vê os cosméticos de quem também usa o Ligeirinho.
-            // Com "online" desligado (Privacidade), fica só com os cosméticos locais.
-            if client_mod::API.starts_with("https://") && cfg.online {
+            // Cosméticos online (beta): o mod pega tudo da API e vê os de quem também usa o Ligeirinho.
+            // Com "online" desligado (Privacidade), o mod não fala com a API e os cosméticos ficam desligados.
+            if client_mod::API.starts_with("https://") {
                 jvm_extra.push(format!("-Dligeirinho.api={}", client_mod::API.trim_end_matches('/')));
-                jvm_extra.push("-Dligeirinho.nuvem=true".into());
+            }
+            if !cfg.online {
+                jvm_extra.push("-Dligeirinho.online=false".into());
             }
             // Obrigatório: sem o client conferido, a instância PvP não abre.
             let pronto = garantir_client(app, client).await?;

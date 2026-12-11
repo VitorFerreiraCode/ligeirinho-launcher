@@ -32,6 +32,8 @@ jobs:
       LIGEIRINHO_CANAL: ${{ vars.LIGEIRINHO_CANAL || 'alpha' }}
       LIGEIRINHO_DISCORD_ID: ${{ vars.LIGEIRINHO_DISCORD_ID }}
       LIGEIRINHO_SITE_URL: ${{ vars.LIGEIRINHO_SITE_URL }}
+      # O jar do mod fica na pré-release ligeirinho-client do GitHub (a API no Render perde arquivos a cada deploy).
+      LIGEIRINHO_MOD_MANIFESTO: ${{ vars.LIGEIRINHO_MOD_MANIFESTO || 'https://github.com/VitorFerreiraCode/ligeirinho-launcher/releases/download/ligeirinho-client/manifesto.json' }}
     steps:
       - uses: actions/checkout@v4
 
