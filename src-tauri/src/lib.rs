@@ -401,6 +401,12 @@ async fn rodar(
                 jvm_extra.push(format!("-Dligeirinho.api={}", dev_local::API));
             }
         } else {
+            // Cosméticos online: o mod entra na API e vê os cosméticos de quem também usa o Ligeirinho.
+            // Com "online" desligado (Privacidade), fica só com os cosméticos locais.
+            if client_mod::API.starts_with("https://") && cfg.online {
+                jvm_extra.push(format!("-Dligeirinho.api={}", client_mod::API.trim_end_matches('/')));
+                jvm_extra.push("-Dligeirinho.nuvem=true".into());
+            }
             // Obrigatório: sem o client conferido, a instância PvP não abre.
             let pronto = garantir_client(app, client).await?;
             client_mod::instalar(&pronto, &pastas.instancia(pasta)).map_err(|e| e.to_string())?;

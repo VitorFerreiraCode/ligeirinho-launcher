@@ -27,9 +27,9 @@
         "default-src": "'self'",
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
-        "img-src": "'self' data: https://textures.minecraft.net https://cdn.modrinth.com http://127.0.0.1:8787",
+        "img-src": "'self' data: https://textures.minecraft.net https://cdn.modrinth.com http://127.0.0.1:8787 http://127.0.0.1:8790 https://*.onrender.com",
         "font-src": "'self' data:",
-        "connect-src": "'self' ipc: http://ipc.localhost http://127.0.0.1:8787",
+        "connect-src": "'self' ipc: http://ipc.localhost http://127.0.0.1:8787 http://127.0.0.1:8790 https://*.onrender.com",
         "object-src": "'none'",
         "base-uri": "'self'",
         "form-action": "'none'",
@@ -39,9 +39,9 @@
         "default-src": "'self' http://localhost:3000",
         "script-src": "'self' 'unsafe-inline' 'unsafe-eval' http://localhost:3000",
         "style-src": "'self' 'unsafe-inline' http://localhost:3000",
-        "img-src": "'self' data: https://textures.minecraft.net https://cdn.modrinth.com http://127.0.0.1:8787 http://localhost:3000",
+        "img-src": "'self' data: https://textures.minecraft.net https://cdn.modrinth.com http://127.0.0.1:8787 http://127.0.0.1:8790 https://*.onrender.com http://localhost:3000",
         "font-src": "'self' data: http://localhost:3000",
-        "connect-src": "'self' ipc: http://ipc.localhost http://127.0.0.1:8787 http://localhost:3000 ws://localhost:3000"
+        "connect-src": "'self' ipc: http://ipc.localhost http://127.0.0.1:8787 http://127.0.0.1:8790 https://*.onrender.com http://localhost:3000 ws://localhost:3000"
       }
     }
   },
