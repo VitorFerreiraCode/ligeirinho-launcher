@@ -23,10 +23,21 @@ use tokio::io::AsyncWriteExt;
 use crate::paths::Pastas;
 use crate::{Erro, Resultado};
 
+/// API de produção (Render), usada quando a compilação não traz `LIGEIRINHO_API_URL`.
+pub const API_PRODUCAO: &str = "https://ligeirinho-api-rayu.onrender.com";
+
 /// Endereço da API (a mesma dos cosméticos), fixado na compilação por `LIGEIRINHO_API_URL`.
+/// Sem ela (ou vazia, como a CI passa quando a variável não existe): a local em debug, a de
+/// produção no build de release.
 pub const API: &str = match option_env!("LIGEIRINHO_API_URL") {
-    Some(u) => u,
-    None => "http://127.0.0.1:8790",
+    Some(u) if !u.is_empty() => u,
+    _ => {
+        if cfg!(debug_assertions) {
+            "http://127.0.0.1:8790"
+        } else {
+            API_PRODUCAO
+        }
+    }
 };
 
 /// Canal do launcher (alpha, beta, rc, stable), fixado na compilação.

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // Pré-visualização 3D do jogador com os cosméticos (three.js). A lógica de montar o boneco fica
 // em ~/lib/boneco; aqui só o ciclo de vida, o tamanho, o arraste e o movimento reduzido.
+import { invoke } from '@tauri-apps/api/core'
 import type { ItemCatalogo } from '~/composables/useCosmeticos'
+import { noTauri } from '~/composables/useNucleo'
 import { carregarImagem, carregarModelo, Cena, skinPadrao, type Equipado } from '~/lib/boneco'
 
 const props = defineProps<{
@@ -30,7 +32,11 @@ async function aplicarSkin() {
   let fonte: HTMLImageElement | HTMLCanvasElement = skinPadrao()
   if (props.skin) {
     try {
-      fonte = await carregarImagem(props.skin)
+      // Skin da Mojang: pelo núcleo, como data URL (o cache do webview pode servir a imagem sem CORS).
+      const url = props.skin.startsWith('https://textures.minecraft.net/') && noTauri()
+        ? (await invoke<string | null>('skin_imagem', { url: props.skin })) ?? props.skin
+        : props.skin
+      fonte = await carregarImagem(url)
     } catch {
       // Sem a skin (offline ou fora do ar): fica a padrão.
     }

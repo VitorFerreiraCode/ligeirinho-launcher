@@ -19,18 +19,8 @@ use crate::dispositivo::{Bloqueio, RemotoResumo, SessaoApi, MSG_OUTRO_COMPUTADOR
 use crate::sessao::Sessao;
 use crate::{Erro, Resultado};
 
-/// Endereço do backend, fixado na compilação por `LIGEIRINHO_API_URL`. Sem ele, só builds de
-/// debug têm um padrão (o `wrangler dev` local).
-pub const API_URL: &str = match option_env!("LIGEIRINHO_API_URL") {
-    Some(url) => url,
-    None => {
-        if cfg!(debug_assertions) {
-            "http://127.0.0.1:8787"
-        } else {
-            ""
-        }
-    }
-};
+/// Endereço da API: o mesmo do client (`client_mod::API`), com a de produção como padrão no release.
+pub const API_URL: &str = crate::client_mod::API;
 
 const MOJANG_JOIN: &str = "https://sessionserver.mojang.com/session/minecraft/join";
 

@@ -6,6 +6,18 @@ import { lerConfig } from '~/composables/useConfig'
 import { noTauri } from '~/composables/useNucleo'
 import { carregarInstancias, haQuanto, porUltimoJogo, rotuloLoader, tempoJogado, useInstancias } from '~/composables/useInstancias'
 import { textoClient, useClient, verificarClient } from '~/composables/useClient'
+import { contaAtiva, useContas } from '~/composables/useContas'
+import { carregarCosmeticos, equipadosDe, useCosmeticos, type ItemCatalogo } from '~/composables/useCosmeticos'
+
+// Seu personagem no destaque: a skin da conta com os cosméticos equipados (sem conta, o gato).
+const contas = useContas()
+const conta = computed(() => contaAtiva(contas.value))
+const cosmeticos = useCosmeticos()
+const vestidos = computed<ItemCatalogo[]>(() => {
+  const eq = equipadosDe(cosmeticos.value)
+  return cosmeticos.value.itens.filter((i) => eq[i.tipo] === i.id)
+})
+watch(() => conta.value?.id, (id) => { if (id && noTauri()) void carregarCosmeticos() }, { immediate: true })
 
 const client = useClient()
 const ehPvp = computed(() => escolhida.value === 'pvp-classico')
@@ -106,7 +118,8 @@ onMounted(async () => {
 <template>
   <Cabecalho :titulo="t('Início')" />
   <section class="cartao destaque">
-    <img class="gato" src="/mascote.svg" alt="" width="260" height="280">
+    <div v-if="conta" class="personagem"><PreviewJogador :skin="conta.skin" :itens="vestidos" :rotulo="conta.nome" /></div>
+    <img v-else class="gato" src="/mascote.svg" alt="" width="260" height="280">
     <div class="topo">
       <h2 class="titulo">{{ tituloDestaque }}</h2>
       <p class="apagado">{{ t('Escolha a instância. O Ligeirinho instala o jogo, o loader e o Java sozinho.') }}</p>
@@ -203,6 +216,7 @@ onMounted(async () => {
 .estado-client .link { background: none; border: 0; color: var(--lilas-claro); text-decoration: underline; padding: 0; font-size: 13px; }
 .destaque { position: relative; overflow: hidden; padding: 40px; display: flex; flex-direction: column; gap: 28px; }
 .gato { position: absolute; right: 40px; top: 16px; pointer-events: none; }
+.personagem { position: absolute; right: 24px; top: 0; bottom: 0; width: 280px; }
 .topo, .versoes, .jogar, .barra, .erro { position: relative; }
 .topo h2 { margin: 0; font-size: 56px; line-height: 1; }
 .topo p { margin: 6px 0 0; font-size: 16px; }
@@ -228,7 +242,7 @@ onMounted(async () => {
 .painel { padding: 24px; }
 .painel h2 { margin: 0 0 12px; font-size: 20px; font-weight: 800; }
 .painel p { margin: 0; line-height: 1.5; font-size: 14px; }
-@media (max-width: 1100px) { .gato { opacity: 0.25; } }
+@media (max-width: 1100px) { .gato, .personagem { opacity: 0.25; pointer-events: none; } }
 .amigos-on { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .com-icone { display: flex; align-items: center; gap: 8px; }
 .icone-servidor { width: 24px; height: 24px; flex: none; image-rendering: pixelated; }

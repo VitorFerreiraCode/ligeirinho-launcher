@@ -43,6 +43,30 @@ pub async fn de(http: &reqwest::Client, uuid: &str) -> Option<String> {
     url
 }
 
+/// PNG da skin como data URL, para o boneco 3D do launcher. Buscar pelo núcleo evita o cache do
+/// webview, que pode servir a mesma imagem sem CORS (já usada pela cabeça) e estragar a textura.
+/// Só aceita `https://textures.minecraft.net/texture/...`; guarda em memória por 6 horas.
+pub async fn imagem(http: &reqwest::Client, url: &str) -> Option<String> {
+    static IMAGENS: Mutex<Option<HashMap<String, (Instant, String)>>> = Mutex::new(None);
+    let url = crate::contas::microsoft::skin_segura(url)?;
+    if let Some((quando, dados)) = IMAGENS.lock().unwrap().as_ref().and_then(|c| c.get(&url).cloned())
+        && quando.elapsed() < VALIDADE
+    {
+        return Some(dados);
+    }
+    let r = http.get(&url).send().await.ok()?;
+    if !r.status().is_success() {
+        return None;
+    }
+    let bytes = r.bytes().await.ok()?;
+    if bytes.len() > 64 * 1024 || !bytes.starts_with(b"\x89PNG") {
+        return None;
+    }
+    let dados = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes));
+    IMAGENS.lock().unwrap().get_or_insert_with(HashMap::new).insert(url, (Instant::now(), dados.clone()));
+    Some(dados)
+}
+
 // --- Trocar a skin da conta oficial --------------------------------------------------------
 // Vai direto na API de perfil da Mojang com o token do Minecraft da conta Microsoft: a skin muda
 // na conta oficial (site do Minecraft, qualquer launcher, qualquer servidor), não só no Ligeirinho.

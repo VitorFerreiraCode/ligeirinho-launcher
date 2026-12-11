@@ -899,7 +899,19 @@ async fn cosmeticos_equipar(
     id: Option<String>,
 ) -> Result<Equipados, String> {
     let tipo = Tipo::de_texto(&tipo).ok_or("Tipo de cosmético desconhecido.")?;
-    cosmeticos.equipar(&contas, tipo, id.as_deref()).await.map_err(|e| e.to_string())
+    let r = cosmeticos.equipar(&contas, tipo, id.as_deref()).await.map_err(|e| e.to_string())?;
+    avisar_jogo_cosmeticos();
+    Ok(r)
+}
+
+/// Avisa o mod (jogo aberto) que os cosméticos mudaram no launcher: ele relê da API na hora,
+/// sem esperar a releitura de 30 s. Um arquivo com a hora, na pasta compartilhada do PvP.
+fn avisar_jogo_cosmeticos() {
+    let Ok(p) = Pastas::padrao() else { return };
+    let pasta = p.instancia(INSTANCIA_PVP).join("ligeirinho");
+    if std::fs::create_dir_all(&pasta).is_ok() {
+        let _ = std::fs::write(pasta.join("cosmeticos-sinal"), chrono_ms().to_string());
+    }
 }
 
 // --- Mods e conteúdo (Fase 5) -------------------------------------------
@@ -1032,6 +1044,12 @@ fn servidores_listar() -> Result<Vec<servidores::Servidor>, String> {
 #[tauri::command]
 async fn skin_de(uuid: String) -> Option<String> {
     ligeirinho_core::skins::de(&net::cliente(), &uuid).await
+}
+
+/// Skin (URL da Mojang) como data URL, para o boneco 3D.
+#[tauri::command]
+async fn skin_imagem(url: String) -> Option<String> {
+    ligeirinho_core::skins::imagem(&net::cliente(), &url).await
 }
 
 #[tauri::command]
@@ -1375,6 +1393,7 @@ pub fn run() {
             logs_listar,
             gpu_detectada,
             skin_trocar,
+            skin_imagem,
             skin_resetar,
             sessao_api_estado,
             sessao_api_usar_aqui,
