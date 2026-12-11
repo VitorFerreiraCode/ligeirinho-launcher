@@ -532,11 +532,16 @@ fn iniciar_presenca(jogo: Arc<Jogo>, contas: Arc<Contas>, api: Arc<ApiAmigos>) {
                 }
                 anterior = Some(agora);
             }
-            if cfg.online && (mudou || ultimo_envio.elapsed() >= std::time::Duration::from_secs(30)) {
+            if cfg.online && (mudou || ultimo_envio.elapsed() >= std::time::Duration::from_secs(60)) {
                 ultimo_envio = std::time::Instant::now();
-                let (status, instancia, servidor) = estado.para_amigos(cfg.mostrar_servidor);
+                let (status, _, servidor) = estado.para_amigos(cfg.mostrar_servidor);
+                // Instância para os amigos poderem entrar na sessão (nome, modpack, versão, loader).
+                let reportada = match (&estado, &pastas) {
+                    (presenca::Estado::Jogando { .. }, Some(p)) => jogo.atual.lock().unwrap().clone().and_then(|(_, pasta, _)| instancia_para_amigos(p, &pasta)),
+                    _ => None,
+                };
                 // Sem conta ou sem internet: tenta de novo na próxima volta, sem avisar ninguém.
-                let _ = amigos::presenca(&api.0, &contas, status, instancia.as_deref(), servidor.as_deref(), cfg.mostrar_servidor).await;
+                let _ = amigos::presenca(&api.0, &contas, status, reportada.as_ref(), servidor.as_deref(), cfg.mostrar_servidor).await;
             }
             // Mantém a API acordada enquanto o launcher está aberto: no plano grátis do Render ela dorme
             // depois de 15 min sem pedidos e leva até 1 min para voltar. Um GET leve ao abrir (acorda antes
@@ -552,6 +557,46 @@ fn iniciar_presenca(jogo: Arc<Jogo>, contas: Arc<Contas>, api: Arc<ApiAmigos>) {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         }
     });
+}
+
+/// A instância aberta no formato da presença (nome, ícone, modpack, Minecraft e loader).
+fn instancia_para_amigos(p: &Pastas, id: &str) -> Option<amigos::PresencaInstancia> {
+    let i = instancias::achar(p, id)?;
+    Some(amigos::PresencaInstancia {
+        nome: i.nome,
+        icone: amigos::icone_valido(i.icone_dados),
+        modpack: i.modpack.map(|m| match m.projeto {
+            Some(projeto) => amigos::PresencaModpack { fonte: "modrinth".into(), id: projeto, versao: Some(m.versao), nome: m.nome },
+            None => amigos::PresencaModpack { fonte: "local".into(), id: m.nome.clone(), versao: Some(m.versao), nome: m.nome },
+        }),
+        minecraft: i.versao,
+        loader: Some(i.loader),
+    })
+}
+
+/// Resultado de "Entrar na sessão": o que a tela faz em seguida.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EntrarSessao {
+    /// Instâncias locais compatíveis (mesma versão primeiro). Vazia: instalar o modpack ou nada a fazer.
+    instancias: Vec<amigos::Compativel>,
+    /// Projeto do Modrinth para o "Instalar modpack" quando não há instância compatível.
+    instalar: Option<String>,
+}
+
+/// Procura as instâncias locais que servem para entrar na sessão do amigo.
+#[tauri::command]
+fn sessao_amigo_procurar(alvo: amigos::PresencaInstancia) -> Result<EntrarSessao, String> {
+    let locais = instancias::listar(&pastas()?);
+    let instancias = amigos::compativeis(&locais, &alvo);
+    let instalar = alvo.modpack.filter(|m| m.fonte == "modrinth").map(|m| m.id);
+    Ok(EntrarSessao { instancias, instalar })
+}
+
+/// Abre a instância escolhida já conectando no servidor do amigo (o endereço vem da presença dele).
+#[tauri::command]
+fn sessao_amigo_entrar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, contas: State<'_, Arc<Contas>>, client: State<'_, Arc<ClientMod>>, instancia_id: String, endereco: String) -> Result<(), String> {
+    jogar(app, jogo, contas, client, instancia_id, Some(endereco))
 }
 
 /// Com "online" desligado (Privacidade), nada vai para a nuvem do Ligeirinho.
@@ -688,6 +733,252 @@ async fn amigos_responder(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<Api
 async fn amigos_remover(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>, uuid: String) -> Result<(), String> {
     online_ligado()?;
     amigos::remover(&api.0, &contas, &uuid).await.map_err(|e| e.to_string())
+}
+
+// --- Convites e amigos no jogo (fase 6) ---------------------------------
+
+use amigos::jogo::{self as ponte, Acao};
+use amigos::{Convite, ListaConvites};
+
+/// O que o launcher sabe dos convites e o que vai para o mod no próximo `amigos.json`.
+#[derive(Default)]
+struct Convites {
+    lista: Mutex<ListaConvites>,
+    aviso: Mutex<Option<ponte::Aviso>>,
+    conectar: Mutex<Option<ponte::Conectar>>,
+    /// Pede ao laço que releia tudo já (resposta pela tela, convite enviado).
+    reler: std::sync::atomic::AtomicBool,
+}
+
+impl Convites {
+    fn avisar(&self, texto: impl Into<String>) {
+        *self.aviso.lock().unwrap() = Some(ponte::Aviso { texto: texto.into(), em: chrono_ms() });
+    }
+}
+
+/// Onde o jogador está agora: (pasta da instância, servidor), se o jogo está aberto num servidor.
+fn servidor_atual(jogo: &Jogo) -> Option<(String, String)> {
+    let (_, pasta, _) = jogo.atual.lock().unwrap().clone()?;
+    match presenca::ler_estado_mod(&Pastas::padrao().ok()?.instancia(&pasta))? {
+        presenca::Onde::Servidor(s) => Some((pasta, s)),
+        _ => None,
+    }
+}
+
+/// Instância para entrar no servidor do convite: a de quem convidou, se existir aqui; senão o PvP clássico.
+fn instancia_do_convite(c: &Convite) -> String {
+    c.instancia.as_deref().filter(|i| instancia(i).is_some()).unwrap_or(INSTANCIA_PVP).to_string()
+}
+
+async fn enviar_convite(api: &ApiAmigos, contas: &Contas, jogo: &Jogo, uuid: &str) -> Result<Convite, String> {
+    online_ligado()?;
+    let (pasta, servidor) = servidor_atual(jogo).ok_or("Entre em um servidor (com o Ligeirinho Client) para convidar seus amigos.")?;
+    amigos::convidar(&api.0, contas, uuid, &servidor, Some(&pasta)).await.map_err(|e| e.to_string())
+}
+
+/// A cada segundo: lê as ações do mod; a cada 10 s, os convites (avisa a tela dos novos); com o jogo
+/// aberto, a cada 15 s, os amigos, e grava tudo em `ligeirinho/amigos.json` para o mod.
+fn iniciar_convites(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, api: Arc<ApiAmigos>, convites: Arc<Convites>) {
+    use std::time::{Duration, Instant};
+    tauri::async_runtime::spawn(async move {
+        let longe = Instant::now() - Duration::from_secs(3600);
+        let (mut ultimo_convites, mut ultimo_amigos) = (longe, longe);
+        let mut vistos: std::collections::HashSet<String> = Default::default();
+        let mut primeira = true;
+        let mut amigos_jogo: Vec<amigos::Amigo> = Vec::new();
+        let mut erro: Option<String> = None;
+        let mut gravado: Option<ponte::ParaMod> = None;
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let pastas = Pastas::padrao().ok();
+            let online = pastas.as_ref().is_some_and(|p| config::ler(p, system::memoria_total_mb()).online);
+            let aberto = jogo.atual.lock().unwrap().clone().map(|(_, pasta, _)| pasta);
+            let pasta_jogo = aberto.as_ref().zip(pastas.as_ref()).map(|(i, p)| p.instancia(i));
+            let mut mudou = convites.reler.swap(false, std::sync::atomic::Ordering::Relaxed);
+
+            // Ações do mod (só existem com o jogo aberto).
+            if let Some(pasta) = &pasta_jogo {
+                for acao in ponte::tirar_acoes(pasta) {
+                    mudou = true;
+                    if !online {
+                        convites.avisar("Amigos estão desligados nas Configurações do launcher (Privacidade).");
+                        continue;
+                    }
+                    match acao {
+                        Acao::Convidar { uuid } => match enviar_convite(&api, &contas, &jogo, &uuid).await {
+                            Ok(c) => convites.avisar(format!("Convite enviado para {}.", c.nome)),
+                            Err(e) => convites.avisar(e),
+                        },
+                        Acao::Aceitar { id } => match amigos::responder_convite(&api.0, &contas, &id, true).await {
+                            Ok(Some(c)) => {
+                                *convites.conectar.lock().unwrap() = Some(ponte::Conectar { servidor: c.servidor.clone(), em: chrono_ms() });
+                                convites.avisar(format!("Entrando em {} com {}…", c.servidor, c.nome));
+                            }
+                            Ok(None) => {}
+                            Err(e) => convites.avisar(e.to_string()),
+                        },
+                        Acao::Recusar { id } => {
+                            if let Err(e) = amigos::responder_convite(&api.0, &contas, &id, false).await {
+                                convites.avisar(e.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            if !online {
+                if let Some(pasta) = &pasta_jogo {
+                    let dados = ponte::ParaMod {
+                        formato: 1,
+                        erro: Some("Amigos estão desligados nas Configurações do launcher (Privacidade).".into()),
+                        aviso: convites.aviso.lock().unwrap().clone(),
+                        ..Default::default()
+                    };
+                    if gravado.as_ref().map(|g| (&g.erro, &g.aviso)) != Some((&dados.erro, &dados.aviso)) {
+                        let _ = ponte::gravar(pasta, &ponte::ParaMod { atualizado_em: chrono_ms(), ..dados.clone() });
+                        gravado = Some(dados);
+                    }
+                }
+                continue;
+            }
+
+            if mudou || ultimo_convites.elapsed() >= Duration::from_secs(10) {
+                ultimo_convites = Instant::now();
+                match amigos::convites(&api.0, &contas).await {
+                    Ok(l) => {
+                        for c in &l.recebidos {
+                            // Na primeira leitura, os que já estavam lá não viram notificação de novo.
+                            if vistos.insert(c.id.clone()) && !primeira {
+                                let _ = app.emit("convite-novo", c);
+                                mudou = true;
+                            }
+                        }
+                        primeira = false;
+                        let _ = app.emit("convites", &l);
+                        *convites.lista.lock().unwrap() = l;
+                        erro = None;
+                    }
+                    Err(e) => erro = Some(e.to_string()),
+                }
+            }
+
+            let Some(pasta) = &pasta_jogo else {
+                // Jogo fechado: o próximo começa sem aviso nem pedido de conexão velhos.
+                gravado = None;
+                convites.conectar.lock().unwrap().take();
+                convites.aviso.lock().unwrap().take();
+                continue;
+            };
+            if mudou || ultimo_amigos.elapsed() >= Duration::from_secs(15) {
+                ultimo_amigos = Instant::now();
+                match amigos::listar(&api.0, &contas).await {
+                    Ok(mut l) => {
+                        l.amigos.sort_by(|a, b| b.online.cmp(&a.online).then_with(|| a.nome.to_lowercase().cmp(&b.nome.to_lowercase())));
+                        amigos_jogo = l.amigos;
+                        erro = None;
+                    }
+                    Err(e) => erro = Some(e.to_string()),
+                }
+            }
+            let dados = ponte::ParaMod {
+                formato: 1,
+                atualizado_em: 0,
+                erro: erro.clone().map(|e| format!("Não deu para falar com o Ligeirinho: {e}")),
+                amigos: amigos_jogo.clone(),
+                convites: convites.lista.lock().unwrap().recebidos.clone(),
+                aviso: convites.aviso.lock().unwrap().clone(),
+                conectar: convites.conectar.lock().unwrap().clone(),
+            };
+            // Só grava quando muda (o mod relê pela data do arquivo).
+            if gravado.as_ref() != Some(&dados) {
+                if let Err(e) = ponte::gravar(pasta, &ponte::ParaMod { atualizado_em: chrono_ms(), ..dados.clone() }) {
+                    eprintln!("[convites] não gravou amigos.json: {e}");
+                }
+                gravado = Some(dados);
+            }
+        }
+    });
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConvitesTela {
+    #[serde(flatten)]
+    lista: ListaConvites,
+    /// Servidor onde o jogador está agora (o botão Convidar só aparece com ele).
+    servidor_atual: Option<String>,
+}
+
+#[tauri::command]
+async fn convites_listar(
+    contas: State<'_, Arc<Contas>>,
+    api: State<'_, Arc<ApiAmigos>>,
+    jogo: State<'_, Arc<Jogo>>,
+    convites: State<'_, Arc<Convites>>,
+) -> Result<ConvitesTela, String> {
+    online_ligado()?;
+    let lista = amigos::convites(&api.0, &contas).await.map_err(|e| e.to_string())?;
+    *convites.lista.lock().unwrap() = lista.clone();
+    Ok(ConvitesTela { lista, servidor_atual: servidor_atual(&jogo).map(|(_, s)| s) })
+}
+
+#[tauri::command]
+async fn convites_enviar(
+    contas: State<'_, Arc<Contas>>,
+    api: State<'_, Arc<ApiAmigos>>,
+    jogo: State<'_, Arc<Jogo>>,
+    convites: State<'_, Arc<Convites>>,
+    uuid: String,
+) -> Result<Convite, String> {
+    let c = enviar_convite(&api, &contas, &jogo, &uuid).await?;
+    convites.avisar(format!("Convite enviado para {}.", c.nome));
+    convites.reler.store(true, std::sync::atomic::Ordering::Relaxed);
+    Ok(c)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConviteAceito {
+    servidor: String,
+    /// Instância para abrir (a tela chama `servidores_entrar` com ela quando `no_jogo` é falso).
+    instancia: String,
+    /// O jogo já está aberto com o Ligeirinho Client: ele mesmo troca de servidor.
+    no_jogo: bool,
+}
+
+#[tauri::command]
+async fn convites_responder(
+    contas: State<'_, Arc<Contas>>,
+    api: State<'_, Arc<ApiAmigos>>,
+    jogo: State<'_, Arc<Jogo>>,
+    convites: State<'_, Arc<Convites>>,
+    id: String,
+    aceitar: bool,
+) -> Result<Option<ConviteAceito>, String> {
+    online_ligado()?;
+    // Jogo aberto: só dá para trocar de servidor por dentro se for uma instância com o Ligeirinho Client.
+    let aberto = jogo.atual.lock().unwrap().clone().map(|(_, pasta, _)| pasta);
+    let no_jogo = match (&aberto, aceitar) {
+        (Some(pasta), true) => {
+            let com_mod = Pastas::padrao().is_ok_and(|p| p.instancia(pasta).join("ligeirinho").join("estado.json").is_file());
+            if !com_mod {
+                return Err("Feche o jogo aberto para entrar no servidor do convite.".into());
+            }
+            true
+        }
+        _ => jogo.fechar.lock().unwrap().is_some() && aceitar,
+    };
+    if no_jogo && aberto.is_none() {
+        return Err("O jogo está abrindo. Espere ele terminar para aceitar o convite.".into());
+    }
+    let r = amigos::responder_convite(&api.0, &contas, &id, aceitar).await.map_err(|e| e.to_string())?;
+    convites.reler.store(true, std::sync::atomic::Ordering::Relaxed);
+    Ok(r.map(|c| {
+        if no_jogo {
+            *convites.conectar.lock().unwrap() = Some(ponte::Conectar { servidor: c.servidor.clone(), em: chrono_ms() });
+            convites.avisar(format!("Entrando em {} com {}…", c.servidor, c.nome));
+        }
+        ConviteAceito { instancia: instancia_do_convite(&c), servidor: c.servidor, no_jogo }
+    }))
 }
 
 // --- Backup de mundos ---------------------------------------------------
@@ -1048,6 +1339,12 @@ async fn skin_de(uuid: String) -> Option<String> {
     ligeirinho_core::skins::de(&net::cliente(), &uuid).await
 }
 
+/// Modelo (JSON) ou textura (data URL) de um cosmético, buscado pelo núcleo (o webview não recebe CORS).
+#[tauri::command]
+async fn cosmeticos_arquivo(cosmeticos: State<'_, Arc<Cosmeticos>>, url: String) -> Result<String, String> {
+    cosmeticos.arquivo(&url).await.map_err(|e| e.to_string())
+}
+
 /// Skin (URL da Mojang) como data URL, para o boneco 3D.
 #[tauri::command]
 async fn skin_imagem(url: String) -> Option<String> {
@@ -1067,6 +1364,22 @@ async fn servidores_ping(endereco: String) -> Result<servidores::Status, String>
 #[tauri::command]
 fn servidores_adicionar(nome: String, endereco: String) -> Result<servidores::Servidor, String> {
     servidores::adicionar(&pastas()?.raiz, &nome, &endereco).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn servidores_editar(endereco: String, nome: String, novo_endereco: String) -> Result<servidores::Servidor, String> {
+    servidores::editar(&pastas()?.raiz, &endereco, &nome, &novo_endereco).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn servidores_mover(endereco: String, delta: i32) -> Result<(), String> {
+    servidores::mover(&pastas()?.raiz, &endereco, delta).map_err(|e| e.to_string())
+}
+
+/// Abre a instância já conectando no servidor (`host[:porta]`). Usado pela tela e pelos convites.
+#[tauri::command]
+fn servidores_entrar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, contas: State<'_, Arc<Contas>>, client: State<'_, Arc<ClientMod>>, instancia_id: String, endereco: String) -> Result<(), String> {
+    jogar(app, jogo, contas, client, instancia_id, Some(endereco))
 }
 
 #[tauri::command]
@@ -1265,6 +1578,7 @@ pub fn run() {
     let cosmeticos = Arc::new(Cosmeticos::new(cosmeticos::API_URL, net::cliente()).com_sessao(sessao_api.clone()));
     let client = Arc::new(ClientMod::default());
     let api_amigos = Arc::new(ApiAmigos(Cosmeticos::new(client_mod::API, net::cliente()).com_sessao(sessao_api)));
+    let convites = Arc::new(Convites::default());
     tauri::Builder::default()
         // Precisa vir primeiro: um segundo launcher (atalho com --jogar) entrega os argumentos
         // para o que já está aberto e fecha.
@@ -1280,8 +1594,10 @@ pub fn run() {
         .manage(api_amigos.clone())
         .manage(contas.clone())
         .manage(cosmeticos)
+        .manage(convites.clone())
         .setup(move |app| {
             iniciar_presenca(jogo.clone(), contas.clone(), api_amigos.clone());
+            iniciar_convites(app.handle().clone(), jogo.clone(), contas.clone(), api_amigos.clone(), convites.clone());
             if let Err(e) = bandeja::criar(
                 app.handle(),
                 jogar_de_fora,
@@ -1368,6 +1684,7 @@ pub fn run() {
             ativar_conta,
             remover_conta,
             cosmeticos_catalogo,
+            cosmeticos_arquivo,
             cosmeticos_eu,
             cosmeticos_equipar,
             conteudo_listar,
@@ -1420,8 +1737,16 @@ pub fn run() {
             backup_mundos_todos,
             servidores_adicionar,
             servidores_remover,
+            servidores_editar,
+            servidores_mover,
+            servidores_entrar,
             importar_instancia,
-            modpack_exportar
+            modpack_exportar,
+            convites_listar,
+            convites_enviar,
+            convites_responder,
+            sessao_amigo_procurar,
+            sessao_amigo_entrar
         ])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Ligeirinho Launcher")

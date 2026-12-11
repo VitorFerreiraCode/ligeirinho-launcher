@@ -4,6 +4,7 @@
     <main class="conteudo">
       <AvisoAtualizacao />
       <AvisoSessao />
+      <AvisoConvite />
       <NuxtPage />
     </main>
     <Paleta />
