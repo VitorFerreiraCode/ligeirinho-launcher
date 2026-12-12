@@ -41,6 +41,8 @@ export default {
   'Cabeça': 'Head',
   'Auras': 'Auras',
   'Aura': 'Aura',
+  'Pets': 'Pets',
+  'Pet': 'Pet',
   'Clique para pré-visualizar. Você pode equipar um item de cada tipo.': 'Click to preview. You can equip one item of each type.',
   'Pré-visualização': 'Preview',
   'Pré-visualização do jogador. Arraste ou use as setas para girar.': 'Player preview. Drag or use the arrow keys to rotate.',

@@ -1,7 +1,7 @@
 // Ligeirinho Launcher — GPL-3.0-only
 // Boneco do jogador em three.js, com a skin 64x64 e os cosméticos no formato de
-// client/docs/cosmeticos.md (caixas com UV em caixa, ossos cabeca/corpo, pivô, rotação, filhos,
-// animações capa/asas/flutuar e partículas das auras).
+// client/docs/cosmeticos.md (caixas com UV em caixa, ossos cabeca/corpo/pet, pivô, rotação, filhos,
+// animações capa/asas/flutuar/nuvem/gorro/pet-boneco/pet-slime e partículas das auras e pets).
 //
 // Unidades em pixels do Minecraft. Coordenadas do jogador: origem no chão entre os pés, +y para
 // cima, +z para a frente e +x para a esquerda do jogador (as mesmas do three.js com o boneco
@@ -25,9 +25,12 @@ export interface Caixa {
   espelhar?: boolean
 }
 
+/** `pet`: o pet anda ao lado do jogador, em coordenadas próprias (origem no chão embaixo dele). */
+export type Osso = 'cabeca' | 'corpo' | 'pet'
+
 export interface Parte {
   nome: string
-  osso: 'cabeca' | 'corpo'
+  osso: Osso
   pivo: Vec3
   rotacao: Vec3
   caixas: Caixa[]
@@ -38,13 +41,14 @@ export interface Particulas {
   cor: string
   cor2: string
   quantidade: number
-  forma: 'faisca' | 'orbita' | 'chama'
+  forma: 'faisca' | 'orbita' | 'chama' | 'neve'
   altura: [number, number]
   raio: number
   velocidade: number
 }
 
-export type Animacao = 'nenhuma' | 'capa' | 'asas' | 'flutuar'
+const ANIMACOES = ['nenhuma', 'capa', 'asas', 'flutuar', 'nuvem', 'gorro', 'pet-boneco', 'pet-slime'] as const
+export type Animacao = (typeof ANIMACOES)[number]
 
 export interface Modelo {
   textura: [number, number]
@@ -53,6 +57,8 @@ export interface Modelo {
   particulas: Particulas | null
   quadros?: number
   msPorQuadro?: number
+  /** Escala do modelo inteiro em volta da origem (pets). */
+  escala?: number
 }
 
 const LIMITE_CAIXAS = 256
@@ -72,12 +78,12 @@ export function validarModelo(json: unknown): Modelo {
   const m = json as Record<string, unknown>
   const textura = numeros(m.textura, 2, 'textura') as [number, number]
   if (textura[0] < 1 || textura[1] < 1) throw new Error('textura: tamanho inválido')
-  const animacao = (['nenhuma', 'capa', 'asas', 'flutuar'] as const).find((a) => a === m.animacao) ?? 'nenhuma'
+  const animacao = ANIMACOES.find((a) => a === m.animacao) ?? 'nenhuma'
   let caixas = 0
-  const parte = (p: unknown, osso: 'cabeca' | 'corpo' | null, profundidade: number): Parte => {
+  const parte = (p: unknown, osso: Osso | null, profundidade: number): Parte => {
     if (profundidade > LIMITE_PROFUNDIDADE) throw new Error('filhos demais')
     const o = (p ?? {}) as Record<string, unknown>
-    const ossoParte = osso ?? (o.osso === 'cabeca' ? 'cabeca' : o.osso === 'corpo' ? 'corpo' : null)
+    const ossoParte = osso ?? (o.osso === 'cabeca' || o.osso === 'corpo' || o.osso === 'pet' ? o.osso : null)
     if (!ossoParte) throw new Error('parte sem osso')
     const lista = Array.isArray(o.caixas) ? o.caixas : []
     caixas += lista.length
@@ -113,7 +119,7 @@ export function validarModelo(json: unknown): Modelo {
       cor,
       cor2: typeof p.cor2 === 'string' ? p.cor2 : cor,
       quantidade: Math.max(0, Math.min(60, Number(p.quantidade) || 0)),
-      forma: p.forma === 'orbita' || p.forma === 'chama' ? p.forma : 'faisca',
+      forma: p.forma === 'orbita' || p.forma === 'chama' || p.forma === 'neve' ? p.forma : 'faisca',
       altura: [altura[0]!, altura[1]!],
       raio: Math.max(0, Math.min(48, Number(p.raio) || 10)),
       velocidade: Math.max(0, Math.min(10, Number(p.velocidade) || 1)),
@@ -121,7 +127,8 @@ export function validarModelo(json: unknown): Modelo {
   }
   const quadros = typeof m.quadros === 'number' && m.quadros >= 1 ? Math.min(64, Math.floor(m.quadros)) : undefined
   const msPorQuadro = typeof m.msPorQuadro === 'number' && m.msPorQuadro >= 16 ? m.msPorQuadro : 100
-  return { textura, animacao, partes, particulas, quadros, msPorQuadro }
+  const escala = typeof m.escala === 'number' && m.escala > 0 ? Math.min(4, m.escala) : undefined
+  return { textura, animacao, partes, particulas, quadros, msPorQuadro, escala }
 }
 
 // --- Geometria: caixa com UV em caixa do Minecraft --------------------------------------------
@@ -444,9 +451,9 @@ interface ParteMontada {
 }
 
 export interface Cosmetico {
-  /** Grupos para pendurar nos ossos do jogador. */
-  porOsso: { cabeca: THREE.Group; corpo: THREE.Group }
-  /** Grupo das partículas, preso à raiz do jogador. */
+  /** Grupos para pendurar nos ossos do jogador; `pet` vai na raiz, ao lado dele (já com as partículas do pet). */
+  porOsso: { cabeca: THREE.Group; corpo: THREE.Group; pet: THREE.Group }
+  /** Grupo das partículas, preso à raiz do jogador (nulo nos pets: as deles vão no grupo `pet`). */
   particulas: THREE.Group | null
   /** `t` em segundos desde o começo; `dt` desde o quadro anterior. */
   animar(t: number, dt: number): void
@@ -463,16 +470,24 @@ export function montarCosmetico(modelo: Modelo, imagem: HTMLImageElement | HTMLC
   const [texW, texH] = modelo.textura
   const textura = imagem ? texturaPixelada(imagem) : null
   if (textura && quadros > 1) textura.repeat.set(1, 1 / quadros)
+  const ehPet = modelo.partes.some((p) => p.osso === 'pet')
   const material = new THREE.MeshBasicMaterial({
     map: textura,
     color: textura ? 0xffffff : 0xa78bfa,
     vertexColors: true,
     alphaTest: 0.1,
     side: THREE.DoubleSide,
+    // Pets podem ter casca translúcida (slime): as caixas saem na ordem do modelo, o núcleo antes da casca.
+    transparent: ehPet,
   })
+  let ordem = 0
   const geos: THREE.BufferGeometry[] = []
-  const porOsso = { cabeca: new THREE.Group(), corpo: new THREE.Group() }
+  const porOsso = { cabeca: new THREE.Group(), corpo: new THREE.Group(), pet: new THREE.Group() }
+  porOsso.pet.scale.setScalar(modelo.escala ?? 1)
   const topo: ParteMontada[] = []
+  // Partes de qualquer nível que as animações de gorro e boneco mexem, pelo nome.
+  const nomeadas: ParteMontada[] = []
+  const ANIMADAS = /^(gomo-\d+|pompom|braco-esquerda|braco-direita|cabeca-pet)$/
   // Antebraços das asas (filhas): dobram atrasados em relação ao bater, como no mod.
   const pontas: ParteMontada[] = []
 
@@ -483,27 +498,32 @@ export function montarCosmetico(modelo: Modelo, imagem: HTMLImageElement | HTMLC
     for (const c of p.caixas) {
       const geo = geometriaCaixa(c.de, c.tamanho, c.uv, { texW, texH, inflar: c.inflar, espelhar: c.espelhar })
       geos.push(geo)
-      ancora.add(new THREE.Mesh(geo, material))
+      const malha = new THREE.Mesh(geo, material)
+      if (ehPet) malha.renderOrder = ordem++
+      ancora.add(malha)
     }
     // O pivô dos filhos é relativo ao da pai.
     for (const f of p.filhos ?? []) {
       const filha = montar(f, ancora, new THREE.Vector3(0, 0, 0))
       if (f.nome === 'ponta-esquerda' || f.nome === 'ponta-direita') pontas.push({ nome: f.nome, ancora: filha, yBase: filha.position.y, rotacao: f.rotacao })
+      if (ANIMADAS.test(f.nome)) nomeadas.push({ nome: f.nome, ancora: filha, yBase: filha.position.y, rotacao: f.rotacao })
     }
     pai.add(ancora)
     return ancora
   }
   for (const p of modelo.partes) {
-    const ancora = montar(p, porOsso[p.osso], PESCOCO)
+    // Os ossos do jogador têm o pivô no pescoço; o do pet fica no chão, embaixo dele.
+    const ancora = montar(p, porOsso[p.osso], p.osso === 'pet' ? new THREE.Vector3(0, 0, 0) : PESCOCO)
     topo.push({ nome: p.nome, ancora, yBase: ancora.position.y, rotacao: p.rotacao })
   }
 
   const particulas = modelo.particulas ? new Aura(modelo.particulas) : null
+  if (particulas && ehPet) porOsso.pet.add(particulas.grupo)
 
   let ultimoQuadro = -1
   return {
     porOsso,
-    particulas: particulas?.grupo ?? null,
+    particulas: ehPet ? null : (particulas?.grupo ?? null),
     animar(t, dt) {
       if (textura && quadros > 1) {
         const q = Math.floor((t * 1000) / (modelo.msPorQuadro ?? 100)) % quadros
@@ -526,6 +546,30 @@ export function montarCosmetico(modelo: Modelo, imagem: HTMLImageElement | HTMLC
         } else if (modelo.animacao === 'flutuar') {
           p.ancora.position.y = p.yBase + Math.sin((t * Math.PI * 2) / 2)
           girar(p.ancora, [rx, ry + ((t * 0.6) / RAD) % 360, rz])
+        } else if (modelo.animacao === 'nuvem') {
+          p.ancora.position.y = p.yBase + 0.8 * Math.sin(t * 1.4)
+          girar(p.ancora, [rx, ry + 8.6 * Math.sin(t * 0.5), rz])
+        } else if (modelo.animacao === 'pet-boneco' && p.nome === 'boneco') {
+          girar(p.ancora, [rx, ry, rz + 3 * Math.sin(t * 1.6)])
+        } else if (modelo.animacao === 'pet-slime' && p.nome === 'slime') {
+          // Pula e amassa ao tocar o chão, como no DesenhoCosmetico do mod (parado: 5 px).
+          const alto = Math.sin(((t * 1.1) % 1) * Math.PI)
+          const amassa = Math.max(0, 1 - alto * 4) * 0.22
+          p.ancora.position.y = p.yBase + 5 * alto
+          p.ancora.scale.set(1 + amassa, 1 - amassa + 0.06 * alto, 1 + amassa)
+        }
+      }
+      if (modelo.animacao === 'gorro' || modelo.animacao === 'pet-boneco') {
+        // Mesmos ângulos do mod: a ponta do gorro balança com cada gomo atrasado; o boneco acena.
+        for (const p of nomeadas) {
+          const [rx, ry, rz] = p.rotacao
+          let dz = 0
+          if (p.nome === 'pompom') dz = 7 * Math.sin(t * 2.2 - 1.2)
+          else if (p.nome.startsWith('gomo-')) dz = 7 * Math.sin(t * 2.2 - Number(p.nome.slice(5)) * 0.4)
+          else if (p.nome === 'braco-esquerda') dz = 22 * Math.max(0, Math.sin(t * 2.4))
+          else if (p.nome === 'braco-direita') dz = -6 * Math.sin(t * 1.6)
+          else if (p.nome === 'cabeca-pet') dz = -4 * Math.sin(t * 1.6 + 0.6)
+          girar(p.ancora, [rx, ry, rz + dz])
         }
       }
       if (modelo.animacao === 'asas') {
@@ -570,6 +614,9 @@ interface Faisca {
   vel: THREE.Vector3
   angulo: number
   altura: number
+  /** Neve: raio e fase fixos de cada floco. */
+  raio?: number
+  fase?: number
 }
 
 /** Aura com partículas simples: cubinhos de 1 px que sobem e somem, ou orbitam o jogador. */
@@ -590,7 +637,17 @@ class Aura {
       this.grupo.add(malha)
       this.pool.push({ malha, material, vida: 0, duracao: 0, vel: new THREE.Vector3(), angulo: 0, altura: 0 })
     }
-    if (p.forma === 'orbita') {
+    if (p.forma === 'neve') {
+      // Flocos fixos que só dependem do tempo, como no mod.
+      this.pool.forEach((f) => {
+        f.angulo = this.aleatorio() * Math.PI * 2
+        f.raio = p.raio * (0.45 + 0.55 * this.aleatorio())
+        f.fase = this.aleatorio()
+        f.malha.visible = true
+        f.malha.scale.setScalar(0.8)
+      })
+      this.animar(0.5, 0)
+    } else if (p.forma === 'orbita') {
       this.pool.forEach((f, i) => {
         f.angulo = (i / this.pool.length) * Math.PI * 2
         f.altura = p.altura[0] + ((p.altura[1] - p.altura[0]) * (i + 0.5)) / this.pool.length
@@ -641,6 +698,20 @@ class Aura {
   }
 
   animar(t: number, dt: number) {
+    if (this.p.forma === 'neve') {
+      // Cai de altura[1] a altura[0] (~6 s com velocidade 1), balançando de lado.
+      const [h0, h1] = this.p.altura
+      this.pool.forEach((f, i) => {
+        const k = (((f.fase ?? 0) + t * this.p.velocidade * 0.16) % 1 + 1) % 1
+        f.malha.position.set(
+          Math.cos(f.angulo) * (f.raio ?? 0) + Math.sin(t * 1.3 + i * 1.7) * 1.4,
+          h1 - (h1 - h0) * k,
+          Math.sin(f.angulo) * (f.raio ?? 0) + Math.cos(t * 1.1 + i) * 0.8,
+        )
+        f.material.opacity = Math.min(1, k * 8, (1 - k) * 6)
+      })
+      return
+    }
     if (this.p.forma === 'orbita') {
       this.pool.forEach((f) => {
         const a = f.angulo + t * this.p.velocidade
@@ -739,12 +810,16 @@ export class Cena {
     if (!this.jogador) return
     this.jogador.cabeca.add(c.porOsso.cabeca)
     this.jogador.corpo.add(c.porOsso.corpo)
+    // O pet fica ao lado do jogador, à direita dele, um pouco para trás.
+    c.porOsso.pet.position.set(-13, 0, -2)
+    this.raiz.add(c.porOsso.pet)
     if (c.particulas) this.raiz.add(c.particulas)
   }
 
   private soltar(c: Cosmetico) {
     c.porOsso.cabeca.removeFromParent()
     c.porOsso.corpo.removeFromParent()
+    c.porOsso.pet.removeFromParent()
     c.particulas?.removeFromParent()
   }
 
@@ -877,7 +952,9 @@ export function miniatura(tipo: string, e: Equipado, tamanho = 192): string {
   const c = montarCosmetico(e.modelo, e.imagem)
   jogador.cabeca.add(c.porOsso.cabeca)
   jogador.corpo.add(c.porOsso.corpo)
-  raiz.add(jogador.grupo)
+  // O pet aparece sozinho no card.
+  if (tipo === 'pet') raiz.add(c.porOsso.pet)
+  else raiz.add(jogador.grupo)
   if (c.particulas) raiz.add(c.particulas)
   poseParada(c)
   if (c.particulas) for (let i = 0; i < 30; i++) c.animar(i / 30, 1 / 30)
@@ -886,7 +963,7 @@ export function miniatura(tipo: string, e: Equipado, tamanho = 192): string {
   raiz.updateMatrixWorld(true)
 
   const caixa = new THREE.Box3()
-  if (tipo === 'aura') caixa.setFromObject(raiz)
+  if (tipo === 'aura' || tipo === 'pet') caixa.setFromObject(raiz)
   else {
     caixa.expandByObject(c.porOsso.cabeca)
     caixa.expandByObject(c.porOsso.corpo)

@@ -3,7 +3,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { noTauri } from '~/composables/useNucleo'
 
-export type TipoCosmetico = 'capa' | 'asas' | 'cabeca' | 'aura'
+export type TipoCosmetico = 'capa' | 'asas' | 'cabeca' | 'aura' | 'pet'
 
 export interface ItemCatalogo {
   id: string
@@ -27,6 +27,7 @@ export const TIPOS: { tipo: TipoCosmetico; rotulo: string; singular: string }[] 
   { tipo: 'asas', rotulo: _t('Asas'), singular: _t('Asas') },
   { tipo: 'cabeca', rotulo: _t('Cabeça'), singular: _t('Cabeça') },
   { tipo: 'aura', rotulo: _t('Auras'), singular: _t('Aura') },
+  { tipo: 'pet', rotulo: _t('Pets'), singular: _t('Pet') },
 ]
 
 interface EstadoCosmeticos {
@@ -37,7 +38,7 @@ interface EstadoCosmeticos {
   erro: string
 }
 
-const vazio = (): Equipados => ({ capa: null, asas: null, cabeca: null, aura: null })
+const vazio = (): Equipados => ({ capa: null, asas: null, cabeca: null, aura: null, pet: null })
 
 export const useCosmeticos = () =>
   useState<EstadoCosmeticos>('cosmeticos', () => ({ itens: [], eu: null, carregando: false, carregado: false, erro: '' }))
