@@ -143,8 +143,7 @@ mod testes {
 
     #[test]
     fn so_conta_crash_novo_ou_codigo_de_erro() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = Pastas::em(dir.path());
+        let (_dir, p) = Pastas::temporarias();
         let inst = p.instancia("pvp");
         std::fs::create_dir_all(inst.join("crash-reports")).unwrap();
         std::fs::create_dir_all(inst.join("logs")).unwrap();

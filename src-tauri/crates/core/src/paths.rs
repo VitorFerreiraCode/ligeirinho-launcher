@@ -40,6 +40,13 @@ impl Pastas {
     pub fn em(raiz: impl Into<PathBuf>) -> Self {
         Self { raiz: raiz.into() }
     }
+    /// Pastas numa pasta temporária, para os testes: a pasta some quando o `TempDir` sai de escopo.
+    #[cfg(test)]
+    pub(crate) fn temporarias() -> (tempfile::TempDir, Self) {
+        let d = tempfile::tempdir().unwrap();
+        let p = Self::em(d.path());
+        (d, p)
+    }
     pub fn versao(&self, id: &str) -> PathBuf {
         self.raiz.join("versions").join(id)
     }

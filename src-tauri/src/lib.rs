@@ -37,7 +37,7 @@ struct InfoApp {
 
 #[tauri::command]
 fn info_app() -> Result<InfoApp, String> {
-    let pasta = paths::pasta_dados().map_err(|e| e.to_string())?;
+    let pasta = paths::pasta_dados().texto()?;
     Ok(InfoApp {
         versao: env!("CARGO_PKG_VERSION").to_string(),
         pasta_dados: pasta.display().to_string(),
@@ -129,7 +129,13 @@ const INSTANCIA_PVP: &str = "pvp-classico";
 enum EstadoClient {
     Verificando,
     Baixando { feitos: u64, total: Option<u64> },
-    Pronto { versao: String, offline: bool, atualizou: bool },
+    Pronto {
+        versao: String,
+        offline: bool,
+        #[serde(rename = "servidorFora")]
+        servidor_fora: bool,
+        atualizou: bool,
+    },
     Erro { mensagem: String },
 }
 
@@ -154,14 +160,14 @@ async fn garantir_client(app: &AppHandle, client: &ClientMod) -> Result<client_m
         let _ = app.emit("client-estado", e);
     };
     avisar(EstadoClient::Verificando);
-    let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
+    let pastas = pastas()?;
     let emissor = app.clone();
     let ao_baixar: client_mod::AoBaixar = Arc::new(move |feitos, total| {
         let _ = emissor.emit("client-estado", EstadoClient::Baixando { feitos, total });
     });
     match client_mod::garantir(&net::cliente(), &pastas, &client_mod::url_manifesto(), client_mod::CANAL, Some(ao_baixar)).await {
         Ok(p) => {
-            avisar(EstadoClient::Pronto { versao: p.versao.clone(), offline: p.offline, atualizou: p.atualizou });
+            avisar(EstadoClient::Pronto { versao: p.versao.clone(), offline: p.offline, servidor_fora: p.servidor_fora, atualizou: p.atualizou });
             Ok(p)
         }
         Err(e) => {
@@ -175,7 +181,7 @@ async fn garantir_client(app: &AppHandle, client: &ClientMod) -> Result<client_m
 #[tauri::command]
 fn client_estado(client: State<'_, Arc<ClientMod>>) -> Option<EstadoClient> {
     if usa_mod_local() {
-        return Some(EstadoClient::Pronto { versao: "dev (local)".into(), offline: false, atualizou: false });
+        return Some(EstadoClient::Pronto { versao: "dev (local)".into(), offline: false, servidor_fora: false, atualizou: false });
     }
     client.estado.lock().unwrap().clone()
 }
@@ -204,7 +210,7 @@ async fn atualizacao_verificar(app: AppHandle) -> Result<Option<Atualizacao>, St
     if cfg!(debug_assertions) {
         return Ok(None);
     }
-    let achada = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    let achada = app.updater().texto()?.check().await.texto()?;
     Ok(achada.map(|u| Atualizacao { versao: u.version, notas: u.body }))
 }
 
@@ -214,7 +220,7 @@ async fn atualizacao_instalar(app: AppHandle, jogo: State<'_, Arc<Jogo>>) -> Res
     if jogo.fechar.lock().unwrap().is_some() {
         return Err("Feche o jogo antes de atualizar o launcher.".into());
     }
-    let Some(u) = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())? else {
+    let Some(u) = app.updater().texto()?.check().await.texto()? else {
         return Ok(());
     };
     let emissor = app.clone();
@@ -227,7 +233,7 @@ async fn atualizacao_instalar(app: AppHandle, jogo: State<'_, Arc<Jogo>>) -> Res
         || {},
     )
     .await
-    .map_err(|e| e.to_string())?;
+    .texto()?;
     app.restart();
 }
 
@@ -246,7 +252,7 @@ fn instancia(id: &str) -> Option<(Loader, String, String)> {
 /// Sessão da conta ativa, com o token renovado se preciso. Em debug, sem conta, cai na sessão
 /// offline de desenvolvimento (enquanto a Mojang não libera o login).
 async fn sessao_atual(contas: &Contas) -> Result<Sessao, String> {
-    if let Some(s) = contas.sessao_para_jogar().await.map_err(|e| e.to_string())? {
+    if let Some(s) = contas.sessao_para_jogar().await.texto()? {
         return Ok(s);
     }
     #[cfg(debug_assertions)]
@@ -262,7 +268,7 @@ async fn sessao_atual(contas: &Contas) -> Result<Sessao, String> {
 #[tauri::command]
 fn jogar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, contas: State<'_, Arc<Contas>>, client: State<'_, Arc<ClientMod>>, id: String, servidor: Option<String>) -> Result<(), String> {
     if let Some(s) = &servidor {
-        ligeirinho_core::servidores::validar_endereco(s).map_err(|e| e.to_string())?;
+        ligeirinho_core::servidores::validar_endereco(s).texto()?;
         if let Ok(p) = Pastas::padrao() {
             let _ = ligeirinho_core::servidores::registrar_ultimo(&p.raiz, s, &id);
         }
@@ -297,7 +303,7 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
                         format!("[Ligeirinho] sem internet ou login fora do ar: jogando offline como {}. Mundos locais funcionam; servidores online recusam até a conexão voltar.", sessao.nome),
                     );
                 }
-                rodar(&app, &jogo, &client, loader, &versao, &pasta, &sessao, servidor.as_deref(), rx).await
+                rodar(&app, &jogo, &client, Partida { loader, versao: &versao, pasta: &pasta, sessao: &sessao, servidor: servidor.as_deref() }, rx).await
             }
             Err(e) => Err(e),
         };
@@ -330,22 +336,19 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn rodar(
-    app: &AppHandle,
-    jogo: &Jogo,
-    client: &ClientMod,
+/// O que abrir: loader e versão do jogo, pasta da instância, sessão e servidor para entrar direto.
+struct Partida<'a> {
     loader: Loader,
-    versao: &str,
-    pasta: &str,
-    sessao: &Sessao,
-    servidor: Option<&str>,
-    fechar: oneshot::Receiver<()>,
-) -> Result<Option<i32>, String> {
-    let http = net::cliente();
-    let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
+    versao: &'a str,
+    pasta: &'a str,
+    sessao: &'a Sessao,
+    servidor: Option<&'a str>,
+}
+
+/// Manda cada etapa do download (versão, bibliotecas, assets, Java) para a tela no evento dado.
+fn avisar_progresso(app: &AppHandle, evento: &'static str) -> iniciar::AoAvancar {
     let emissor = app.clone();
-    let progresso = Arc::new(move |e: Etapa| {
+    Arc::new(move |e: Etapa| {
         let (etapa, feitos, total) = match e {
             Etapa::Versao => ("versao", 0, 0),
             Etapa::Bibliotecas(p) => ("bibliotecas", p.feitos, p.total),
@@ -353,11 +356,18 @@ async fn rodar(
             Etapa::Java(p) => ("java", p.feitos, p.total),
             Etapa::Iniciando => ("iniciando", 0, 0),
         };
-        let _ = emissor.emit("jogo-progresso", Progresso { etapa, feitos, total });
-    });
+        let _ = emissor.emit(evento, Progresso { etapa, feitos, total });
+    })
+}
+
+async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partida<'_>, fechar: oneshot::Receiver<()>) -> Result<Option<i32>, String> {
+    let Partida { loader, versao, pasta, sessao, servidor } = partida;
+    let http = net::cliente();
+    let pastas = pastas()?;
+    let progresso = avisar_progresso(app, "jogo-progresso");
     progresso(Etapa::Versao);
-    let id = loaders::garantir(&http, &pastas, loader, versao).await.map_err(|e| e.to_string())?;
-    let preparada = iniciar::preparar(&http, &pastas, &id, progresso.clone()).await.map_err(|e| e.to_string())?;
+    let id = loaders::garantir(&http, &pastas, loader, versao).await.texto()?;
+    let preparada = iniciar::preparar(&http, &pastas, &id, progresso.clone()).await.texto()?;
     progresso(Etapa::Iniciando);
 
     // Memória pelo tamanho do modpack (mais mods, mais memória), sem passar da metade da RAM,
@@ -411,8 +421,12 @@ async fn rodar(
             }
             // Obrigatório: sem o client conferido, a instância PvP não abre.
             let pronto = garantir_client(app, client).await?;
-            client_mod::instalar(&pronto, &pastas.instancia(pasta)).map_err(|e| e.to_string())?;
-            let origem = if pronto.offline { " (sem internet, última versão baixada)" } else { "" };
+            client_mod::instalar(&pronto, &pastas.instancia(pasta)).texto()?;
+            let origem = match (pronto.offline, pronto.servidor_fora) {
+                (true, true) => " (servidor de downloads fora do ar, última versão baixada)",
+                (true, false) => " (sem internet, última versão baixada)",
+                _ => "",
+            };
             let _ = log_jogo(&app, format!("[Ligeirinho] client {}{origem}", pronto.versao));
         }
         #[cfg(debug_assertions)]
@@ -454,7 +468,7 @@ async fn rodar(
             }
         }),
     )
-    .map_err(|e| e.to_string())?;
+    .texto()?;
     let _ = app.emit("jogo-estado", EstadoJogo::Rodando);
     // "Continuar jogando": a instância aberta por último vem primeiro no Início.
     let aberto_em = std::time::Instant::now();
@@ -472,7 +486,7 @@ async fn rodar(
         }
     }
     let resultado = tokio::select! {
-        status = filho.wait() => Ok(status.map_err(|e| e.to_string())?.code()),
+        status = filho.wait() => Ok(status.texto()?.code()),
         _ = fechar => {
             let _ = filho.kill().await;
             Ok(None)
@@ -593,15 +607,9 @@ fn sessao_amigo_procurar(alvo: amigos::PresencaInstancia) -> Result<EntrarSessao
     Ok(EntrarSessao { instancias, instalar })
 }
 
-/// Abre a instância escolhida já conectando no servidor do amigo (o endereço vem da presença dele).
-#[tauri::command]
-fn sessao_amigo_entrar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, contas: State<'_, Arc<Contas>>, client: State<'_, Arc<ClientMod>>, instancia_id: String, endereco: String) -> Result<(), String> {
-    jogar(app, jogo, contas, client, instancia_id, Some(endereco))
-}
-
 /// Com "online" desligado (Privacidade), nada vai para a nuvem do Ligeirinho.
 fn online_ligado() -> Result<(), String> {
-    let p = pastas_ou_erro()?;
+    let p = pastas()?;
     if config::ler(&p, system::memoria_total_mb()).online {
         Ok(())
     } else {
@@ -609,16 +617,21 @@ fn online_ligado() -> Result<(), String> {
     }
 }
 
+/// Pedido à API do Ligeirinho: só com o online ligado, e o erro vira texto para a tela.
+async fn na_api<T, E: std::fmt::Display>(pedido: impl std::future::Future<Output = Result<T, E>>) -> Result<T, String> {
+    online_ligado()?;
+    pedido.await.texto()
+}
+
 #[tauri::command]
 async fn amigos_listar(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<ListaAmigos, String> {
-    online_ligado()?;
-    amigos::listar(&api.0, &contas).await.map_err(|e| e.to_string())
+    na_api(amigos::listar(&api.0, &contas)).await
 }
 
 /// Sessão do Minecraft da conta em uso, para mexer na skin oficial.
 async fn token_minecraft(contas: &Contas) -> Result<String, String> {
     online_ligado()?;
-    match contas.sessao_para_jogar().await.map_err(|e| e.to_string())? {
+    match contas.sessao_para_jogar().await.texto()? {
         Some(s) if !s.offline => Ok(s.token),
         Some(_) => Err("Sem conexão com a Microsoft agora. Tente de novo quando a internet voltar.".into()),
         None => Err("Entre com a sua conta Microsoft na tela Contas para trocar a skin.".into()),
@@ -628,13 +641,13 @@ async fn token_minecraft(contas: &Contas) -> Result<String, String> {
 #[tauri::command]
 async fn skin_trocar(png: Vec<u8>, slim: bool, contas: State<'_, Arc<Contas>>) -> Result<(), String> {
     let token = token_minecraft(&contas).await?;
-    ligeirinho_core::skins::trocar(&net::cliente(), &token, png, slim).await.map_err(|e| e.to_string())
+    ligeirinho_core::skins::trocar(&net::cliente(), &token, png, slim).await.texto()
 }
 
 #[tauri::command]
 async fn skin_resetar(contas: State<'_, Arc<Contas>>) -> Result<(), String> {
     let token = token_minecraft(&contas).await?;
-    ligeirinho_core::skins::resetar(&net::cliente(), &token).await.map_err(|e| e.to_string())
+    ligeirinho_core::skins::resetar(&net::cliente(), &token).await.texto()
 }
 
 /// O que o launcher sabe da placa de vídeo (só para mostrar; a escolha é automática).
@@ -650,48 +663,43 @@ fn sessao_api_estado(api: State<'_, Arc<ApiAmigos>>) -> Option<ligeirinho_core::
 
 #[tauri::command]
 async fn sessao_api_usar_aqui(substituir: Option<String>, contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<(), String> {
-    online_ligado()?;
-    api.0.usar_aqui(&contas, substituir).await.map_err(|e| e.to_string())
+    na_api(api.0.usar_aqui(&contas, substituir)).await
 }
 
 #[tauri::command]
 async fn dispositivos_listar(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<serde_json::Value, String> {
-    online_ligado()?;
-    ligeirinho_core::dispositivo::listar(&api.0, &contas).await.map_err(|e| e.to_string())
+    na_api(ligeirinho_core::dispositivo::listar(&api.0, &contas)).await
 }
 
 #[tauri::command]
 async fn dispositivos_desconectar(id: String, contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<(), String> {
-    online_ligado()?;
-    ligeirinho_core::dispositivo::desconectar(&api.0, &contas, &id).await.map_err(|e| e.to_string())
+    na_api(ligeirinho_core::dispositivo::desconectar(&api.0, &contas, &id)).await
 }
 
 #[tauri::command]
 async fn premium_meu(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<ligeirinho_core::premium::Premium, String> {
-    online_ligado()?;
-    ligeirinho_core::premium::meu(&api.0, &contas).await.map_err(|e| e.to_string())
+    na_api(ligeirinho_core::premium::meu(&api.0, &contas)).await
 }
 
 #[tauri::command]
 async fn premium_ativar(key: String, email: String, contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<ligeirinho_core::premium::Premium, String> {
-    online_ligado()?;
-    ligeirinho_core::premium::ativar(&api.0, &contas, &key, &email).await.map_err(|e| e.to_string())
+    na_api(ligeirinho_core::premium::ativar(&api.0, &contas, &key, &email)).await
 }
 
 #[tauri::command]
 async fn privacidade_meus_dados(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<String, String> {
-    let dados = amigos::meus_dados(&api.0, &contas).await.map_err(|e| e.to_string())?;
+    let dados = amigos::meus_dados(&api.0, &contas).await.texto()?;
     Ok(serde_json::to_string_pretty(&dados).unwrap_or_default())
 }
 
 /// Apaga a conta na nuvem e desliga o online, para a presença não recriar a conta.
 #[tauri::command]
 async fn privacidade_apagar(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<(), String> {
-    let p = pastas_ou_erro()?;
+    let p = pastas()?;
     let mut cfg = config::ler(&p, system::memoria_total_mb());
     cfg.online = false;
-    config::gravar(&p, &cfg).map_err(|e| e.to_string())?;
-    amigos::apagar_meus_dados(&api.0, &contas).await.map_err(|e| e.to_string())
+    config::gravar(&p, &cfg).texto()?;
+    amigos::apagar_meus_dados(&api.0, &contas).await.texto()
 }
 
 /// Envia o relatório do último crash (botão na tela, quando o envio automático está desligado).
@@ -702,37 +710,29 @@ async fn crash_enviar(app: AppHandle, instancia: String, crash: ligeirinho_core:
 
 async fn enviar_crash(app: &AppHandle, id: &str, c: &ligeirinho_core::crash::Crash) -> Result<(), String> {
     let (loader, versao, pasta) = instancia(id).ok_or("instância desconhecida")?;
-    let pastas = pastas_ou_erro()?;
+    let pastas = pastas()?;
     let client = match (pasta == INSTANCIA_PVP, app.state::<Arc<ClientMod>>().estado.lock().unwrap().clone()) {
         (true, Some(EstadoClient::Pronto { versao, .. })) => Some(versao),
         _ => None,
     };
     let java = (versao.starts_with("1.") && versao.split('.').nth(1).and_then(|m| m.parse::<u32>().ok()).is_some_and(|m| m <= 16)).then(|| "jre-legacy".to_string());
-    let loader = match loader {
-        Loader::Fabric => "fabric",
-        Loader::Forge => "forge",
-        Loader::Vanilla => "vanilla",
-    };
-    let r = ligeirinho_core::crash::montar(&pastas, &pasta, c, env!("CARGO_PKG_VERSION"), client, &versao, loader, java);
-    ligeirinho_core::crash::enviar(&net::cliente(), client_mod::API, &r).await.map_err(|e| e.to_string())
+    let r = ligeirinho_core::crash::montar(&pastas, &pasta, c, env!("CARGO_PKG_VERSION"), client, &versao, loader.nome(), java);
+    ligeirinho_core::crash::enviar(&net::cliente(), client_mod::API, &r).await.texto()
 }
 
 #[tauri::command]
 async fn amigos_pedir(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>, nome: String) -> Result<(), String> {
-    online_ligado()?;
-    amigos::pedir(&api.0, &contas, &nome).await.map_err(|e| e.to_string())
+    na_api(amigos::pedir(&api.0, &contas, &nome)).await
 }
 
 #[tauri::command]
 async fn amigos_responder(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>, uuid: String, aceitar: bool) -> Result<(), String> {
-    online_ligado()?;
-    if aceitar { amigos::aceitar(&api.0, &contas, &uuid).await } else { amigos::recusar(&api.0, &contas, &uuid).await }.map_err(|e| e.to_string())
+    if aceitar { na_api(amigos::aceitar(&api.0, &contas, &uuid)).await } else { na_api(amigos::recusar(&api.0, &contas, &uuid)).await }
 }
 
 #[tauri::command]
 async fn amigos_remover(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>, uuid: String) -> Result<(), String> {
-    online_ligado()?;
-    amigos::remover(&api.0, &contas, &uuid).await.map_err(|e| e.to_string())
+    na_api(amigos::remover(&api.0, &contas, &uuid)).await
 }
 
 // --- Convites e amigos no jogo (fase 6) ---------------------------------
@@ -754,6 +754,11 @@ impl Convites {
     fn avisar(&self, texto: impl Into<String>) {
         *self.aviso.lock().unwrap() = Some(ponte::Aviso { texto: texto.into(), em: chrono_ms() });
     }
+    /// Convite aceito com o jogo aberto: o mod troca de servidor sozinho e mostra o aviso.
+    fn entrar_no_jogo(&self, c: &Convite) {
+        *self.conectar.lock().unwrap() = Some(ponte::Conectar { servidor: c.servidor.clone(), em: chrono_ms() });
+        self.avisar(format!("Entrando em {} com {}…", c.servidor, c.nome));
+    }
 }
 
 /// Onde o jogador está agora: (pasta da instância, servidor), se o jogo está aberto num servidor.
@@ -773,7 +778,7 @@ fn instancia_do_convite(c: &Convite) -> String {
 async fn enviar_convite(api: &ApiAmigos, contas: &Contas, jogo: &Jogo, uuid: &str) -> Result<Convite, String> {
     online_ligado()?;
     let (pasta, servidor) = servidor_atual(jogo).ok_or("Entre em um servidor (com o Ligeirinho Client) para convidar seus amigos.")?;
-    amigos::convidar(&api.0, contas, uuid, &servidor, Some(&pasta)).await.map_err(|e| e.to_string())
+    amigos::convidar(&api.0, contas, uuid, &servidor, Some(&pasta)).await.texto()
 }
 
 /// A cada segundo: lê as ações do mod; a cada 10 s, os convites (avisa a tela dos novos); com o jogo
@@ -810,10 +815,7 @@ fn iniciar_convites(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, api: A
                             Err(e) => convites.avisar(e),
                         },
                         Acao::Aceitar { id } => match amigos::responder_convite(&api.0, &contas, &id, true).await {
-                            Ok(Some(c)) => {
-                                *convites.conectar.lock().unwrap() = Some(ponte::Conectar { servidor: c.servidor.clone(), em: chrono_ms() });
-                                convites.avisar(format!("Entrando em {} com {}…", c.servidor, c.nome));
-                            }
+                            Ok(Some(c)) => convites.entrar_no_jogo(&c),
                             Ok(None) => {}
                             Err(e) => convites.avisar(e.to_string()),
                         },
@@ -916,7 +918,7 @@ async fn convites_listar(
     convites: State<'_, Arc<Convites>>,
 ) -> Result<ConvitesTela, String> {
     online_ligado()?;
-    let lista = amigos::convites(&api.0, &contas).await.map_err(|e| e.to_string())?;
+    let lista = amigos::convites(&api.0, &contas).await.texto()?;
     *convites.lista.lock().unwrap() = lista.clone();
     Ok(ConvitesTela { lista, servidor_atual: servidor_atual(&jogo).map(|(_, s)| s) })
 }
@@ -970,12 +972,11 @@ async fn convites_responder(
     if no_jogo && aberto.is_none() {
         return Err("O jogo está abrindo. Espere ele terminar para aceitar o convite.".into());
     }
-    let r = amigos::responder_convite(&api.0, &contas, &id, aceitar).await.map_err(|e| e.to_string())?;
+    let r = amigos::responder_convite(&api.0, &contas, &id, aceitar).await.texto()?;
     convites.reler.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(r.map(|c| {
         if no_jogo {
-            *convites.conectar.lock().unwrap() = Some(ponte::Conectar { servidor: c.servidor.clone(), em: chrono_ms() });
-            convites.avisar(format!("Entrando em {} com {}…", c.servidor, c.nome));
+            convites.entrar_no_jogo(&c);
         }
         ConviteAceito { instancia: instancia_do_convite(&c), servidor: c.servidor, no_jogo }
     }))
@@ -983,13 +984,24 @@ async fn convites_responder(
 
 // --- Backup de mundos ---------------------------------------------------
 
-fn pastas_ou_erro() -> Result<Pastas, String> {
-    Pastas::padrao().map_err(|e| e.to_string())
+/// Roda `f` depois de `ms` milissegundos, sem travar a abertura (dá tempo da tela montar).
+fn depois(app: &AppHandle, ms: u64, f: impl FnOnce(AppHandle) + Send + 'static) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        f(app);
+    });
+}
+
+/// Cria a pasta (se faltar) e abre no gerenciador de arquivos.
+fn abrir_pasta(pasta: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(pasta).texto()?;
+    open::that_detached(pasta).texto()
 }
 
 async fn bloqueante<T: Send + 'static>(f: impl FnOnce(Pastas) -> ligeirinho_core::Resultado<T> + Send + 'static) -> Result<T, String> {
-    let p = pastas_ou_erro()?;
-    tauri::async_runtime::spawn_blocking(move || f(p)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+    let p = pastas()?;
+    tauri::async_runtime::spawn_blocking(move || f(p)).await.texto()?.texto()
 }
 
 /// Mundos de todas as instâncias (a tela Mundos filtra por instância no navegador).
@@ -1032,9 +1044,8 @@ async fn backup_apagar(instancia: String, mundo: String, arquivo: String) -> Res
 
 #[tauri::command]
 fn backup_abrir_pasta(instancia: String) -> Result<(), String> {
-    let pasta = backup::pasta(&pastas_ou_erro()?, &instancia);
-    std::fs::create_dir_all(&pasta).map_err(|e| e.to_string())?;
-    open::that_detached(&pasta).map_err(|e| e.to_string())
+    let pasta = backup::pasta(&pastas()?, &instancia);
+    abrir_pasta(&pasta)
 }
 
 // --- Configurações ------------------------------------------------------
@@ -1049,16 +1060,16 @@ struct ConfigTela {
 
 #[tauri::command]
 fn config_ler() -> Result<ConfigTela, String> {
-    let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
+    let pastas = pastas()?;
     let total = system::memoria_total_mb();
     Ok(ConfigTela { config: config::ler(&pastas, total), memoria_total_mb: total, memoria_automatica_mb: conteudo::memoria_recomendada(total, 0) })
 }
 
 #[tauri::command]
 fn config_gravar(config: Config) -> Result<Config, String> {
-    let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
+    let pastas = pastas()?;
     let c = config.normalizar(system::memoria_total_mb());
-    config::gravar(&pastas, &c).map_err(|e| e.to_string())?;
+    config::gravar(&pastas, &c).texto()?;
     Ok(c)
 }
 
@@ -1109,7 +1120,7 @@ mod dev_local {
 
 #[tauri::command]
 async fn listar_contas(contas: State<'_, Arc<Contas>>) -> Result<Vec<Conta>, String> {
-    contas.listar().await.map_err(|e| e.to_string())
+    contas.listar().await.texto()
 }
 
 #[tauri::command]
@@ -1135,7 +1146,7 @@ fn abrir_discord() {
 
 #[tauri::command]
 async fn entrar_navegador(contas: State<'_, Arc<Contas>>) -> Result<Conta, String> {
-    contas.entrar_navegador(&abrir_no_navegador).await.map_err(|e| e.to_string())
+    contas.entrar_navegador(&abrir_no_navegador).await.texto()
 }
 
 /// Login por código: o código vai para a tela pelo evento `login-codigo` e a página da
@@ -1146,7 +1157,7 @@ async fn entrar_codigo(app: AppHandle, contas: State<'_, Arc<Contas>>) -> Result
         let _ = app.emit("login-codigo", c.clone());
         abrir_no_navegador(&c.verification_uri);
     };
-    contas.entrar_codigo(&ao_receber).await.map_err(|e| e.to_string())
+    contas.entrar_codigo(&ao_receber).await.texto()
 }
 
 #[tauri::command]
@@ -1157,12 +1168,12 @@ async fn cancelar_login(contas: State<'_, Arc<Contas>>) -> Result<(), String> {
 
 #[tauri::command]
 async fn ativar_conta(contas: State<'_, Arc<Contas>>, id: String) -> Result<(), String> {
-    contas.ativar(&id).await.map_err(|e| e.to_string())
+    contas.ativar(&id).await.texto()
 }
 
 #[tauri::command]
 async fn remover_conta(contas: State<'_, Arc<Contas>>, cosmeticos: State<'_, Arc<Cosmeticos>>, id: String) -> Result<(), String> {
-    contas.remover(&id).await.map_err(|e| e.to_string())?;
+    contas.remover(&id).await.texto()?;
     cosmeticos.sair().await;
     Ok(())
 }
@@ -1172,13 +1183,13 @@ async fn remover_conta(contas: State<'_, Arc<Contas>>, cosmeticos: State<'_, Arc
 /// Catálogo público, com `modelo` e `textura` como URLs da API (o webview busca direto).
 #[tauri::command]
 async fn cosmeticos_catalogo(cosmeticos: State<'_, Arc<Cosmeticos>>) -> Result<Catalogo, String> {
-    cosmeticos.catalogo().await.map_err(|e| e.to_string())
+    cosmeticos.catalogo().await.texto()
 }
 
 /// Itens e equipados da conta ativa (em debug, sem conta, da conta de desenvolvimento).
 #[tauri::command]
 async fn cosmeticos_eu(contas: State<'_, Arc<Contas>>, cosmeticos: State<'_, Arc<Cosmeticos>>) -> Result<Eu, String> {
-    cosmeticos.eu(&contas).await.map_err(|e| e.to_string())
+    cosmeticos.eu(&contas).await.texto()
 }
 
 /// Equipa `id` no slot `tipo`, ou esvazia o slot com `id = null`.
@@ -1190,7 +1201,7 @@ async fn cosmeticos_equipar(
     id: Option<String>,
 ) -> Result<Equipados, String> {
     let tipo = Tipo::de_texto(&tipo).ok_or("Tipo de cosmético desconhecido.")?;
-    let r = cosmeticos.equipar(&contas, tipo, id.as_deref()).await.map_err(|e| e.to_string())?;
+    let r = cosmeticos.equipar(&contas, tipo, id.as_deref()).await.texto()?;
     avisar_jogo_cosmeticos();
     Ok(r)
 }
@@ -1209,13 +1220,8 @@ fn avisar_jogo_cosmeticos() {
 
 fn alvo(id: &str) -> Result<Alvo, String> {
     let (loader, versao, pasta) = instancia(id).ok_or("Instância não encontrada.")?;
-    let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
-    let loader = match loader {
-        Loader::Fabric => "fabric",
-        Loader::Forge => "forge",
-        Loader::Vanilla => "vanilla",
-    };
-    Ok(Alvo { pasta: pastas.instancia(&pasta), loader, versao })
+    let pastas = pastas()?;
+    Ok(Alvo { pasta: pastas.instancia(&pasta), loader: loader.nome(), versao })
 }
 
 fn ler_tipo(t: &str) -> Result<conteudo::Tipo, String> {
@@ -1224,39 +1230,39 @@ fn ler_tipo(t: &str) -> Result<conteudo::Tipo, String> {
 
 #[tauri::command]
 fn conteudo_listar(instancia: String, tipo: String) -> Result<Vec<Instalado>, String> {
-    conteudo::listar(&alvo(&instancia)?, ler_tipo(&tipo)?).map_err(|e| e.to_string())
+    conteudo::listar(&alvo(&instancia)?, ler_tipo(&tipo)?).texto()
 }
 
 #[tauri::command]
 async fn conteudo_buscar(instancia: String, tipo: String, termo: String, ordem: String, offset: u32, quantidade: Option<u32>) -> Result<Pagina, String> {
     conteudo::buscar(&net::cliente(), &alvo(&instancia)?, ler_tipo(&tipo)?, &termo, &ordem, offset, quantidade.unwrap_or(25))
         .await
-        .map_err(|e| e.to_string())
+        .texto()
 }
 
 #[tauri::command]
 async fn conteudo_instalar(instancia: String, tipo: String, projeto: String) -> Result<Vec<String>, String> {
-    conteudo::instalar(&net::cliente(), &alvo(&instancia)?, ler_tipo(&tipo)?, &projeto).await.map_err(|e| e.to_string())
+    conteudo::instalar(&net::cliente(), &alvo(&instancia)?, ler_tipo(&tipo)?, &projeto).await.texto()
 }
 
 #[tauri::command]
 async fn conteudo_alternar(instancia: String, tipo: String, arquivo: String, ativo: bool) -> Result<String, String> {
-    conteudo::alternar(&alvo(&instancia)?, ler_tipo(&tipo)?, &arquivo, ativo).await.map_err(|e| e.to_string())
+    conteudo::alternar(&alvo(&instancia)?, ler_tipo(&tipo)?, &arquivo, ativo).await.texto()
 }
 
 #[tauri::command]
 async fn conteudo_remover(instancia: String, tipo: String, arquivo: String) -> Result<(), String> {
-    conteudo::remover(&alvo(&instancia)?, ler_tipo(&tipo)?, &arquivo).await.map_err(|e| e.to_string())
+    conteudo::remover(&alvo(&instancia)?, ler_tipo(&tipo)?, &arquivo).await.texto()
 }
 
 #[tauri::command]
 async fn conteudo_atualizacoes(instancia: String, tipo: String) -> Result<Vec<conteudo::Atualizacao>, String> {
-    conteudo::atualizacoes(&net::cliente(), &alvo(&instancia)?, ler_tipo(&tipo)?).await.map_err(|e| e.to_string())
+    conteudo::atualizacoes(&net::cliente(), &alvo(&instancia)?, ler_tipo(&tipo)?).await.texto()
 }
 
 #[tauri::command]
 async fn conteudo_atualizar_todos(instancia: String, tipo: String) -> Result<serde_json::Value, String> {
-    let (feitos, falhas) = conteudo::atualizar_todos(&net::cliente(), &alvo(&instancia)?, ler_tipo(&tipo)?).await.map_err(|e| e.to_string())?;
+    let (feitos, falhas) = conteudo::atualizar_todos(&net::cliente(), &alvo(&instancia)?, ler_tipo(&tipo)?).await.texto()?;
     let falhas: Vec<_> = falhas.into_iter().map(|(titulo, erro)| serde_json::json!({ "titulo": titulo, "erro": erro })).collect();
     Ok(serde_json::json!({ "feitos": feitos, "falhas": falhas }))
 }
@@ -1266,7 +1272,7 @@ async fn conteudo_atualizar_todos(instancia: String, tipo: String) -> Result<ser
 #[tauri::command]
 async fn conteudo_verificar(instancia: String) -> Result<serde_json::Value, String> {
     let pasta = alvo(&instancia)?.pasta.join("mods");
-    let mods = ligeirinho_core::verificacao::verificar_pasta(&net::cliente(), &pasta, "ligeirinho.jar").await.map_err(|e| e.to_string())?;
+    let mods = ligeirinho_core::verificacao::verificar_pasta(&net::cliente(), &pasta, "ligeirinho.jar").await.texto()?;
     let rastros: Vec<String> = ligeirinho_core::verificacao::rastros_no_sistema().iter().map(|p| p.display().to_string()).collect();
     Ok(serde_json::json!({ "mods": mods, "rastros": rastros }))
 }
@@ -1275,12 +1281,12 @@ async fn conteudo_verificar(instancia: String) -> Result<serde_json::Value, Stri
 #[tauri::command]
 async fn conteudo_adicionar(instancia: String, tipo: String, caminhos: Vec<String>) -> Result<Vec<String>, String> {
     let caminhos: Vec<std::path::PathBuf> = caminhos.into_iter().map(Into::into).collect();
-    conteudo::adicionar(&alvo(&instancia)?, ler_tipo(&tipo)?, &caminhos).await.map_err(|e| e.to_string())
+    conteudo::adicionar(&alvo(&instancia)?, ler_tipo(&tipo)?, &caminhos).await.texto()
 }
 
 #[tauri::command]
 async fn conteudo_boost(instancia: String, ligar: bool) -> Result<Vec<String>, String> {
-    conteudo::boost(&net::cliente(), &alvo(&instancia)?, ligar).await.map_err(|e| e.to_string())
+    conteudo::boost(&net::cliente(), &alvo(&instancia)?, ligar).await.texto()
 }
 
 /// O que a tela precisa saber do Boost desta instância: se existe, se está ligado e com quais mods.
@@ -1297,14 +1303,24 @@ fn conteudo_boost_estado(instancia: String) -> Result<serde_json::Value, String>
 #[tauri::command]
 fn conteudo_abrir_pasta(instancia: String, tipo: String) -> Result<(), String> {
     let pasta = alvo(&instancia)?.pasta.join(ler_tipo(&tipo)?.pasta());
-    std::fs::create_dir_all(&pasta).map_err(|e| e.to_string())?;
-    open::that_detached(&pasta).map_err(|e| e.to_string())
+    abrir_pasta(&pasta)
 }
 
 // --- Instâncias e modpacks (Fase 5) -----------------------------------------
 
 fn pastas() -> Result<Pastas, String> {
-    Pastas::padrao().map_err(|e| e.to_string())
+    Pastas::padrao().texto()
+}
+
+/// Erro de qualquer tipo vira texto para a tela.
+trait Texto<T> {
+    fn texto(self) -> Result<T, String>;
+}
+
+impl<T, E: std::fmt::Display> Texto<T> for Result<T, E> {
+    fn texto(self) -> Result<T, String> {
+        self.map_err(|e| e.to_string())
+    }
 }
 
 #[tauri::command]
@@ -1314,14 +1330,14 @@ fn instancias_listar() -> Result<Vec<Instancia>, String> {
 
 #[tauri::command]
 async fn instancias_versoes(loader: String) -> Result<Vec<String>, String> {
-    instancias::versoes(&net::cliente(), &loader).await.map_err(|e| e.to_string())
+    instancias::versoes(&net::cliente(), &loader).await.texto()
 }
 
 #[tauri::command]
 async fn instancias_criar(nome: String, versao: String, loader: String) -> Result<Instancia, String> {
-    let disponiveis = instancias::versoes(&net::cliente(), &loader).await.map_err(|e| e.to_string())?;
-    instancias::validar(&loader, &versao, &disponiveis).map_err(|e| e.to_string())?;
-    instancias::criar(&pastas()?, &nome, &versao, &loader, None).map_err(|e| e.to_string())
+    let disponiveis = instancias::versoes(&net::cliente(), &loader).await.texto()?;
+    instancias::validar(&loader, &versao, &disponiveis).texto()?;
+    instancias::criar(&pastas()?, &nome, &versao, &loader, None).texto()
 }
 
 // --- Servidores (E12) -------------------------------------------------------
@@ -1342,7 +1358,7 @@ async fn skin_de(uuid: String) -> Option<String> {
 /// Modelo (JSON) ou textura (data URL) de um cosmético, buscado pelo núcleo (o webview não recebe CORS).
 #[tauri::command]
 async fn cosmeticos_arquivo(cosmeticos: State<'_, Arc<Cosmeticos>>, url: String) -> Result<String, String> {
-    cosmeticos.arquivo(&url).await.map_err(|e| e.to_string())
+    cosmeticos.arquivo(&url).await.texto()
 }
 
 /// Skin (URL da Mojang) como data URL, para o boneco 3D.
@@ -1358,25 +1374,26 @@ fn servidores_ultimo() -> Result<Option<servidores::Ultimo>, String> {
 
 #[tauri::command]
 async fn servidores_ping(endereco: String) -> Result<servidores::Status, String> {
-    servidores::ping(&endereco).await.map_err(|e| e.to_string())
+    servidores::ping(&endereco).await.texto()
 }
 
 #[tauri::command]
 fn servidores_adicionar(nome: String, endereco: String) -> Result<servidores::Servidor, String> {
-    servidores::adicionar(&pastas()?.raiz, &nome, &endereco).map_err(|e| e.to_string())
+    servidores::adicionar(&pastas()?.raiz, &nome, &endereco).texto()
 }
 
 #[tauri::command]
 fn servidores_editar(endereco: String, nome: String, novo_endereco: String) -> Result<servidores::Servidor, String> {
-    servidores::editar(&pastas()?.raiz, &endereco, &nome, &novo_endereco).map_err(|e| e.to_string())
+    servidores::editar(&pastas()?.raiz, &endereco, &nome, &novo_endereco).texto()
 }
 
 #[tauri::command]
 fn servidores_mover(endereco: String, delta: i32) -> Result<(), String> {
-    servidores::mover(&pastas()?.raiz, &endereco, delta).map_err(|e| e.to_string())
+    servidores::mover(&pastas()?.raiz, &endereco, delta).texto()
 }
 
-/// Abre a instância já conectando no servidor (`host[:porta]`). Usado pela tela e pelos convites.
+/// Abre a instância já conectando no servidor (`host[:porta]`). Usado pela tela, pelos convites
+/// e pelo Entrar na sessão de um amigo (o endereço vem da presença dele).
 #[tauri::command]
 fn servidores_entrar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, contas: State<'_, Arc<Contas>>, client: State<'_, Arc<ClientMod>>, instancia_id: String, endereco: String) -> Result<(), String> {
     jogar(app, jogo, contas, client, instancia_id, Some(endereco))
@@ -1384,7 +1401,7 @@ fn servidores_entrar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, contas: State<'
 
 #[tauri::command]
 fn servidores_remover(endereco: String) -> Result<(), String> {
-    servidores::remover(&pastas()?.raiz, &endereco).map_err(|e| e.to_string())
+    servidores::remover(&pastas()?.raiz, &endereco).texto()
 }
 
 /// Instâncias de outros launchers neste computador (Prism, MultiMC, CurseForge, oficial).
@@ -1398,28 +1415,28 @@ async fn importar_procurar() -> Vec<ligeirinho_core::importar::Encontrada> {
 async fn importar_instancia(pasta: String) -> Result<Instancia, String> {
     let achada = tauri::async_runtime::spawn_blocking(ligeirinho_core::importar::procurar)
         .await
-        .map_err(|e| e.to_string())?
+        .texto()?
         .into_iter()
         .find(|e| e.pasta.to_string_lossy() == pasta)
         .ok_or("Essa instância não está mais lá.")?;
     if achada.motivo.is_none() {
-        let disponiveis = instancias::versoes(&net::cliente(), &achada.loader).await.map_err(|e| e.to_string())?;
-        instancias::validar(&achada.loader, &achada.versao, &disponiveis).map_err(|e| e.to_string())?;
+        let disponiveis = instancias::versoes(&net::cliente(), &achada.loader).await.texto()?;
+        instancias::validar(&achada.loader, &achada.versao, &disponiveis).texto()?;
     }
     let p = pastas()?;
-    tauri::async_runtime::spawn_blocking(move || ligeirinho_core::importar::importar(&p, &achada)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || ligeirinho_core::importar::importar(&p, &achada)).await.texto()?.texto()
 }
 
 #[tauri::command]
 fn instancias_renomear(id: String, nome: String) -> Result<Instancia, String> {
-    instancias::renomear(&pastas()?, &id, &nome).map_err(|e| e.to_string())
+    instancias::renomear(&pastas()?, &id, &nome).texto()
 }
 
 #[tauri::command]
 async fn instancias_duplicar(id: String) -> Result<Instancia, String> {
-    tauri::async_runtime::spawn_blocking(move || instancias::duplicar(&pastas()?, &id).map_err(|e| e.to_string()))
+    tauri::async_runtime::spawn_blocking(move || instancias::duplicar(&pastas()?, &id).texto())
         .await
-        .map_err(|e| e.to_string())?
+        .texto()?
 }
 
 #[tauri::command]
@@ -1427,21 +1444,20 @@ fn instancias_remover(jogo: State<'_, Arc<Jogo>>, id: String) -> Result<(), Stri
     if jogo.fechar.lock().unwrap().is_some() {
         return Err("Feche o jogo antes de apagar uma instância.".into());
     }
-    instancias::remover(&pastas()?, &id).map_err(|e| e.to_string())
+    instancias::remover(&pastas()?, &id).texto()
 }
 
 /// `icone`: `bloco:<nome>` ou `imagem` (com `imagem` = PNG em data URL).
 #[tauri::command]
 fn instancias_icone(id: String, icone: String, imagem: Option<String>) -> Result<Instancia, String> {
-    instancias::definir_icone(&pastas()?, &id, &icone, imagem.as_deref()).map_err(|e| e.to_string())
+    instancias::definir_icone(&pastas()?, &id, &icone, imagem.as_deref()).texto()
 }
 
 #[tauri::command]
 fn instancias_abrir_pasta(id: String) -> Result<(), String> {
     let i = instancias::achar(&pastas()?, &id).ok_or("Instância não encontrada.")?;
     let pasta = pastas()?.instancia(&i.id);
-    std::fs::create_dir_all(&pasta).map_err(|e| e.to_string())?;
-    open::that_detached(&pasta).map_err(|e| e.to_string())
+    abrir_pasta(&pasta)
 }
 
 #[derive(Clone, Serialize)]
@@ -1459,12 +1475,12 @@ fn progresso_modpack(app: &AppHandle) -> ligeirinho_core::download::AoProgredir 
 
 #[tauri::command]
 async fn modpack_buscar(termo: String, ordem: String, offset: u32, quantidade: Option<u32>) -> Result<Pagina, String> {
-    modpack::buscar(&net::cliente(), &termo, &ordem, offset, quantidade.unwrap_or(25)).await.map_err(|e| e.to_string())
+    modpack::buscar(&net::cliente(), &termo, &ordem, offset, quantidade.unwrap_or(25)).await.texto()
 }
 
 #[tauri::command]
 async fn modpack_instalar(app: AppHandle, projeto: String) -> Result<Instancia, String> {
-    modpack::instalar(&net::cliente(), &pastas()?, &projeto, Some(progresso_modpack(&app))).await.map_err(|e| e.to_string())
+    modpack::instalar(&net::cliente(), &pastas()?, &projeto, Some(progresso_modpack(&app))).await.texto()
 }
 
 /// `.mrpack` arrastado para a janela.
@@ -1473,14 +1489,14 @@ async fn modpack_importar(app: AppHandle, caminho: String) -> Result<Instancia, 
     if !caminho.to_lowercase().ends_with(".mrpack") {
         return Err("Só arquivos .mrpack podem ser importados aqui.".into());
     }
-    modpack::importar(&net::cliente(), &pastas()?, std::path::Path::new(&caminho), None, Some(progresso_modpack(&app))).await.map_err(|e| e.to_string())
+    modpack::importar(&net::cliente(), &pastas()?, std::path::Path::new(&caminho), None, Some(progresso_modpack(&app))).await.texto()
 }
 
 /// Salva em Downloads e abre a pasta com o arquivo.
 #[tauri::command]
 async fn modpack_exportar(id: String) -> Result<String, String> {
     let destino = dirs::download_dir().or_else(dirs::home_dir).ok_or("Não achei a pasta Downloads.")?;
-    let arq = modpack::exportar(&net::cliente(), &pastas()?, &id, &destino).await.map_err(|e| e.to_string())?;
+    let arq = modpack::exportar(&net::cliente(), &pastas()?, &id, &destino).await.texto()?;
     let _ = open::that_detached(&destino);
     Ok(arq.display().to_string())
 }
@@ -1493,27 +1509,17 @@ async fn instancias_reparar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, id: Stri
     }
     let (loader, versao, _) = instancia(&id).ok_or("instância desconhecida")?;
     let http = net::cliente();
-    let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
-    let emissor = app.clone();
-    let progresso = Arc::new(move |e: Etapa| {
-        let (etapa, feitos, total) = match e {
-            Etapa::Versao => ("versao", 0, 0),
-            Etapa::Bibliotecas(p) => ("bibliotecas", p.feitos, p.total),
-            Etapa::Assets(p) => ("assets", p.feitos, p.total),
-            Etapa::Java(p) => ("java", p.feitos, p.total),
-            Etapa::Iniciando => ("iniciando", 0, 0),
-        };
-        let _ = emissor.emit("reparo-progresso", Progresso { etapa, feitos, total });
-    });
-    let id_versao = loaders::garantir(&http, &pastas, loader, &versao).await.map_err(|e| e.to_string())?;
-    iniciar::reparar(&http, &pastas, &id_versao, progresso).await.map_err(|e| e.to_string())
+    let pastas = pastas()?;
+    let progresso = avisar_progresso(&app, "reparo-progresso");
+    let id_versao = loaders::garantir(&http, &pastas, loader, &versao).await.texto()?;
+    iniciar::reparar(&http, &pastas, &id_versao, progresso).await.texto()
 }
 
 /// Tira do cache de downloads o que nenhuma instância usa mais. Devolve os bytes liberados.
 #[tauri::command]
 async fn cache_limpar() -> Result<u64, String> {
-    let p = pastas_ou_erro()?;
-    tauri::async_runtime::spawn_blocking(move || ligeirinho_core::download::limpar_cache(&p.raiz)).await.map_err(|e| e.to_string())
+    let p = pastas()?;
+    tauri::async_runtime::spawn_blocking(move || ligeirinho_core::download::limpar_cache(&p.raiz)).await.texto()
 }
 
 #[tauri::command]
@@ -1531,12 +1537,12 @@ async fn logs_ler(instancia: String, arquivo: String) -> Result<String, String> 
 /// Só quando o jogador pede, depois de confirmar na tela: publica no mclo.gs.
 #[tauri::command]
 async fn logs_publicar(texto: String) -> Result<String, String> {
-    logs::publicar(&net::cliente(), &texto).await.map_err(|e| e.to_string())
+    logs::publicar(&net::cliente(), &texto).await.texto()
 }
 
 #[tauri::command]
 fn instancias_atalho(id: String) -> Result<String, String> {
-    let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
+    let pastas = pastas()?;
     bandeja::criar_atalho(&pastas, &id).map(|p| p.display().to_string())
 }
 
@@ -1625,11 +1631,7 @@ pub fn run() {
             // Aberto por um atalho: `--jogar <id>`. Espera a tela montar para ver o progresso.
             let args: Vec<String> = std::env::args().collect();
             if let Some(id) = bandeja::instancia_dos_argumentos(&args) {
-                let app = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-                    jogar_de_fora(&app, Some(id));
-                });
+                depois(app.handle(), 1500, move |app| jogar_de_fora(&app, Some(id)));
             }
             // Baixa ou confere o Ligeirinho Client logo ao abrir, em segundo plano.
             if !usa_mod_local() {
@@ -1642,9 +1644,7 @@ pub fn run() {
             // Só em desenvolvimento: LIGEIRINHO_AUTOJOGAR=pvp-classico inicia o jogo sozinho (teste sem clicar).
             #[cfg(debug_assertions)]
             if let Ok(id) = std::env::var("LIGEIRINHO_AUTOJOGAR") {
-                let app = app.handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                depois(app.handle(), 4000, move |app| {
                     if let Err(e) = comecar(app, jogo, contas, client, &id, None) {
                         eprintln!("autojogar: {e}");
                     }
@@ -1745,8 +1745,7 @@ pub fn run() {
             convites_listar,
             convites_enviar,
             convites_responder,
-            sessao_amigo_procurar,
-            sessao_amigo_entrar
+            sessao_amigo_procurar
         ])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Ligeirinho Launcher")

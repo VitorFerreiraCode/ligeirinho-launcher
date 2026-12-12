@@ -392,8 +392,7 @@ mod testes {
 
     #[test]
     fn cria_lista_e_restaura() {
-        let d = tempfile::tempdir().unwrap();
-        let p = Pastas::em(d.path());
+        let (_d, p) = Pastas::temporarias();
         mundo_teste(&p, "Meu Mundo", b"v1");
         let b = criar(&p, "inst", "Meu Mundo", Motivo::Manual).unwrap();
         assert_eq!(b.motivo, "manual");
@@ -415,8 +414,7 @@ mod testes {
 
     #[test]
     fn recupera_mundo_apagado() {
-        let d = tempfile::tempdir().unwrap();
-        let p = Pastas::em(d.path());
+        let (_d, p) = Pastas::temporarias();
         mundo_teste(&p, "Sumiu", b"v1");
         let b = criar(&p, "inst", "Sumiu", Motivo::Manual).unwrap();
         std::fs::remove_dir_all(saves(&p, "inst").join("Sumiu")).unwrap();
@@ -426,8 +424,7 @@ mod testes {
 
     #[test]
     fn automatico_so_quando_muda_e_uma_vez_por_dia() {
-        let d = tempfile::tempdir().unwrap();
-        let p = Pastas::em(d.path());
+        let (_d, p) = Pastas::temporarias();
         mundo_teste(&p, "A", b"v1");
         assert_eq!(automatico(&p, "inst").unwrap(), 1);
         // Mesmo dia: não repete, mesmo que o mundo mude.
@@ -438,8 +435,7 @@ mod testes {
 
     #[test]
     fn guarda_so_os_ultimos_automaticos() {
-        let d = tempfile::tempdir().unwrap();
-        let p = Pastas::em(d.path());
+        let (_d, p) = Pastas::temporarias();
         mundo_teste(&p, "A", b"v1");
         criar(&p, "inst", "A", Motivo::Manual).unwrap();
         for _ in 0..(AUTOMATICOS_POR_MUNDO + 2) {
@@ -452,8 +448,7 @@ mod testes {
 
     #[test]
     fn recusa_caminhos_perigosos() {
-        let d = tempfile::tempdir().unwrap();
-        let p = Pastas::em(d.path());
+        let (_d, p) = Pastas::temporarias();
         assert!(criar(&p, "inst", "../fora", Motivo::Manual).is_err());
         assert!(restaurar(&p, "inst", "A", "../../x.zip").is_err());
         assert!(caminho_seguro("../x").is_none());

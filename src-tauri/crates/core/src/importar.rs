@@ -76,44 +76,42 @@ fn versao_e_loader_mmc(json: &serde_json::Value) -> Option<(String, &'static str
     Some((versao, loader))
 }
 
-fn ler_mmc(launcher: &str, instancias: &Path) -> Vec<Encontrada> {
+/// Lê cada subpasta de `instancias` com `ler(nome da pasta, caminho)`; as que não dão, ficam de fora.
+fn cada_pasta(instancias: &Path, ler: impl Fn(String, PathBuf) -> Option<Encontrada>) -> Vec<Encontrada> {
     let Ok(d) = std::fs::read_dir(instancias) else { return Vec::new() };
-    d.flatten()
-        .filter_map(|e| {
-            let dir = e.path();
-            let pack: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("mmc-pack.json")).ok()?).ok()?;
-            let (versao, loader) = versao_e_loader_mmc(&pack)?;
-            let nome = std::fs::read_to_string(dir.join("instance.cfg")).ok().and_then(|t| nome_do_cfg(&t)).unwrap_or_else(|| e.file_name().to_string_lossy().into());
-            // Prism usa `minecraft/`; MultiMC antigo, `.minecraft/`.
-            let jogo = [dir.join("minecraft"), dir.join(".minecraft")].into_iter().find(|p| p.is_dir()).unwrap_or(dir.join("minecraft"));
-            Some(encontrada(launcher, nome, versao, loader, jogo))
-        })
-        .collect()
+    d.flatten().filter_map(|e| ler(e.file_name().to_string_lossy().into(), e.path())).collect()
+}
+
+fn ler_mmc(launcher: &str, instancias: &Path) -> Vec<Encontrada> {
+    cada_pasta(instancias, |pasta, dir| {
+        let pack: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("mmc-pack.json")).ok()?).ok()?;
+        let (versao, loader) = versao_e_loader_mmc(&pack)?;
+        let nome = std::fs::read_to_string(dir.join("instance.cfg")).ok().and_then(|t| nome_do_cfg(&t)).unwrap_or(pasta);
+        // Prism usa `minecraft/`; MultiMC antigo, `.minecraft/`.
+        let jogo = [dir.join("minecraft"), dir.join(".minecraft")].into_iter().find(|p| p.is_dir()).unwrap_or(dir.join("minecraft"));
+        Some(encontrada(launcher, nome, versao, loader, jogo))
+    })
 }
 
 // --- CurseForge ----------------------------------------------------------
 
 /// `minecraftinstance.json`: `name`, `gameVersion` e `baseModLoader.name` ("fabric-0.16.9", "forge-11.15.1.2318").
 fn ler_curseforge(instancias: &Path) -> Vec<Encontrada> {
-    let Ok(d) = std::fs::read_dir(instancias) else { return Vec::new() };
-    d.flatten()
-        .filter_map(|e| {
-            let dir = e.path();
-            let j: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("minecraftinstance.json")).ok()?).ok()?;
-            let nome = j.get("name").and_then(|x| x.as_str()).map(str::to_string).unwrap_or_else(|| e.file_name().to_string_lossy().into());
-            let versao = j.get("gameVersion").and_then(|x| x.as_str())?.to_string();
-            let base = j.pointer("/baseModLoader/name").and_then(|x| x.as_str()).unwrap_or("");
-            let loader = match base.split('-').next().unwrap_or("") {
-                "" => "vanilla",
-                "fabric" => "fabric",
-                "forge" => "forge",
-                "neoforge" => "neoforge",
-                "quilt" => "quilt",
-                _ => "desconhecido",
-            };
-            Some(encontrada("CurseForge", nome, versao, loader, dir))
-        })
-        .collect()
+    cada_pasta(instancias, |pasta, dir| {
+        let j: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("minecraftinstance.json")).ok()?).ok()?;
+        let nome = j.get("name").and_then(|x| x.as_str()).map(str::to_string).unwrap_or(pasta);
+        let versao = j.get("gameVersion").and_then(|x| x.as_str())?.to_string();
+        let base = j.pointer("/baseModLoader/name").and_then(|x| x.as_str()).unwrap_or("");
+        let loader = match base.split('-').next().unwrap_or("") {
+            "" => "vanilla",
+            "fabric" => "fabric",
+            "forge" => "forge",
+            "neoforge" => "neoforge",
+            "quilt" => "quilt",
+            _ => "desconhecido",
+        };
+        Some(encontrada("CurseForge", nome, versao, loader, dir))
+    })
 }
 
 // --- Launcher oficial ----------------------------------------------------

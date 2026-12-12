@@ -381,8 +381,7 @@ mod testes {
 
     #[test]
     fn guarda_ultimo_jogo_e_tempo() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = Pastas::em(dir.path());
+        let (_dir, p) = Pastas::temporarias();
         assert!(achar(&p, "pvp-classico").unwrap().ultimo_jogo.is_none());
         registrar_inicio(&p, "pvp-classico").unwrap();
         registrar_tempo(&p, "pvp-classico", 90).unwrap();
@@ -400,8 +399,7 @@ mod testes {
 
     #[test]
     fn cria_renomeia_duplica_e_remove() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = Pastas::em(dir.path());
+        let (_dir, p) = Pastas::temporarias();
         let i = criar(&p, "Survival da Galera!", "26.3", "fabric", None).unwrap();
         assert_eq!(i.id, "survival-da-galera");
         let i2 = criar(&p, "Survival da Galera", "26.3", "fabric", None).unwrap();
@@ -431,8 +429,7 @@ mod testes {
 
     #[test]
     fn duplicar_pronta_vira_sua_sem_o_mod_do_ligeirinho() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = Pastas::em(dir.path());
+        let (_dir, p) = Pastas::temporarias();
         std::fs::create_dir_all(p.instancia("pvp-classico").join("mods")).unwrap();
         std::fs::write(p.instancia("pvp-classico").join("mods/ligeirinho.jar"), b"x").unwrap();
         std::fs::write(p.instancia("pvp-classico").join("mods/outro.jar"), b"x").unwrap();
@@ -444,8 +441,7 @@ mod testes {
 
     #[test]
     fn icones() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = Pastas::em(dir.path());
+        let (_dir, p) = Pastas::temporarias();
         let i = criar(&p, "Teste", "26.3", "fabric", None).unwrap();
         assert!(achar(&p, &i.id).unwrap().icone.starts_with("bloco:"));
         assert_eq!(achar(&p, "pvp-classico").unwrap().icone, "bloco:obsidiana");

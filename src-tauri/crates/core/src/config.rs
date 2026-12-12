@@ -127,8 +127,7 @@ mod testes {
 
     #[test]
     fn grava_e_le() {
-        let d = tempfile::tempdir().unwrap();
-        let p = Pastas::em(d.path());
+        let (_d, p) = Pastas::temporarias();
         assert_eq!(ler(&p, 8192), Config::default());
         let c = Config { memoria_mb: Some(4096), tela_cheia: true, ..Default::default() };
         gravar(&p, &c).unwrap();

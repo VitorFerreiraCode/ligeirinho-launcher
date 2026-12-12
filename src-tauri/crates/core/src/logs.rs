@@ -212,8 +212,7 @@ mod testes {
 
     #[test]
     fn so_le_logs_e_crashes() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = Pastas::em(dir.path());
+        let (_dir, p) = Pastas::temporarias();
         let raiz = p.instancia("teste");
         std::fs::create_dir_all(raiz.join("logs")).unwrap();
         std::fs::create_dir_all(raiz.join("crash-reports")).unwrap();
@@ -231,8 +230,7 @@ mod testes {
     #[test]
     fn le_log_compactado_e_corta_o_inicio() {
         use std::io::Write;
-        let dir = tempfile::tempdir().unwrap();
-        let p = Pastas::em(dir.path());
+        let (_dir, p) = Pastas::temporarias();
         let logs = p.instancia("t").join("logs");
         std::fs::create_dir_all(&logs).unwrap();
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());

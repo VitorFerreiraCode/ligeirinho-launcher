@@ -24,6 +24,17 @@ pub enum Loader {
     Forge,
 }
 
+impl Loader {
+    /// Nome em minúsculas, como no JSON das instâncias e no relatório de crash.
+    pub fn nome(self) -> &'static str {
+        match self {
+            Loader::Fabric => "fabric",
+            Loader::Forge => "forge",
+            Loader::Vanilla => "vanilla",
+        }
+    }
+}
+
 /// Instala o loader (se preciso) e devolve o id da versão a iniciar.
 pub async fn garantir(http: &reqwest::Client, pastas: &Pastas, loader: Loader, jogo: &str) -> Resultado<String> {
     match loader {

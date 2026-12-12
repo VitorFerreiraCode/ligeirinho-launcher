@@ -349,8 +349,7 @@ mod testes {
     #[tokio::test]
     #[ignore]
     async fn exporta_e_importa_de_volta() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = Pastas::em(dir.path());
+        let (dir, p) = Pastas::temporarias();
         let http = crate::net::cliente();
         let inst = instancias::criar(&p, "Meu pack", "26.3", "fabric", None).unwrap();
         let alvo = conteudo::Alvo { pasta: p.instancia(&inst.id), loader: "fabric", versao: "26.3".into() };

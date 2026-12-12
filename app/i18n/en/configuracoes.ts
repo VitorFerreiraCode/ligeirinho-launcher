@@ -131,6 +131,7 @@ export default {
   'Baixando o Ligeirinho Client… {pct}%': 'Downloading Ligeirinho Client… {pct}%',
   'Baixando o Ligeirinho Client…': 'Downloading Ligeirinho Client…',
   'Ligeirinho Client {versao} · sem internet, usando a última versão baixada': 'Ligeirinho Client {versao} · offline, using the last downloaded version',
+  'Ligeirinho Client {versao} · servidor de downloads fora do ar, usando a última versão baixada': 'Ligeirinho Client {versao} · download server is down, using the last downloaded version',
   'Ligeirinho Client {versao} · atualizado': 'Ligeirinho Client {versao} · up to date',
   'automático, pelo número de mods': 'automatic, based on your mods',
   'Voltar para o automático': 'Back to automatic',
