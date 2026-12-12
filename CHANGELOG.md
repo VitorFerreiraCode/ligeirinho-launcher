@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.1
+
+### Corrigido
+- O aviso do Ligeirinho Client agora diz quando o servidor de downloads está fora do ar, em vez de "sem internet". O jogo continua abrindo com a última versão baixada.
+- Entrar na sessão de um amigo usa o mesmo caminho dos convites e da lista de servidores.
+
+### Mudou
+- Limpeza interna do launcher: código repetido virou funções únicas (avisos de progresso, comandos online, abrir pastas, atalhos, menu da bandeja e testes). Nada muda para o jogador.
+
 ## 1.0.0-beta.2
 
 ### Corrigido
