@@ -61,10 +61,13 @@ function comFaixa(id: string, base: string[], faixa: string[], linhas: number): 
   return f
 }
 
+/** Monta uma face pixel a pixel, linha por linha, com o gerador `r` repassado a `cor`. */
+function grade(r: () => number, cor: (x: number, y: number, r: () => number) => string): Face {
+  return Array.from({ length: N * N }, (_, i) => cor(i % N, Math.floor(i / N), r))
+}
+
 function aneis(id: string, claro: string[], escuro: string[], casca: string[]): Face {
-  const r = gerador(id)
-  return Array.from({ length: N * N }, (_, i) => {
-    const x = i % N, y = Math.floor(i / N)
+  return grade(gerador(id), (x, y, r) => {
     if (x === 0 || y === 0 || x === 7 || y === 7) return escolher(r, casca)
     const d = Math.max(Math.abs(x - 3.5), Math.abs(y - 3.5))
     return Math.floor(d) % 2 === 0 ? escolher(r, claro) : escolher(r, escuro)
@@ -74,16 +77,11 @@ function aneis(id: string, claro: string[], escuro: string[], casca: string[]): 
 function listras(id: string, paleta: string[], escuro: string, vertical: boolean): Face {
   const r = gerador(id)
   const col = Array.from({ length: N }, () => r() > 0.6)
-  return Array.from({ length: N * N }, (_, i) => {
-    const x = i % N, y = Math.floor(i / N)
-    return col[vertical ? x : y] && r() > 0.25 ? escuro : escolher(r, paleta)
-  })
+  return grade(r, (x, y) => (col[vertical ? x : y] && r() > 0.25 ? escuro : escolher(r, paleta)))
 }
 
 function tabuas(id: string, paleta: string[], linha: string): Face {
-  const r = gerador(id)
-  return Array.from({ length: N * N }, (_, i) => {
-    const x = i % N, y = Math.floor(i / N)
+  return grade(gerador(id), (x, y, r) => {
     if (y % 4 === 3) return linha
     if ((y < 4 && x === 5) || (y >= 4 && x === 1)) return linha
     return escolher(r, paleta)
@@ -91,9 +89,7 @@ function tabuas(id: string, paleta: string[], linha: string): Face {
 }
 
 function tijolos(id: string, paleta: string[], massa: string): Face {
-  const r = gerador(id)
-  return Array.from({ length: N * N }, (_, i) => {
-    const x = i % N, y = Math.floor(i / N)
+  return grade(gerador(id), (x, y, r) => {
     if (y % 2 === 1) return massa
     const desloc = Math.floor(y / 2) % 2 === 0 ? 0 : 2
     if ((x + desloc) % 4 === 3) return massa
@@ -103,9 +99,7 @@ function tijolos(id: string, paleta: string[], massa: string): Face {
 
 /** Bloco metálico: moldura clara, miolo liso com brilho na diagonal. */
 function metal(id: string, base: string[], claro: string, escuro: string): Face {
-  const r = gerador(id)
-  return Array.from({ length: N * N }, (_, i) => {
-    const x = i % N, y = Math.floor(i / N)
+  return grade(gerador(id), (x, y, r) => {
     if (x === 0 || y === 0) return claro
     if (x === 7 || y === 7) return escuro
     if (x + y === 4 || x + y === 5) return claro

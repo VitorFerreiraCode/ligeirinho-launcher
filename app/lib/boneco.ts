@@ -6,128 +6,40 @@
 // Unidades em pixels do Minecraft. Coordenadas do jogador: origem no chão entre os pés, +y para
 // cima, +z para a frente e +x para a esquerda do jogador (as mesmas do three.js com o boneco
 // olhando para +z).
+//
+// As partes puras (formato, validação, contas das animações, origem dos arquivos e UV) ficam em
+// ./boneco/, testadas sem three.js nem DOM.
 import * as THREE from 'three'
 import { invoke } from '@tauri-apps/api/core'
 import { noTauri } from '~/composables/useNucleo'
+import { validarModelo, type Animacao, type Modelo, type Parte, type Particulas, type Vec3 } from './boneco/modelo'
+import { ehPonta, poseParte, posePonta, quadroAtual, RAD } from './boneco/animacao'
+import { imagemPeloNucleo, modeloPeloNucleo } from './boneco/origem'
+import { regioesCaixa, type NomeFace } from './boneco/uv'
+
+export { validarModelo }
+export type { Animacao, Caixa, Modelo, Parte, Particulas, Vec3 } from './boneco/modelo'
 
 /** Arquivo do servidor de cosméticos pelo núcleo (sem CORS): data URL de PNG ou texto JSON. */
 const arquivoPeloNucleo = (url: string) => invoke<string>('cosmeticos_arquivo', { url })
 
-// --- Formato dos cosméticos -------------------------------------------------------------------
-
-export type Vec3 = [number, number, number]
-
-export interface Caixa {
-  de: Vec3
-  tamanho: Vec3
-  uv: [number, number]
-  inflar?: number
-  espelhar?: boolean
-}
-
-export interface Parte {
-  nome: string
-  osso: 'cabeca' | 'corpo'
-  pivo: Vec3
-  rotacao: Vec3
-  caixas: Caixa[]
-  filhos?: Parte[]
-}
-
-export interface Particulas {
-  cor: string
-  cor2: string
-  quantidade: number
-  forma: 'faisca' | 'orbita' | 'chama'
-  altura: [number, number]
-  raio: number
-  velocidade: number
-}
-
-export type Animacao = 'nenhuma' | 'capa' | 'asas' | 'flutuar'
-
-export interface Modelo {
-  textura: [number, number]
-  animacao: Animacao
-  partes: Parte[]
-  particulas: Particulas | null
-  quadros?: number
-  msPorQuadro?: number
-}
-
-const LIMITE_CAIXAS = 256
-const LIMITE_MEDIDA = 128
-const LIMITE_PROFUNDIDADE = 8
-
-function numeros(v: unknown, n: number, onde: string): number[] {
-  if (!Array.isArray(v) || v.length !== n || !v.every((x) => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) <= LIMITE_MEDIDA * 4)) {
-    throw new Error(`${onde}: esperava ${n} números`)
-  }
-  return v as number[]
-}
-
-/** Confere o JSON de um modelo antes de montar (ele vem da rede). */
-export function validarModelo(json: unknown): Modelo {
-  if (!json || typeof json !== 'object') throw new Error('modelo vazio')
-  const m = json as Record<string, unknown>
-  const textura = numeros(m.textura, 2, 'textura') as [number, number]
-  if (textura[0] < 1 || textura[1] < 1) throw new Error('textura: tamanho inválido')
-  const animacao = (['nenhuma', 'capa', 'asas', 'flutuar'] as const).find((a) => a === m.animacao) ?? 'nenhuma'
-  let caixas = 0
-  const parte = (p: unknown, osso: 'cabeca' | 'corpo' | null, profundidade: number): Parte => {
-    if (profundidade > LIMITE_PROFUNDIDADE) throw new Error('filhos demais')
-    const o = (p ?? {}) as Record<string, unknown>
-    const ossoParte = osso ?? (o.osso === 'cabeca' ? 'cabeca' : o.osso === 'corpo' ? 'corpo' : null)
-    if (!ossoParte) throw new Error('parte sem osso')
-    const lista = Array.isArray(o.caixas) ? o.caixas : []
-    caixas += lista.length
-    if (caixas > LIMITE_CAIXAS) throw new Error('caixas demais')
-    return {
-      nome: typeof o.nome === 'string' ? o.nome : '',
-      osso: ossoParte,
-      pivo: numeros(o.pivo, 3, 'pivo') as Vec3,
-      rotacao: (o.rotacao === undefined ? [0, 0, 0] : numeros(o.rotacao, 3, 'rotacao')) as Vec3,
-      caixas: lista.map((c) => {
-        const k = (c ?? {}) as Record<string, unknown>
-        const tamanho = numeros(k.tamanho, 3, 'tamanho') as Vec3
-        if (tamanho.some((t) => t < 0 || t > LIMITE_MEDIDA)) throw new Error('tamanho fora do limite')
-        return {
-          de: numeros(k.de, 3, 'de') as Vec3,
-          tamanho,
-          uv: numeros(k.uv, 2, 'uv') as [number, number],
-          inflar: typeof k.inflar === 'number' && Number.isFinite(k.inflar) ? Math.max(-4, Math.min(4, k.inflar)) : 0,
-          espelhar: k.espelhar === true,
-        }
-      }),
-      // Filhos herdam o osso da pai.
-      filhos: Array.isArray(o.filhos) ? o.filhos.map((f) => parte(f, ossoParte, profundidade + 1)) : undefined,
-    }
-  }
-  const partes = Array.isArray(m.partes) ? m.partes.map((p) => parte(p, null, 0)) : []
-  let particulas: Particulas | null = null
-  if (m.particulas && typeof m.particulas === 'object') {
-    const p = m.particulas as Record<string, unknown>
-    const cor = typeof p.cor === 'string' ? p.cor : '#a78bfa'
-    const altura = Array.isArray(p.altura) ? numeros(p.altura, 2, 'altura') : [4, 30]
-    particulas = {
-      cor,
-      cor2: typeof p.cor2 === 'string' ? p.cor2 : cor,
-      quantidade: Math.max(0, Math.min(60, Number(p.quantidade) || 0)),
-      forma: p.forma === 'orbita' || p.forma === 'chama' ? p.forma : 'faisca',
-      altura: [altura[0]!, altura[1]!],
-      raio: Math.max(0, Math.min(48, Number(p.raio) || 10)),
-      velocidade: Math.max(0, Math.min(10, Number(p.velocidade) || 1)),
-    }
-  }
-  const quadros = typeof m.quadros === 'number' && m.quadros >= 1 ? Math.min(64, Math.floor(m.quadros)) : undefined
-  const msPorQuadro = typeof m.msPorQuadro === 'number' && m.msPorQuadro >= 16 ? m.msPorQuadro : 100
-  return { textura, animacao, partes, particulas, quadros, msPorQuadro }
-}
-
 // --- Geometria: caixa com UV em caixa do Minecraft --------------------------------------------
 
 /** Sombra por face, como a luz fixa do Minecraft (sem luzes na cena: fica nítido e barato). */
-const SOMBRA = { cima: 1, baixo: 0.55, frente: 0.88, tras: 0.88, direita: 0.72, esquerda: 0.72 }
+const SOMBRA: Record<NomeFace, number> = { cima: 1, baixo: 0.55, frente: 0.88, tras: 0.88, direita: 0.72, esquerda: 0.72 }
+
+/**
+ * Faces da caixa: cantos sup-esq, sup-dir, inf-dir, inf-esq, vistos de fora, com um dígito por
+ * eixo (x, y, z): 0 = mínimo, 1 = máximo.
+ */
+const FACES: { nome: NomeFace; cantos: string; normal: Vec3 }[] = [
+  { nome: 'frente', cantos: '011 111 101 001', normal: [0, 0, 1] },
+  { nome: 'tras', cantos: '110 010 000 100', normal: [0, 0, -1] },
+  { nome: 'direita', cantos: '010 011 001 000', normal: [-1, 0, 0] },
+  { nome: 'esquerda', cantos: '111 110 100 101', normal: [1, 0, 0] },
+  { nome: 'cima', cantos: '010 110 111 011', normal: [0, 1, 0] },
+  { nome: 'baixo', cantos: '001 101 100 000', normal: [0, -1, 0] },
+]
 
 interface OpcoesCaixa {
   /** Tamanho de UM quadro da textura, em pixels. */
@@ -138,47 +50,31 @@ interface OpcoesCaixa {
 }
 
 /**
- * Caixa `w×h×d` com o canto mínimo em `de` e a textura desdobrada a partir de `uv`:
- *
- * | Face          | Origem          | Tamanho |
- * | cima          | (u+d, v)        | w×d |
- * | baixo         | (u+d+w, v)      | w×d |
- * | direita (−x)  | (u, v+d)        | d×h |
- * | frente (+z)   | (u+d, v+d)      | w×h |
- * | esquerda (+x) | (u+d+w, v+d)    | d×h |
- * | trás (−z)     | (u+2d+w, v+d)   | w×h |
+ * Caixa `w×h×d` com o canto mínimo em `de` e a textura desdobrada a partir de `uv` (tabela em
+ * regioesCaixa, ./boneco/uv.ts).
  *
  * Cada face é desenhada como quem olha para ela de fora (a esquerda da região na textura fica à
  * esquerda de quem olha). `espelhar` inverte a textura na horizontal e troca as faces laterais.
  */
 export function geometriaCaixa(de: Vec3, tamanho: Vec3, uv: [number, number], o: OpcoesCaixa): THREE.BufferGeometry {
-  const [w, h, d] = tamanho
-  const [u, v] = uv
   const g = o.inflar ?? 0
-  const x0 = de[0] - g, y0 = de[1] - g, z0 = de[2] - g
-  const x1 = de[0] + w + g, y1 = de[1] + h + g, z1 = de[2] + d + g
-  type P = [number, number, number]
-  // Cantos de cada face: sup-esq, sup-dir, inf-dir, inf-esq, vistos de fora.
-  const faces: { cantos: [P, P, P, P]; regiao: [number, number, number, number]; normal: P; sombra: number }[] = [
-    { cantos: [[x0, y1, z1], [x1, y1, z1], [x1, y0, z1], [x0, y0, z1]], regiao: [u + d, v + d, w, h], normal: [0, 0, 1], sombra: SOMBRA.frente },
-    { cantos: [[x1, y1, z0], [x0, y1, z0], [x0, y0, z0], [x1, y0, z0]], regiao: [u + 2 * d + w, v + d, w, h], normal: [0, 0, -1], sombra: SOMBRA.tras },
-    { cantos: [[x0, y1, z0], [x0, y1, z1], [x0, y0, z1], [x0, y0, z0]], regiao: o.espelhar ? [u + d + w, v + d, d, h] : [u, v + d, d, h], normal: [-1, 0, 0], sombra: SOMBRA.direita },
-    { cantos: [[x1, y1, z1], [x1, y1, z0], [x1, y0, z0], [x1, y0, z1]], regiao: o.espelhar ? [u, v + d, d, h] : [u + d + w, v + d, d, h], normal: [1, 0, 0], sombra: SOMBRA.esquerda },
-    { cantos: [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]], regiao: [u + d, v, w, d], normal: [0, 1, 0], sombra: SOMBRA.cima },
-    { cantos: [[x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0]], regiao: [u + d + w, v, w, d], normal: [0, -1, 0], sombra: SOMBRA.baixo },
-  ]
+  // Mínimo e máximo de cada eixo.
+  const limites = [0, 1, 2].map((e) => [de[e]! - g, de[e]! + tamanho[e]! + g])
+  const regioes = regioesCaixa(uv[0], uv[1], tamanho)
+  if (o.espelhar) [regioes.direita, regioes.esquerda] = [regioes.esquerda, regioes.direita]
   const pos: number[] = [], uvs: number[] = [], nor: number[] = [], cor: number[] = [], idx: number[] = []
-  faces.forEach((f, i) => {
-    const [ru, rv, rw, rh] = f.regiao
+  FACES.forEach((f, i) => {
+    const [ru, rv, rw, rh] = regioes[f.nome]
     let esq = ru / o.texW, dir = (ru + rw) / o.texW
     if (o.espelhar) [esq, dir] = [dir, esq]
     const topo = 1 - rv / o.texH, base = 1 - (rv + rh) / o.texH
     const cantosUv = [[esq, topo], [dir, topo], [dir, base], [esq, base]]
-    f.cantos.forEach((c, k) => {
-      pos.push(...c)
+    const sombra = SOMBRA[f.nome]
+    f.cantos.split(' ').forEach((c, k) => {
+      pos.push(...[0, 1, 2].map((e) => limites[e]![Number(c[e])]!))
       uvs.push(...cantosUv[k]!)
       nor.push(...f.normal)
-      cor.push(f.sombra, f.sombra, f.sombra)
+      cor.push(sombra, sombra, sombra)
     })
     const b = i * 4
     // sup-esq, inf-esq, inf-dir / sup-esq, inf-dir, sup-dir: anti-horário visto de fora.
@@ -212,7 +108,7 @@ export function carregarImagem(url: string): Promise<HTMLImageElement> {
   let p = imagens.get(url)
   if (!p) {
     p = new Promise<string>((resolve, reject) => {
-      if (noTauri() && /^https?:/.test(url) && !url.startsWith('https://textures.minecraft.net/')) {
+      if (imagemPeloNucleo(url, noTauri())) {
         arquivoPeloNucleo(url).then(resolve, reject)
       } else resolve(url)
     }).then(
@@ -237,7 +133,7 @@ const modelos = new Map<string, Promise<Modelo>>()
 export function carregarModelo(url: string): Promise<Modelo> {
   let p = modelos.get(url)
   if (!p) {
-    p = noTauri()
+    p = modeloPeloNucleo(noTauri())
       ? arquivoPeloNucleo(url).then((t) => validarModelo(JSON.parse(t)))
       : fetch(url).then(async (r) => {
           if (!r.ok) throw new Error(`modelo ${r.status}`)
@@ -264,12 +160,10 @@ export function skinPadrao(): HTMLCanvasElement {
   }
   // Pinta as seis faces de uma caixa no desdobramento padrão.
   const caixa = (u: number, v: number, w: number, h: number, d: number, lados: string, frente = lados, cima = lados) => {
-    ret(u + d, v, w, d, cima)
-    ret(u + d + w, v, w, d, lados)
-    ret(u, v + d, d, h, lados)
-    ret(u + d, v + d, w, h, frente)
-    ret(u + d + w, v + d, d, h, lados)
-    ret(u + 2 * d + w, v + d, w, h, lados)
+    const cores: Partial<Record<NomeFace, string>> = { frente, cima }
+    for (const [nome, r] of Object.entries(regioesCaixa(u, v, [w, h, d])) as [NomeFace, [number, number, number, number]][]) {
+      ret(...r, cores[nome] ?? lados)
+    }
   }
   const pele = '#2a2438', peleClara = '#3a3350', roupa = '#1d1829', roupaEscura = '#15121f', calca = '#100d18'
   caixa(0, 0, 8, 8, 8, pele, pele, peleClara) // cabeça
@@ -368,6 +262,12 @@ export interface Jogador {
 
 const PESCOCO = new THREE.Vector3(0, 24, 0)
 
+/** Na skin antiga (64x32), o membro esquerdo reusa a região do direito, espelhada. */
+interface Espelho {
+  uv: [number, number]
+  tamanho: Vec3
+}
+
 export function montarJogador(original: HTMLImageElement | HTMLCanvasElement, fina = skinFina(original)): Jogador {
   let skin: HTMLImageElement | HTMLCanvasElement = original
   try {
@@ -393,28 +293,24 @@ export function montarJogador(original: HTMLImageElement | HTMLCanvasElement, fi
     grupo.add(o)
     return o
   }
-  // Cada parte e sua camada externa (chapéu 0.5, resto 0.25), relativas ao pivô do osso.
+  // Membro com a camada externa (0.25), que só existe na skin 64x64; relativo ao pivô do osso.
+  const membro = (pivo: Vec3, de: Vec3, tam: Vec3, uv: [number, number], uvCamada: [number, number], espelho?: Espelho) => {
+    const o = osso(pivo)
+    if (antiga && espelho) o.add(malha(de, espelho.tamanho, espelho.uv, { espelhar: true }))
+    else o.add(malha(de, tam, uv))
+    if (!antiga) o.add(malha(de, tam, uvCamada, { inflar: 0.25, camada: true }))
+    return o
+  }
+  // A cabeça tem o chapéu (0.5) mesmo na skin antiga.
   const cabeca = osso([0, 24, 0])
   cabeca.add(malha([-4, 0, -4], [8, 8, 8], [0, 0]), malha([-4, 0, -4], [8, 8, 8], [32, 0], { inflar: 0.5, camada: true }))
-
-  const corpo = osso([0, 24, 0])
-  corpo.add(malha([-4, -12, -2], [8, 12, 4], [16, 16]))
-  if (!antiga) corpo.add(malha([-4, -12, -2], [8, 12, 4], [16, 32], { inflar: 0.25, camada: true }))
-
+  const corpo = membro([0, 24, 0], [-4, -12, -2], [8, 12, 4], [16, 16], [16, 32])
   const b = fina ? 3 : 4
-  const bracoDireito = osso([-5, 22, 0])
-  bracoDireito.add(malha([-b + 1, -10, -2], [b, 12, 4], [40, 16]))
-  if (!antiga) bracoDireito.add(malha([-b + 1, -10, -2], [b, 12, 4], [40, 32], { inflar: 0.25, camada: true }))
-  const bracoEsquerdo = osso([5, 22, 0])
-  if (antiga) bracoEsquerdo.add(malha([-1, -10, -2], [4, 12, 4], [40, 16], { espelhar: true }))
-  else bracoEsquerdo.add(malha([-1, -10, -2], [b, 12, 4], [32, 48]), malha([-1, -10, -2], [b, 12, 4], [48, 48], { inflar: 0.25, camada: true }))
-
-  const pernaDireita = osso([-2, 12, 0])
-  pernaDireita.add(malha([-2, -12, -2], [4, 12, 4], [0, 16]))
-  if (!antiga) pernaDireita.add(malha([-2, -12, -2], [4, 12, 4], [0, 32], { inflar: 0.25, camada: true }))
-  const pernaEsquerda = osso([2, 12, 0])
-  if (antiga) pernaEsquerda.add(malha([-2, -12, -2], [4, 12, 4], [0, 16], { espelhar: true }))
-  else pernaEsquerda.add(malha([-2, -12, -2], [4, 12, 4], [16, 48]), malha([-2, -12, -2], [4, 12, 4], [0, 48], { inflar: 0.25, camada: true }))
+  const perna: Vec3 = [4, 12, 4]
+  const bracoDireito = membro([-5, 22, 0], [-b + 1, -10, -2], [b, 12, 4], [40, 16], [40, 32])
+  const bracoEsquerdo = membro([5, 22, 0], [-1, -10, -2], [b, 12, 4], [32, 48], [48, 48], { uv: [40, 16], tamanho: [4, 12, 4] })
+  membro([-2, 12, 0], [-2, -12, -2], perna, [0, 16], [0, 32])
+  membro([2, 12, 0], [-2, -12, -2], perna, [16, 48], [0, 48], { uv: [0, 16], tamanho: perna })
 
   return {
     grupo,
@@ -432,8 +328,6 @@ export function montarJogador(original: HTMLImageElement | HTMLCanvasElement, fi
 }
 
 // --- Cosméticos -------------------------------------------------------------------------------
-
-const RAD = Math.PI / 180
 
 interface ParteMontada {
   nome: string
@@ -453,6 +347,63 @@ export interface Cosmetico {
   descartar(): void
 }
 
+interface Montagem {
+  porOsso: Cosmetico['porOsso']
+  topo: ParteMontada[]
+  /** Antebraços das asas (filhas): dobram atrasados em relação ao bater, como no mod. */
+  pontas: ParteMontada[]
+  geos: THREE.BufferGeometry[]
+}
+
+const montada = (nome: string, ancora: THREE.Group, rotacao: Vec3): ParteMontada => ({ nome, ancora, yBase: ancora.position.y, rotacao })
+
+/** Monta as partes do modelo nos grupos de cada osso. */
+function montarPartes(modelo: Modelo, material: THREE.Material): Montagem {
+  const [texW, texH] = modelo.textura
+  const m: Montagem = { porOsso: { cabeca: new THREE.Group(), corpo: new THREE.Group() }, topo: [], pontas: [], geos: [] }
+  const montar = (p: Parte, pai: THREE.Object3D, pivoPai: THREE.Vector3) => {
+    const ancora = new THREE.Group()
+    ancora.position.set(p.pivo[0] - pivoPai.x, p.pivo[1] - pivoPai.y, p.pivo[2] - pivoPai.z)
+    girar(ancora, p.rotacao)
+    for (const c of p.caixas) {
+      const geo = geometriaCaixa(c.de, c.tamanho, c.uv, { texW, texH, inflar: c.inflar, espelhar: c.espelhar })
+      m.geos.push(geo)
+      ancora.add(new THREE.Mesh(geo, material))
+    }
+    // O pivô dos filhos é relativo ao da pai.
+    for (const f of p.filhos ?? []) {
+      const filha = montar(f, ancora, new THREE.Vector3(0, 0, 0))
+      if (ehPonta(f.nome)) m.pontas.push(montada(f.nome, filha, f.rotacao))
+    }
+    pai.add(ancora)
+    return ancora
+  }
+  for (const p of modelo.partes) m.topo.push(montada(p.nome, montar(p, m.porOsso[p.osso], PESCOCO), p.rotacao))
+  return m
+}
+
+function animarPartes(animacao: Animacao, m: Montagem, t: number) {
+  for (const p of m.topo) {
+    const pose = poseParte(animacao, p.nome, p.rotacao, t)
+    if (!pose) continue
+    if (pose.deslocamentoY !== undefined) p.ancora.position.y = p.yBase + pose.deslocamentoY
+    girar(p.ancora, pose.rotacao)
+  }
+  if (animacao !== 'asas') return
+  for (const p of m.pontas) girar(p.ancora, posePonta(p.nome, p.rotacao, t))
+}
+
+/** Troca o quadro da textura animada (faixa vertical de `quadros` quadros) só quando ele muda. */
+function animadorDeQuadros(textura: THREE.Texture, quadros: number, msPorQuadro: number) {
+  let ultimoQuadro = -1
+  return (t: number) => {
+    const q = quadroAtual(t, msPorQuadro, quadros)
+    if (q === ultimoQuadro) return
+    textura.offset.set(0, 1 - (q + 1) / quadros)
+    ultimoQuadro = q
+  }
+}
+
 /**
  * Monta um cosmético. `rotacao` em graus, matriz Rz·Ry·Rx (Euler `ZYX` do three.js, igual ao
  * `ModelRenderer` e ao mod): a rotação em x é aplicada primeiro ao vértice. As animações somam ao
@@ -460,9 +411,9 @@ export interface Cosmetico {
  */
 export function montarCosmetico(modelo: Modelo, imagem: HTMLImageElement | HTMLCanvasElement | null): Cosmetico {
   const quadros = modelo.quadros ?? 1
-  const [texW, texH] = modelo.textura
   const textura = imagem ? texturaPixelada(imagem) : null
-  if (textura && quadros > 1) textura.repeat.set(1, 1 / quadros)
+  const animarQuadros = textura && quadros > 1 ? animadorDeQuadros(textura, quadros, modelo.msPorQuadro ?? 100) : null
+  if (animarQuadros) textura!.repeat.set(1, 1 / quadros)
   const material = new THREE.MeshBasicMaterial({
     map: textura,
     color: textura ? 0xffffff : 0xa78bfa,
@@ -470,85 +421,25 @@ export function montarCosmetico(modelo: Modelo, imagem: HTMLImageElement | HTMLC
     alphaTest: 0.1,
     side: THREE.DoubleSide,
   })
-  const geos: THREE.BufferGeometry[] = []
-  const porOsso = { cabeca: new THREE.Group(), corpo: new THREE.Group() }
-  const topo: ParteMontada[] = []
-  // Antebraços das asas (filhas): dobram atrasados em relação ao bater, como no mod.
-  const pontas: ParteMontada[] = []
-
-  const montar = (p: Parte, pai: THREE.Object3D, pivoPai: THREE.Vector3) => {
-    const ancora = new THREE.Group()
-    ancora.position.set(p.pivo[0] - pivoPai.x, p.pivo[1] - pivoPai.y, p.pivo[2] - pivoPai.z)
-    girar(ancora, p.rotacao)
-    for (const c of p.caixas) {
-      const geo = geometriaCaixa(c.de, c.tamanho, c.uv, { texW, texH, inflar: c.inflar, espelhar: c.espelhar })
-      geos.push(geo)
-      ancora.add(new THREE.Mesh(geo, material))
-    }
-    // O pivô dos filhos é relativo ao da pai.
-    for (const f of p.filhos ?? []) {
-      const filha = montar(f, ancora, new THREE.Vector3(0, 0, 0))
-      if (f.nome === 'ponta-esquerda' || f.nome === 'ponta-direita') pontas.push({ nome: f.nome, ancora: filha, yBase: filha.position.y, rotacao: f.rotacao })
-    }
-    pai.add(ancora)
-    return ancora
-  }
-  for (const p of modelo.partes) {
-    const ancora = montar(p, porOsso[p.osso], PESCOCO)
-    topo.push({ nome: p.nome, ancora, yBase: ancora.position.y, rotacao: p.rotacao })
-  }
-
+  const montagem = montarPartes(modelo, material)
   const particulas = modelo.particulas ? new Aura(modelo.particulas) : null
 
-  let ultimoQuadro = -1
   return {
-    porOsso,
+    porOsso: montagem.porOsso,
     particulas: particulas?.grupo ?? null,
     animar(t, dt) {
-      if (textura && quadros > 1) {
-        const q = Math.floor((t * 1000) / (modelo.msPorQuadro ?? 100)) % quadros
-        if (q !== ultimoQuadro) {
-          textura.offset.set(0, 1 - (q + 1) / quadros)
-          ultimoQuadro = q
-        }
-      }
-      for (const p of topo) {
-        const [rx, ry, rz] = p.rotacao
-        if (modelo.animacao === 'capa') {
-          // Oscila de leve afastando a barra do corpo. Com a capa virada (y ≈ 180°, a arte para
-          // trás), o x local aponta ao contrário, então o sinal acompanha o y base.
-          const sinal = Math.cos(ry * RAD) < 0 ? -1 : 1
-          girar(p.ancora, [rx + sinal * (7 + 4 * Math.sin(t * 1.7)), ry, rz])
-        } else if (modelo.animacao === 'asas') {
-          const bater = 20 * Math.sin(t * RITMO_ASAS)
-          if (p.nome === 'asa-esquerda') girar(p.ancora, [rx, ry + bater, rz])
-          else if (p.nome === 'asa-direita') girar(p.ancora, [rx, ry - bater, rz])
-        } else if (modelo.animacao === 'flutuar') {
-          p.ancora.position.y = p.yBase + Math.sin((t * Math.PI * 2) / 2)
-          girar(p.ancora, [rx, ry + ((t * 0.6) / RAD) % 360, rz])
-        }
-      }
-      if (modelo.animacao === 'asas') {
-        // Mesmo atraso (0,9 rad) e amplitude parada (16°) do DesenhoCosmetico do mod.
-        const dobra = 16 * Math.sin(t * RITMO_ASAS - 0.9)
-        for (const p of pontas) {
-          const [rx, ry, rz] = p.rotacao
-          girar(p.ancora, [rx, p.nome === 'ponta-esquerda' ? ry + dobra : ry - dobra, rz])
-        }
-      }
+      animarQuadros?.(t)
+      animarPartes(modelo.animacao, montagem, t)
       particulas?.animar(t, dt)
     },
     descartar() {
-      geos.forEach((g) => g.dispose())
+      montagem.geos.forEach((g) => g.dispose())
       material.dispose()
       textura?.dispose()
       particulas?.descartar()
     },
   }
 }
-
-/** Frequência das asas em rad/s, constante (só do tempo). No mod, DesenhoCosmetico.parte deve usar o mesmo valor: andar só aumenta a amplitude, nunca a frequência. */
-const RITMO_ASAS = 4
 
 /** Pose parada para `prefers-reduced-motion` e miniaturas: capa um pouco afastada do corpo. */
 export function poseParada(c: Cosmetico) {
