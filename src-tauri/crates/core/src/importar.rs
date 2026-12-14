@@ -76,44 +76,47 @@ fn versao_e_loader_mmc(json: &serde_json::Value) -> Option<(String, &'static str
     Some((versao, loader))
 }
 
-fn ler_mmc(launcher: &str, instancias: &Path) -> Vec<Encontrada> {
+/// Cada subpasta de `instancias` com o JSON `arquivo` legível vira o que `ler` devolver. `ler` recebe a
+/// pasta da instância, o nome dela (para quando o JSON não diz) e o JSON.
+fn varrer(instancias: &Path, arquivo: &str, ler: impl Fn(PathBuf, String, serde_json::Value) -> Option<Encontrada>) -> Vec<Encontrada> {
     let Ok(d) = std::fs::read_dir(instancias) else { return Vec::new() };
     d.flatten()
         .filter_map(|e| {
             let dir = e.path();
-            let pack: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("mmc-pack.json")).ok()?).ok()?;
-            let (versao, loader) = versao_e_loader_mmc(&pack)?;
-            let nome = std::fs::read_to_string(dir.join("instance.cfg")).ok().and_then(|t| nome_do_cfg(&t)).unwrap_or_else(|| e.file_name().to_string_lossy().into());
-            // Prism usa `minecraft/`; MultiMC antigo, `.minecraft/`.
-            let jogo = [dir.join("minecraft"), dir.join(".minecraft")].into_iter().find(|p| p.is_dir()).unwrap_or(dir.join("minecraft"));
-            Some(encontrada(launcher, nome, versao, loader, jogo))
+            let json = serde_json::from_slice(&std::fs::read(dir.join(arquivo)).ok()?).ok()?;
+            ler(dir, e.file_name().to_string_lossy().into(), json)
         })
         .collect()
+}
+
+fn ler_mmc(launcher: &str, instancias: &Path) -> Vec<Encontrada> {
+    varrer(instancias, "mmc-pack.json", |dir, pasta, pack| {
+        let (versao, loader) = versao_e_loader_mmc(&pack)?;
+        let nome = std::fs::read_to_string(dir.join("instance.cfg")).ok().and_then(|t| nome_do_cfg(&t)).unwrap_or(pasta);
+        // Prism usa `minecraft/`; MultiMC antigo, `.minecraft/`.
+        let jogo = [dir.join("minecraft"), dir.join(".minecraft")].into_iter().find(|p| p.is_dir()).unwrap_or(dir.join("minecraft"));
+        Some(encontrada(launcher, nome, versao, loader, jogo))
+    })
 }
 
 // --- CurseForge ----------------------------------------------------------
 
 /// `minecraftinstance.json`: `name`, `gameVersion` e `baseModLoader.name` ("fabric-0.16.9", "forge-11.15.1.2318").
 fn ler_curseforge(instancias: &Path) -> Vec<Encontrada> {
-    let Ok(d) = std::fs::read_dir(instancias) else { return Vec::new() };
-    d.flatten()
-        .filter_map(|e| {
-            let dir = e.path();
-            let j: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("minecraftinstance.json")).ok()?).ok()?;
-            let nome = j.get("name").and_then(|x| x.as_str()).map(str::to_string).unwrap_or_else(|| e.file_name().to_string_lossy().into());
-            let versao = j.get("gameVersion").and_then(|x| x.as_str())?.to_string();
-            let base = j.pointer("/baseModLoader/name").and_then(|x| x.as_str()).unwrap_or("");
-            let loader = match base.split('-').next().unwrap_or("") {
-                "" => "vanilla",
-                "fabric" => "fabric",
-                "forge" => "forge",
-                "neoforge" => "neoforge",
-                "quilt" => "quilt",
-                _ => "desconhecido",
-            };
-            Some(encontrada("CurseForge", nome, versao, loader, dir))
-        })
-        .collect()
+    varrer(instancias, "minecraftinstance.json", |dir, pasta, j| {
+        let nome = j.get("name").and_then(|x| x.as_str()).map(str::to_string).unwrap_or(pasta);
+        let versao = j.get("gameVersion").and_then(|x| x.as_str())?.to_string();
+        let base = j.pointer("/baseModLoader/name").and_then(|x| x.as_str()).unwrap_or("");
+        let loader = match base.split('-').next().unwrap_or("") {
+            "" => "vanilla",
+            "fabric" => "fabric",
+            "forge" => "forge",
+            "neoforge" => "neoforge",
+            "quilt" => "quilt",
+            _ => "desconhecido",
+        };
+        Some(encontrada("CurseForge", nome, versao, loader, dir))
+    })
 }
 
 // --- Launcher oficial ----------------------------------------------------
@@ -154,21 +157,27 @@ fn ler_oficial(minecraft: &Path) -> Vec<Encontrada> {
     lista
 }
 
+/// Pastas de cada launcher dentro da pasta de dados do sistema.
+const EM_DADOS: [(&str, &str); 3] = [
+    ("prism", "PrismLauncher/instances"),
+    ("multimc", "multimc/instances"),
+    ("oficial", if cfg!(target_os = "macos") { "minecraft" } else { ".minecraft" }),
+];
+
+/// Pastas de cada launcher dentro da pasta pessoal.
+const EM_CASA: [(&str, &str); 4] = [
+    ("prism", ".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/instances"),
+    ("oficial", ".minecraft"),
+    ("curseforge", "curseforge/minecraft/Instances"),
+    ("curseforge", "Documents/curseforge/minecraft/Instances"),
+];
+
 /// Onde cada launcher guarda as coisas neste sistema.
 fn locais() -> Vec<(&'static str, PathBuf)> {
     let mut l = Vec::new();
-    let dados = dirs::data_dir();
-    let casa = dirs::home_dir();
-    if let Some(d) = &dados {
-        l.push(("prism", d.join("PrismLauncher/instances")));
-        l.push(("multimc", d.join("multimc/instances")));
-        l.push(("oficial", d.join(if cfg!(target_os = "macos") { "minecraft" } else { ".minecraft" })));
-    }
-    if let Some(c) = &casa {
-        l.push(("prism", c.join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/instances")));
-        l.push(("oficial", c.join(".minecraft")));
-        l.push(("curseforge", c.join("curseforge/minecraft/Instances")));
-        l.push(("curseforge", c.join("Documents/curseforge/minecraft/Instances")));
+    for (base, pastas) in [(dirs::data_dir(), &EM_DADOS[..]), (dirs::home_dir(), &EM_CASA[..])] {
+        let Some(base) = base else { continue };
+        l.extend(pastas.iter().map(|(qual, rel)| (*qual, base.join(rel))));
     }
     l.dedup_by(|a, b| a.1 == b.1);
     l
@@ -195,9 +204,7 @@ pub fn procurar() -> Vec<Encontrada> {
 /// Copia recursivamente (hardlink não: a origem é de outro programa, que pode mexer nos arquivos).
 fn copiar(de: &Path, para: &Path) -> Resultado<()> {
     if de.is_file() {
-        if let Some(pai) = para.parent() {
-            std::fs::create_dir_all(pai).map_err(|e| Erro::io(pai, e))?;
-        }
+        crate::arquivos::criar_pai(para)?;
         std::fs::copy(de, para).map_err(|e| Erro::io(de, e))?;
         return Ok(());
     }
@@ -232,6 +239,7 @@ pub fn importar(p: &Pastas, origem: &Encontrada) -> Resultado<Instancia> {
 #[cfg(test)]
 mod testes {
     use super::*;
+    use crate::arquivos::escrever;
 
     #[test]
     fn entende_as_versoes_do_launcher_oficial() {
@@ -247,26 +255,21 @@ mod testes {
     fn le_prism_e_curseforge() {
         let dir = tempfile::tempdir().unwrap();
         let prism = dir.path().join("prism");
-        let inst = prism.join("Survival");
-        std::fs::create_dir_all(inst.join("minecraft/mods")).unwrap();
-        std::fs::write(inst.join("minecraft/mods/sodium.jar"), "x").unwrap();
-        std::fs::write(inst.join("instance.cfg"), "[General]\nname=Survival da galera\n").unwrap();
-        std::fs::write(
-            inst.join("mmc-pack.json"),
-            r#"{"components":[{"uid":"net.minecraft","version":"1.21.1"},{"uid":"net.fabricmc.fabric-loader","version":"0.16.9"}]}"#,
-        )
-        .unwrap();
-        let quilt = prism.join("Q");
-        std::fs::create_dir_all(&quilt).unwrap();
-        std::fs::write(quilt.join("mmc-pack.json"), r#"{"components":[{"uid":"net.minecraft","version":"1.20.1"},{"uid":"org.quiltmc.quilt-loader"}]}"#).unwrap();
+        escrever(
+            &prism.join("Survival"),
+            &[
+                ("minecraft/mods/sodium.jar", b"x"),
+                ("instance.cfg", b"[General]\nname=Survival da galera\n"),
+                ("mmc-pack.json", br#"{"components":[{"uid":"net.minecraft","version":"1.21.1"},{"uid":"net.fabricmc.fabric-loader","version":"0.16.9"}]}"#),
+            ],
+        );
+        escrever(&prism.join("Q"), &[("mmc-pack.json", br#"{"components":[{"uid":"net.minecraft","version":"1.20.1"},{"uid":"org.quiltmc.quilt-loader"}]}"#)]);
         let mut l = ler_mmc("Prism Launcher", &prism);
         l.sort_by(|a, b| a.nome.cmp(&b.nome));
         assert_eq!((l[1].nome.as_str(), l[1].versao.as_str(), l[1].loader.as_str(), l[1].mods), ("Survival da galera", "1.21.1", "fabric", 1));
         assert!(l[0].motivo.is_some());
 
-        let cf = dir.path().join("cf/Pack");
-        std::fs::create_dir_all(&cf).unwrap();
-        std::fs::write(cf.join("minecraftinstance.json"), r#"{"name":"All the PvP","gameVersion":"1.8.9","baseModLoader":{"name":"forge-11.15.1.2318"}}"#).unwrap();
+        escrever(dir.path(), &[("cf/Pack/minecraftinstance.json", br#"{"name":"All the PvP","gameVersion":"1.8.9","baseModLoader":{"name":"forge-11.15.1.2318"}}"#)]);
         let l = ler_curseforge(&dir.path().join("cf"));
         assert_eq!((l[0].nome.as_str(), l[0].loader.as_str()), ("All the PvP", "forge"));
     }
@@ -276,13 +279,8 @@ mod testes {
         let dir = tempfile::tempdir().unwrap();
         let p = Pastas::em(dir.path().join("ligeirinho"));
         let origem = dir.path().join("origem");
-        std::fs::create_dir_all(origem.join("mods")).unwrap();
         std::fs::create_dir_all(origem.join("saves/Mundo/region")).unwrap();
-        std::fs::create_dir_all(origem.join("logs")).unwrap();
-        std::fs::write(origem.join("mods/a.jar"), "a").unwrap();
-        std::fs::write(origem.join("saves/Mundo/level.dat"), "l").unwrap();
-        std::fs::write(origem.join("options.txt"), "fov:1").unwrap();
-        std::fs::write(origem.join("logs/latest.log"), "x").unwrap();
+        escrever(&origem, &[("mods/a.jar", b"a"), ("saves/Mundo/level.dat", b"l"), ("options.txt", b"fov:1"), ("logs/latest.log", b"x")]);
         let e = encontrada("Prism Launcher", "Minha".into(), "1.21.1".into(), "fabric", origem.clone());
         let i = importar(&p, &e).unwrap();
         let d = p.instancia(&i.id);

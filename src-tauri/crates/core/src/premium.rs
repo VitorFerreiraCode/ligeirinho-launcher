@@ -39,7 +39,7 @@ fn email_valido(e: &str) -> bool {
 }
 
 pub async fn meu(api: &Api, contas: &Contas) -> Resultado<Premium> {
-    api.chamar(contas, Method::GET, "/v1/eu/premium", None).await
+    crate::api::api_get(api, contas, "/v1/eu/premium").await
 }
 
 pub async fn ativar(api: &Api, contas: &Contas, key: &str, email: &str) -> Resultado<Premium> {
@@ -59,17 +59,19 @@ mod testes {
 
     #[test]
     fn normaliza_a_key() {
-        assert_eq!(normalizar_key("lige-tf8v-wwj5-wsgz-86pr").as_deref(), Some("LIGE-TF8V-WWJ5-WSGZ-86PR"));
-        assert_eq!(normalizar_key(" TF8VWWJ5WSGZ86PR ").as_deref(), Some("LIGE-TF8V-WWJ5-WSGZ-86PR"));
-        assert!(normalizar_key("LIGE-TF8V-WWJ5-WSGZ").is_none());
-        assert!(normalizar_key("LIGE-0000-1111-OOOO-IIII").is_none());
+        for k in ["lige-tf8v-wwj5-wsgz-86pr", " TF8VWWJ5WSGZ86PR "] {
+            assert_eq!(normalizar_key(k).as_deref(), Some("LIGE-TF8V-WWJ5-WSGZ-86PR"), "{k}");
+        }
+        for k in ["LIGE-TF8V-WWJ5-WSGZ", "LIGE-0000-1111-OOOO-IIII"] {
+            assert!(normalizar_key(k).is_none(), "{k}");
+        }
     }
 
     #[test]
     fn confere_o_email() {
         assert!(email_valido("ana@exemplo.com"));
-        assert!(!email_valido("ana@exemplo"));
-        assert!(!email_valido("ana exemplo@x.com"));
-        assert!(!email_valido("@x.com"));
+        for e in ["ana@exemplo", "ana exemplo@x.com", "@x.com"] {
+            assert!(!email_valido(e), "{e}");
+        }
     }
 }

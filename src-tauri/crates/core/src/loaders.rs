@@ -5,8 +5,7 @@
 //! A instalação do Forge antigo foi portada de `forge.rs` do Cubiq Launcher
 //! (GPL-3.0-only, © PwiePixel e colaboradores).
 
-use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use futures::StreamExt;
 use serde::Deserialize;
@@ -34,7 +33,7 @@ pub async fn garantir(http: &reqwest::Client, pastas: &Pastas, loader: Loader, j
 }
 
 fn versao_segura(v: &str) -> bool {
-    !v.is_empty() && !v.contains("..") && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
+    crate::texto::texto_seguro(v)
 }
 
 fn ja_instalado(pastas: &Pastas, id: &str) -> bool {
@@ -96,9 +95,7 @@ async fn fabric(http: &reqwest::Client, pastas: &Pastas, jogo: &str) -> Resultad
 }
 
 fn gravar_json(caminho: &Path, valor: &serde_json::Value) -> Resultado<()> {
-    if let Some(p) = caminho.parent() {
-        std::fs::create_dir_all(p).map_err(|e| Erro::io(p, e))?;
-    }
+    crate::arquivos::criar_pai(caminho)?;
     let texto = serde_json::to_vec_pretty(valor).map_err(|fonte| Erro::Json { url: caminho.display().to_string(), fonte })?;
     std::fs::write(caminho, texto).map_err(|e| Erro::io(caminho, e))
 }
@@ -172,6 +169,15 @@ async fn forge(http: &reqwest::Client, pastas: &Pastas, jogo: &str) -> Resultado
         Ok(v) => v,
         Err(e) => return instalado_offline(pastas, &format!("{jogo}-forge"), "").ok_or(e),
     };
+    let instalador = baixar_instalador(http, pastas, &completa).await?;
+    let (instalacao, info, id) = abrir_instalador(&instalador, jogo).await?;
+    let rel_universal = extrair_universal(pastas, &instalador, &instalacao).await?;
+    baixar_libs_antigas(http, pastas, &info, &rel_universal).await?;
+    gravar_json(&pastas.versao_json(&id), &perfil_corrigido(info))?;
+    Ok(id)
+}
+
+async fn baixar_instalador(http: &reqwest::Client, pastas: &Pastas, completa: &str) -> Resultado<PathBuf> {
     let instalador = pastas.raiz.join("instaladores").join(format!("forge-{completa}-installer.jar"));
     download::baixar_todos(
         http,
@@ -184,11 +190,13 @@ async fn forge(http: &reqwest::Client, pastas: &Pastas, jogo: &str) -> Resultado
         None,
     )
     .await?;
+    Ok(instalador)
+}
 
-    let (instalacao, info) = {
-        let inst = instalador.clone();
-        tokio::task::spawn_blocking(move || ler_instalador(&inst)).await.map_err(|e| Erro::Validacao(e.to_string()))??
-    };
+/// Lê o instalador e confere que é desta versão e do formato antigo. Devolve também o id do perfil.
+async fn abrir_instalador(instalador: &Path, jogo: &str) -> Resultado<(Instalacao, serde_json::Value, String)> {
+    let inst = instalador.to_path_buf();
+    let (instalacao, info) = tokio::task::spawn_blocking(move || ler_instalador(&inst)).await.map_err(|e| Erro::Validacao(e.to_string()))??;
     if instalacao.minecraft != jogo {
         return Err(Erro::Validacao("o instalador do Forge não é desta versão do jogo".into()));
     }
@@ -196,60 +204,76 @@ async fn forge(http: &reqwest::Client, pastas: &Pastas, jogo: &str) -> Resultado
     if info.get("inheritsFrom").and_then(|v| v.as_str()) != Some(jogo) {
         return Err(Erro::Validacao("este Forge é antigo demais (precisa de inheritsFrom)".into()));
     }
+    Ok((instalacao, info, id))
+}
 
-    // O jar universal vem dentro do instalador e vai para o caminho Maven dele.
+/// O jar universal vem dentro do instalador e vai para o caminho Maven dele. Devolve esse caminho.
+async fn extrair_universal(pastas: &Pastas, instalador: &Path, instalacao: &Instalacao) -> Resultado<String> {
     let rel_universal = MavenCoord::parse(&instalacao.path)?.path();
     let destino_universal = pastas.libraries().join(&rel_universal);
     if !destino_universal.is_file() {
-        let (inst, nome, dest) = (instalador.clone(), instalacao.file_path.clone(), destino_universal.clone());
+        let (inst, nome, dest) = (instalador.to_path_buf(), instalacao.file_path.clone(), destino_universal);
         tokio::task::spawn_blocking(move || extrair_entrada(&inst, &nome, &dest)).await.map_err(|e| Erro::Validacao(e.to_string()))??;
     }
+    Ok(rel_universal)
+}
 
-    // Bibliotecas: cada uma tenta o repositório indicado e depois os dois de sempre.
+/// Biblioteca que falta: endereços a tentar, onde fica e os SHA-1 aceitos.
+type LibPendente = (Vec<String>, PathBuf, Vec<String>);
+
+/// Bibliotecas: cada uma tenta o repositório indicado e depois os dois de sempre.
+async fn baixar_libs_antigas(http: &reqwest::Client, pastas: &Pastas, info: &serde_json::Value, rel_universal: &str) -> Resultado<()> {
     let libs: Vec<LibAntiga> = serde_json::from_value(info.get("libraries").cloned().unwrap_or_default()).map_err(|fonte| Erro::Json { url: "versionInfo".into(), fonte })?;
-    let pendentes: Vec<(Vec<String>, std::path::PathBuf, Vec<String>)> = libs
-        .iter()
-        .filter_map(|l| {
-            let rel = MavenCoord::parse(&l.name).ok()?.path();
-            let caminho = pastas.libraries().join(&rel);
-            if rel == rel_universal || caminho.is_file() {
-                return None;
-            }
-            let mut bases = Vec::new();
-            if let Some(u) = l.url.as_deref().filter(|u| !u.is_empty()) {
-                bases.push(normalizar_repo(u));
-            }
-            for b in [MOJANG_LIBS, FORGE_MAVEN] {
-                if !bases.iter().any(|x| x == b) {
-                    bases.push(b.to_string());
-                }
-            }
-            Some((bases.into_iter().map(|b| format!("{b}{rel}")).collect(), caminho, l.checksums.clone()))
-        })
-        .collect();
-    let trabalhos: Vec<_> = pendentes
-        .iter()
-        .map(|(urls, caminho, sums)| async move {
-            let mut ultimo = Err(Erro::Validacao("biblioteca sem endereço".into()));
-            for url in urls {
-                ultimo = download::baixar_todos(http, vec![Tarefa { url: url.clone(), caminho: caminho.clone(), sha1: None, tamanho: None }], None).await;
-                if ultimo.is_ok() {
-                    let ok = sums.is_empty() || download::sha1_arquivo(caminho).is_ok_and(|h| sums.iter().any(|s| s.eq_ignore_ascii_case(&h)));
-                    if ok {
-                        return Ok(());
-                    }
-                    let _ = std::fs::remove_file(caminho);
-                    ultimo = Err(Erro::HashDiferente { caminho: caminho.clone() });
-                }
-            }
-            ultimo
-        })
-        .collect();
+    let pendentes: Vec<LibPendente> = libs.iter().filter_map(|l| lib_pendente(pastas, l, rel_universal)).collect();
+    let trabalhos: Vec<_> = pendentes.iter().map(|(urls, caminho, sums)| baixar_lib(http, urls, caminho, sums)).collect();
     let resultados: Vec<Resultado<()>> = futures::stream::iter(trabalhos).buffer_unordered(8).collect().await;
     resultados.into_iter().collect::<Resultado<Vec<_>>>()?;
+    Ok(())
+}
 
-    // Perfil com repositórios corrigidos (no início do jogo os arquivos já existem e não são baixados de novo).
-    let mut perfil = info;
+fn lib_pendente(pastas: &Pastas, l: &LibAntiga, rel_universal: &str) -> Option<LibPendente> {
+    let rel = MavenCoord::parse(&l.name).ok()?.path();
+    let caminho = pastas.libraries().join(&rel);
+    if rel == rel_universal || caminho.is_file() {
+        return None;
+    }
+    let urls = repositorios(l).into_iter().map(|b| format!("{b}{rel}")).collect();
+    Some((urls, caminho, l.checksums.clone()))
+}
+
+/// O repositório da biblioteca (se houver) e depois os dois de sempre, sem repetir.
+fn repositorios(l: &LibAntiga) -> Vec<String> {
+    let mut bases = Vec::new();
+    if let Some(u) = l.url.as_deref().filter(|u| !u.is_empty()) {
+        bases.push(normalizar_repo(u));
+    }
+    for b in [MOJANG_LIBS, FORGE_MAVEN] {
+        if !bases.iter().any(|x| x == b) {
+            bases.push(b.to_string());
+        }
+    }
+    bases
+}
+
+/// Tenta cada endereço até um baixar com o SHA-1 aceito (quando a lista não é vazia).
+async fn baixar_lib(http: &reqwest::Client, urls: &[String], caminho: &Path, sums: &[String]) -> Resultado<()> {
+    let mut ultimo = Err(Erro::Validacao("biblioteca sem endereço".into()));
+    for url in urls {
+        ultimo = download::baixar_todos(http, vec![Tarefa { url: url.clone(), caminho: caminho.to_path_buf(), sha1: None, tamanho: None }], None).await;
+        if ultimo.is_ok() {
+            let ok = sums.is_empty() || download::sha1_arquivo(caminho).is_ok_and(|h| sums.iter().any(|s| s.eq_ignore_ascii_case(&h)));
+            if ok {
+                return Ok(());
+            }
+            let _ = std::fs::remove_file(caminho);
+            ultimo = Err(Erro::HashDiferente { caminho: caminho.to_path_buf() });
+        }
+    }
+    ultimo
+}
+
+/// Perfil com repositórios corrigidos (no início do jogo os arquivos já existem e não são baixados de novo).
+fn perfil_corrigido(mut perfil: serde_json::Value) -> serde_json::Value {
     if let Some(lista) = perfil.get_mut("libraries").and_then(|v| v.as_array_mut()) {
         for l in lista {
             if let Some(u) = l.get("url").and_then(|v| v.as_str()).map(normalizar_repo) {
@@ -257,19 +281,12 @@ async fn forge(http: &reqwest::Client, pastas: &Pastas, jogo: &str) -> Resultado
             }
         }
     }
-    gravar_json(&pastas.versao_json(&id), &perfil)?;
-    Ok(id)
+    perfil
 }
 
 fn ler_instalador(jar: &Path) -> Resultado<(Instalacao, serde_json::Value)> {
-    let f = std::fs::File::open(jar).map_err(|e| Erro::io(jar, e))?;
-    let mut zip = zip::ZipArchive::new(f).map_err(|e| Erro::Validacao(format!("instalador do Forge corrompido: {e}")))?;
-    let mut texto = String::new();
-    zip.by_name("install_profile.json")
-        .map_err(|_| Erro::Validacao("instalador do Forge sem install_profile.json".into()))?
-        .read_to_string(&mut texto)
-        .map_err(|e| Erro::io(jar, e))?;
-    let p: PerfilInstalador = serde_json::from_str(&texto).map_err(|fonte| Erro::Json { url: "install_profile.json".into(), fonte })?;
+    let mut zip = crate::arquivos::abrir_zip(jar, |e| format!("instalador do Forge corrompido: {e}"))?;
+    let p: PerfilInstalador = crate::arquivos::json_no_zip(&mut zip, "install_profile.json", jar, "instalador do Forge sem install_profile.json")?;
     match (p.install, p.version_info) {
         (Some(i), Some(v)) => Ok((i, v)),
         _ => Err(Erro::Validacao("este instalador do Forge é do formato novo (1.13+), ainda não suportado".into())),
@@ -280,16 +297,12 @@ fn extrair_entrada(jar: &Path, nome: &str, destino: &Path) -> Resultado<()> {
     if nome.contains('/') || nome.contains('\\') || nome.contains("..") {
         return Err(Erro::Validacao("nome de arquivo inválido no instalador".into()));
     }
-    let f = std::fs::File::open(jar).map_err(|e| Erro::io(jar, e))?;
-    let mut zip = zip::ZipArchive::new(f).map_err(|e| Erro::Validacao(e.to_string()))?;
+    let mut zip = crate::arquivos::abrir_zip(jar, |e| e.to_string())?;
     let mut entrada = zip.by_name(nome).map_err(|_| Erro::Validacao(format!("{nome} não está no instalador")))?;
-    if let Some(p) = destino.parent() {
-        std::fs::create_dir_all(p).map_err(|e| Erro::io(p, e))?;
-    }
-    let temp = destino.with_extension("extraindo");
-    let mut saida = std::fs::File::create(&temp).map_err(|e| Erro::io(&temp, e))?;
-    std::io::copy(&mut entrada, &mut saida).map_err(|e| Erro::io(&temp, e))?;
-    std::fs::rename(&temp, destino).map_err(|e| Erro::io(destino, e))
+    crate::arquivos::criar_pai(destino)?;
+    crate::arquivos::gravar_atomico(&destino.with_extension("extraindo"), destino, |t| {
+        std::io::copy(&mut entrada, &mut std::fs::File::create(t)?).map(|_| ())
+    })
 }
 
 #[cfg(test)]

@@ -5,6 +5,8 @@
 //! arquivo portado diz de onde veio. Veja o arquivo NOTICE na raiz do repositório.
 
 pub mod amigos;
+pub(crate) mod api;
+pub(crate) mod arquivos;
 pub mod assets;
 pub mod backup;
 pub mod client_mod;
@@ -29,11 +31,13 @@ pub mod modpack;
 pub mod net;
 pub mod paths;
 pub mod platform;
+pub mod privacidade;
 pub mod premium;
 pub mod servidores;
 pub mod sessao;
 pub mod skins;
 pub mod system;
+pub(crate) mod texto;
 pub mod verificacao;
 
 pub use error::{Erro, Resultado};

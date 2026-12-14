@@ -31,9 +31,7 @@ pub fn deste(raiz: &Path) -> Dispositivo {
         id: String,
     }
     let caminho = raiz.join(ARQUIVO);
-    let id = std::fs::read(&caminho)
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Guardado>(&b).ok())
+    let id = crate::arquivos::ler_json::<Guardado>(&caminho)
         .map(|g| g.id)
         .filter(|id| id_valido(id))
         .unwrap_or_else(|| {
@@ -42,19 +40,25 @@ pub fn deste(raiz: &Path) -> Dispositivo {
             let _ = std::fs::write(&caminho, serde_json::to_vec(&Guardado { id: id.clone() }).unwrap_or_default());
             id
         });
-    let nome = sysinfo::System::host_name().map(|n| n.trim().chars().take(64).collect::<String>()).filter(|n| !n.is_empty());
-    Dispositivo { id, nome: nome.unwrap_or_else(|| "Computador".into()) }
+    #[cfg(target_os = "windows")]
+    let sistema = "Windows";
+    #[cfg(target_os = "macos")]
+    let sistema = "macOS";
+    #[cfg(target_os = "linux")]
+    let sistema = "Linux";
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    let sistema = "Computador";
+    let nome = format!("{sistema} · {}", &id[..6]);
+    Dispositivo { id, nome }
 }
 
-/// Um computador da conta, como a API devolve.
+/// Um computador da conta, como a API devolve (datas ausentes viram `None`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Remoto {
     pub id: String,
     pub nome: String,
-    #[serde(default)]
     pub desde: Option<String>,
-    #[serde(default)]
     pub visto_em: Option<String>,
     /// É este computador.
     #[serde(default)]
@@ -76,7 +80,6 @@ pub enum Bloqueio {
 pub struct RemotoResumo {
     pub id: String,
     pub nome: String,
-    #[serde(default)]
     pub visto_em: Option<String>,
 }
 
@@ -123,14 +126,14 @@ pub const MSG_OUTRO_COMPUTADOR: &str =
     "Sua conta do Ligeirinho está em uso em outro computador. Para usar aqui, clique em \"Usar neste computador\".";
 
 pub async fn listar(api: &Api, contas: &Contas) -> Resultado<serde_json::Value> {
-    api.chamar(contas, Method::GET, "/v1/eu/dispositivos", None).await
+    crate::api::api_get(api, contas, "/v1/eu/dispositivos").await
 }
 
 pub async fn desconectar(api: &Api, contas: &Contas, id: &str) -> Resultado<()> {
     if !id_valido(id) {
         return Err(crate::Erro::Api("Computador inválido.".into()));
     }
-    api.chamar::<serde_json::Value>(contas, Method::DELETE, &format!("/v1/eu/dispositivos/{id}"), None).await.map(|_| ())
+    crate::api::api_acao(api, contas, Method::DELETE, &format!("/v1/eu/dispositivos/{id}"), None).await
 }
 
 #[cfg(test)]

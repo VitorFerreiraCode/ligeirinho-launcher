@@ -297,7 +297,8 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
                         format!("[Ligeirinho] sem internet ou login fora do ar: jogando offline como {}. Mundos locais funcionam; servidores online recusam até a conexão voltar.", sessao.nome),
                     );
                 }
-                rodar(&app, &jogo, &client, loader, &versao, &pasta, &sessao, servidor.as_deref(), rx).await
+                let pedido = Pedido { loader, versao: &versao, pasta: &pasta, servidor: servidor.as_deref() };
+                rodar(&app, &jogo, &client, pedido, &sessao, rx).await
             }
             Err(e) => Err(e),
         };
@@ -330,18 +331,23 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+/// O que abrir: loader, versão, instância e (opcional) servidor para entrar direto.
+struct Pedido<'a> {
+    loader: Loader,
+    versao: &'a str,
+    pasta: &'a str,
+    servidor: Option<&'a str>,
+}
+
 async fn rodar(
     app: &AppHandle,
     jogo: &Jogo,
     client: &ClientMod,
-    loader: Loader,
-    versao: &str,
-    pasta: &str,
+    pedido: Pedido<'_>,
     sessao: &Sessao,
-    servidor: Option<&str>,
     fechar: oneshot::Receiver<()>,
 ) -> Result<Option<i32>, String> {
+    let Pedido { loader, versao, pasta, servidor } = pedido;
     let http = net::cliente();
     let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
     let emissor = app.clone();
@@ -1057,7 +1063,13 @@ fn config_ler() -> Result<ConfigTela, String> {
 #[tauri::command]
 fn config_gravar(config: Config) -> Result<Config, String> {
     let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
-    let c = config.normalizar(system::memoria_total_mb());
+    let anterior = config::ler(&pastas, system::memoria_total_mb());
+    let mut c = config.normalizar(system::memoria_total_mb());
+    if c.online != anterior.online || c.mostrar_servidor != anterior.mostrar_servidor || c.relatorio_crash != anterior.relatorio_crash {
+        c.escolha_privacidade = Some(ligeirinho_core::config::RegistroEscolhaPrivacidade::agora(
+            c.online, c.mostrar_servidor, c.relatorio_crash,
+        ));
+    }
     config::gravar(&pastas, &c).map_err(|e| e.to_string())?;
     Ok(c)
 }

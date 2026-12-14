@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::paths::Pastas;
+use crate::privacidade;
 use crate::{Erro, Resultado};
 
 /// Lê no máximo isto do fim do arquivo (logs longos travariam a tela).
@@ -123,7 +124,7 @@ pub fn limpar(texto: &str) -> String {
             s = s.replace(&casa.replace('\\', "/"), "~");
         }
     }
-    esconder_ips(&s)
+    privacidade::limpar(&esconder_ips(&s))
 }
 
 /// IPv4 viram `x.x.x.x` (o endereço de servidores e da própria rede não vai para fora).
@@ -133,38 +134,60 @@ fn esconder_ips(s: &str) -> String {
     let mut i = 0;
     let mut copiado = 0;
     while i < b.len() {
-        if b[i].is_ascii_digit() && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'.')) {
-            // Tenta ler 4 números de 1–3 dígitos separados por ponto.
-            let mut j = i;
-            let mut grupos = 0;
-            loop {
-                let ini = j;
-                while j < b.len() && b[j].is_ascii_digit() && j - ini < 4 {
-                    j += 1;
-                }
-                let n = j - ini;
-                if n == 0 || n > 3 {
-                    break;
-                }
-                grupos += 1;
-                if grupos == 4 || j >= b.len() || b[j] != b'.' {
-                    break;
-                }
-                j += 1;
-            }
-            let termina_bem = j >= b.len() || !(b[j].is_ascii_alphanumeric() || (b[j] == b'.' && j + 1 < b.len() && b[j + 1].is_ascii_digit()));
-            if grupos == 4 && termina_bem {
-                saida.push_str(&s[copiado..i]);
-                saida.push_str("x.x.x.x");
-                copiado = j;
-                i = j;
-                continue;
-            }
+        if let Some(j) = ipv4_em(b, i) {
+            saida.push_str(&s[copiado..i]);
+            saida.push_str("x.x.x.x");
+            copiado = j;
+            i = j;
+            continue;
         }
         i += 1;
     }
     saida.push_str(&s[copiado..]);
     saida
+}
+
+/// Fim do IPv4 que começa em `i`, se houver um ali.
+fn ipv4_em(b: &[u8], i: usize) -> Option<usize> {
+    if !comeca_numero(b, i) {
+        return None;
+    }
+    let (j, grupos) = ler_grupos(b, i);
+    (grupos == 4 && termina_bem(b, j)).then_some(j)
+}
+
+/// Dígito que não continua uma palavra nem um número com ponto.
+fn comeca_numero(b: &[u8], i: usize) -> bool {
+    b[i].is_ascii_digit() && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'.'))
+}
+
+/// Tenta ler 4 números de 1–3 dígitos separados por ponto: devolve onde parou e quantos leu.
+fn ler_grupos(b: &[u8], i: usize) -> (usize, u32) {
+    let mut j = i;
+    let mut grupos = 0;
+    loop {
+        let n = digitos(b, j);
+        if n == 0 || n > 3 {
+            break;
+        }
+        j += n;
+        grupos += 1;
+        if grupos == 4 || j >= b.len() || b[j] != b'.' {
+            break;
+        }
+        j += 1;
+    }
+    (j, grupos)
+}
+
+/// Quantos dígitos seguidos a partir de `j` (para de contar no quarto).
+fn digitos(b: &[u8], j: usize) -> usize {
+    b[j.min(b.len())..].iter().take(4).take_while(|c| c.is_ascii_digit()).count()
+}
+
+/// Depois do IPv4 não vem letra, número nem `.<dígito>` (seria uma versão como 1.2.3.4.5).
+fn termina_bem(b: &[u8], j: usize) -> bool {
+    j >= b.len() || !(b[j].is_ascii_alphanumeric() || (b[j] == b'.' && j + 1 < b.len() && b[j + 1].is_ascii_digit()))
 }
 
 #[derive(Deserialize)]
@@ -178,16 +201,7 @@ struct RespostaMclogs {
 /// para o caso de vir de outro lugar (o log ao vivo da tela).
 pub async fn publicar(http: &reqwest::Client, texto: &str) -> Resultado<String> {
     let conteudo = limpar(&fim(texto, MAX_ENVIO));
-    let r: RespostaMclogs = http
-        .post(URL_MCLOGS)
-        .form(&[("content", conteudo.as_str())])
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|fonte| Erro::Rede { url: URL_MCLOGS.into(), fonte })?
-        .json()
-        .await
-        .map_err(|fonte| Erro::Rede { url: URL_MCLOGS.into(), fonte })?;
+    let r: RespostaMclogs = crate::net::enviar_json(http.post(URL_MCLOGS).form(&[("content", conteudo.as_str())]), URL_MCLOGS).await?;
     match (r.success, r.url) {
         (true, Some(u)) if u.starts_with("https://") => Ok(u),
         _ => Err(Erro::Validacao(format!("o mclo.gs recusou o log: {}", r.error.unwrap_or_default()))),
@@ -212,14 +226,11 @@ mod testes {
 
     #[test]
     fn so_le_logs_e_crashes() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = Pastas::em(dir.path());
-        let raiz = p.instancia("teste");
-        std::fs::create_dir_all(raiz.join("logs")).unwrap();
-        std::fs::create_dir_all(raiz.join("crash-reports")).unwrap();
-        std::fs::write(raiz.join("logs/latest.log"), "[12:00:00] [Client thread/INFO]: oi").unwrap();
-        std::fs::write(raiz.join("crash-reports/crash-1.txt"), "---- Minecraft Crash Report ----").unwrap();
-        std::fs::write(raiz.join("options.txt"), "segredo").unwrap();
+        let (_dir, p, raiz) = crate::arquivos::instancia_de_teste("teste");
+        crate::arquivos::escrever(
+            &raiz,
+            &[("logs/latest.log", b"[12:00:00] [Client thread/INFO]: oi"), ("crash-reports/crash-1.txt", b"---- Minecraft Crash Report ----"), ("options.txt", b"segredo")],
+        );
         let l = listar(&p, "teste");
         assert_eq!(l.iter().map(|a| a.caminho.as_str()).collect::<Vec<_>>(), ["logs/latest.log", "crash-reports/crash-1.txt"]);
         assert!(ler(&p, "teste", "logs/latest.log").unwrap().contains("oi"));
@@ -231,13 +242,10 @@ mod testes {
     #[test]
     fn le_log_compactado_e_corta_o_inicio() {
         use std::io::Write;
-        let dir = tempfile::tempdir().unwrap();
-        let p = Pastas::em(dir.path());
-        let logs = p.instancia("t").join("logs");
-        std::fs::create_dir_all(&logs).unwrap();
+        let (_dir, p) = Pastas::temporarias();
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         gz.write_all(b"linha 1\nlinha 2\n").unwrap();
-        std::fs::write(logs.join("2026-12-10-1.log.gz"), gz.finish().unwrap()).unwrap();
+        crate::arquivos::escrever(&p.instancia("t"), &[("logs/2026-12-10-1.log.gz", &gz.finish().unwrap())]);
         assert_eq!(ler(&p, "t", "logs/2026-12-10-1.log.gz").unwrap(), "linha 1\nlinha 2\n");
         let grande = "x".repeat(50) + "\n" + &"y".repeat(10);
         assert!(fim(&grande, 20).ends_with("yyyyyyyyyy") && fim(&grande, 20).starts_with("[… início"));

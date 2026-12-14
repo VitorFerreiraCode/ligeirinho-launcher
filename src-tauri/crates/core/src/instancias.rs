@@ -25,37 +25,32 @@ struct Jogado {
 }
 
 fn ler_jogado(pasta: &Path) -> Jogado {
-    std::fs::read(pasta.join(ARQUIVO_JOGADO)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    crate::arquivos::ler_json_ou_padrao(&pasta.join(ARQUIVO_JOGADO))
 }
 
 fn gravar_jogado(pasta: &Path, j: &Jogado) -> Resultado<()> {
-    std::fs::create_dir_all(pasta).map_err(|e| Erro::io(pasta, e))?;
-    let destino = pasta.join(ARQUIVO_JOGADO);
-    let temporario = destino.with_extension("json.tmp");
-    std::fs::write(&temporario, serde_json::to_vec(j).expect("serializa")).map_err(|e| Erro::io(&temporario, e))?;
-    std::fs::rename(&temporario, &destino).map_err(|e| Erro::io(&destino, e))
+    crate::arquivos::gravar_na_pasta(pasta, ARQUIVO_JOGADO, serde_json::to_vec(j).expect("serializa"))
+}
+
+/// Lê o `jogado` da instância, aplica `mudar` e grava.
+fn atualizar_jogado(p: &Pastas, id: &str, mudar: impl FnOnce(&mut Jogado)) -> Resultado<()> {
+    if !id_seguro(id) {
+        return Err(Erro::Validacao("instância inválida".into()));
+    }
+    let pasta = p.instancia(id);
+    let mut j = ler_jogado(&pasta);
+    mudar(&mut j);
+    gravar_jogado(&pasta, &j)
 }
 
 /// O jogo abriu agora: vira a primeira do "continuar jogando".
 pub fn registrar_inicio(p: &Pastas, id: &str) -> Resultado<()> {
-    if !id_seguro(id) {
-        return Err(Erro::Validacao("instância inválida".into()));
-    }
-    let pasta = p.instancia(id);
-    let mut j = ler_jogado(&pasta);
-    j.ultimo = Some(chrono::Utc::now().to_rfc3339());
-    gravar_jogado(&pasta, &j)
+    atualizar_jogado(p, id, |j| j.ultimo = Some(chrono::Utc::now().to_rfc3339()))
 }
 
 /// O jogo fechou depois de `segundos` aberto.
 pub fn registrar_tempo(p: &Pastas, id: &str, segundos: u64) -> Resultado<()> {
-    if !id_seguro(id) {
-        return Err(Erro::Validacao("instância inválida".into()));
-    }
-    let pasta = p.instancia(id);
-    let mut j = ler_jogado(&pasta);
-    j.total_s = j.total_s.saturating_add(segundos);
-    gravar_jogado(&pasta, &j)
+    atualizar_jogado(p, id, |j| j.total_s = j.total_s.saturating_add(segundos))
 }
 /// Imagem enviada pelo jogador: PNG pequeno (a tela já reduz para 128×128).
 const MAX_IMAGEM: usize = 512 * 1024;
@@ -129,8 +124,7 @@ fn pasta_raiz(p: &Pastas) -> PathBuf {
 }
 
 fn ler(pasta: &Path) -> Option<Instancia> {
-    let bytes = std::fs::read(pasta.join(ARQUIVO)).ok()?;
-    serde_json::from_slice::<Instancia>(&bytes).ok()
+    crate::arquivos::ler_json::<Instancia>(&pasta.join(ARQUIVO))
 }
 
 /// Ícone padrão de quem nunca escolheu: um bloco que depende do id (sempre o mesmo).
@@ -217,22 +211,26 @@ pub fn achar(p: &Pastas, id: &str) -> Option<Instancia> {
 }
 
 fn id_seguro(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    crate::texto::texto_restrito(id, 64, &['-']) && !id.chars().any(|c| c.is_ascii_uppercase())
 }
 
 /// "Survival da Galera!" → "survival-da-galera" (sem acento), único na pasta.
-fn gerar_id(p: &Pastas, nome: &str) -> String {
+fn sem_acento(c: char) -> char {
+    match c {
+        'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'í' | 'ì' | 'î' | 'ï' => 'i',
+        'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+        'ú' | 'ù' | 'û' | 'ü' => 'u',
+        'ç' => 'c',
+        c => c,
+    }
+}
+
+/// "Survival da Galera!" → "survival-da-galera" (até 40 caracteres; "instancia" se não sobrar nada).
+fn slug(nome: &str) -> String {
     let mut base = String::new();
-    for c in nome.to_lowercase().chars() {
-        let c = match c {
-            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'í' | 'ì' | 'î' | 'ï' => 'i',
-            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
-            'ú' | 'ù' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            c => c,
-        };
+    for c in nome.to_lowercase().chars().map(sem_acento) {
         if c.is_ascii_alphanumeric() {
             base.push(c);
         } else if !base.ends_with('-') && !base.is_empty() {
@@ -240,7 +238,11 @@ fn gerar_id(p: &Pastas, nome: &str) -> String {
         }
     }
     let base: String = base.trim_end_matches('-').chars().take(40).collect();
-    let base = if base.is_empty() { "instancia".to_string() } else { base };
+    if base.is_empty() { "instancia".to_string() } else { base }
+}
+
+fn gerar_id(p: &Pastas, nome: &str) -> String {
+    let base = slug(nome);
     let ocupado = |id: &str| fixas().iter().any(|f| f.id == id) || p.instancia(id).exists();
     if !ocupado(&base) {
         return base;
@@ -379,10 +381,16 @@ pub async fn versoes(http: &reqwest::Client, loader: &str) -> Resultado<Vec<Stri
 mod testes {
     use super::*;
 
+    /// Como [`Pastas::temporarias`], com uma instância Fabric 26.3 criada com `nome`.
+    fn com_instancia(nome: &str) -> (tempfile::TempDir, Pastas, Instancia) {
+        let (dir, p) = Pastas::temporarias();
+        let i = criar(&p, nome, "26.3", "fabric", None).unwrap();
+        (dir, p, i)
+    }
+
     #[test]
     fn guarda_ultimo_jogo_e_tempo() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = Pastas::em(dir.path());
+        let (_dir, p) = Pastas::temporarias();
         assert!(achar(&p, "pvp-classico").unwrap().ultimo_jogo.is_none());
         registrar_inicio(&p, "pvp-classico").unwrap();
         registrar_tempo(&p, "pvp-classico", 90).unwrap();
@@ -400,16 +408,14 @@ mod testes {
 
     #[test]
     fn cria_renomeia_duplica_e_remove() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = Pastas::em(dir.path());
-        let i = criar(&p, "Survival da Galera!", "26.3", "fabric", None).unwrap();
+        let (_dir, p, i) = com_instancia("Survival da Galera!");
         assert_eq!(i.id, "survival-da-galera");
         let i2 = criar(&p, "Survival da Galera", "26.3", "fabric", None).unwrap();
         assert_eq!(i2.id, "survival-da-galera-2");
 
-        std::fs::create_dir_all(p.instancia(&i.id).join("mods")).unwrap();
-        std::fs::write(p.instancia(&i.id).join("mods/a.jar"), b"x").unwrap();
-        std::fs::create_dir_all(p.instancia(&i.id).join("logs")).unwrap();
+        // Um mod (vai na cópia) e a pasta de logs (fica para trás).
+        let pasta = p.instancia(&i.id);
+        crate::arquivos::escrever(&pasta, &[("mods/a.jar", b"x"), ("logs/latest.log", b"x")]);
         let c = duplicar(&p, &i.id).unwrap();
         assert_eq!(c.nome, "Survival da Galera! (cópia)");
         assert!(p.instancia(&c.id).join("mods/a.jar").is_file());
@@ -431,11 +437,8 @@ mod testes {
 
     #[test]
     fn duplicar_pronta_vira_sua_sem_o_mod_do_ligeirinho() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = Pastas::em(dir.path());
-        std::fs::create_dir_all(p.instancia("pvp-classico").join("mods")).unwrap();
-        std::fs::write(p.instancia("pvp-classico").join("mods/ligeirinho.jar"), b"x").unwrap();
-        std::fs::write(p.instancia("pvp-classico").join("mods/outro.jar"), b"x").unwrap();
+        let (_dir, p) = Pastas::temporarias();
+        crate::arquivos::escrever(&p.instancia("pvp-classico"), &[("mods/ligeirinho.jar", b"x"), ("mods/outro.jar", b"x")]);
         let c = duplicar(&p, "pvp-classico").unwrap();
         assert!(!c.fixa && c.loader == "forge" && c.versao == "1.8.9");
         assert!(!p.instancia(&c.id).join("mods/ligeirinho.jar").exists());
@@ -444,9 +447,7 @@ mod testes {
 
     #[test]
     fn icones() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = Pastas::em(dir.path());
-        let i = criar(&p, "Teste", "26.3", "fabric", None).unwrap();
+        let (_dir, p, i) = com_instancia("Teste");
         assert!(achar(&p, &i.id).unwrap().icone.starts_with("bloco:"));
         assert_eq!(achar(&p, "pvp-classico").unwrap().icone, "bloco:obsidiana");
         assert_eq!(definir_icone(&p, &i.id, "bloco:diamante", None).unwrap().icone, "bloco:diamante");

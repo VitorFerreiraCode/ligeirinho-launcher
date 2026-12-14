@@ -237,11 +237,7 @@ impl MavenCoord {
     pub fn parse(name: &str) -> Resultado<Self> {
         let (coords, ext) = name.split_once('@').unwrap_or((name, "jar"));
         let parts: Vec<&str> = coords.split(':').collect();
-        let safe = |s: &str| {
-            !s.is_empty()
-                && !s.contains("..")
-                && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
-        };
+        let safe = crate::texto::texto_seguro;
         if !(3..=4).contains(&parts.len()) || !parts.iter().all(|p| safe(p)) || !safe(ext) {
             return Err(Erro::Validacao(format!("coordenada de biblioteca inválida: {name}")));
         }

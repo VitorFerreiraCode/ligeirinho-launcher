@@ -104,28 +104,14 @@ pub fn rastros_no_sistema() -> Vec<PathBuf> {
     candidatos.into_iter().filter(|p| p.exists()).collect()
 }
 
-#[derive(serde::Deserialize)]
-struct VersaoModrinth {
-    #[allow(dead_code)]
-    id: String,
-}
-
 /// Quais destes SHA-1 o Modrinth conhece (uma chamada só, para a pasta inteira).
 async fn conhecidos_no_modrinth(http: &reqwest::Client, hashes: &[String]) -> Resultado<std::collections::HashSet<String>> {
     if hashes.is_empty() {
         return Ok(Default::default());
     }
     let url = format!("{API}/version_files");
-    let r: HashMap<String, VersaoModrinth> = http
-        .post(&url)
-        .json(&serde_json::json!({ "hashes": hashes, "algorithm": "sha1" }))
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|fonte| Erro::Rede { url: url.clone(), fonte })?
-        .json()
-        .await
-        .map_err(|fonte| Erro::Rede { url, fonte })?;
+    let corpo = serde_json::json!({ "hashes": hashes, "algorithm": "sha1" });
+    let r: HashMap<String, serde::de::IgnoredAny> = crate::net::enviar_json(http.post(&url).json(&corpo), &url).await?;
     Ok(r.into_keys().map(|h| h.to_ascii_lowercase()).collect())
 }
 

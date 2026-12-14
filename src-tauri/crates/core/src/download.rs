@@ -112,10 +112,7 @@ const PARALELOS: usize = 16;
 const TENTATIVAS: usize = 3;
 
 pub fn sha1_arquivo(caminho: &Path) -> std::io::Result<String> {
-    let mut f = std::fs::File::open(caminho)?;
-    let mut h = Sha1::new();
-    std::io::copy(&mut f, &mut h)?;
-    Ok(hex::encode(h.finalize()))
+    crate::arquivos::hash_arquivo::<Sha1>(caminho)
 }
 
 /// Já temos o arquivo? Com SHA-1, confere o conteúdo; sem, basta existir (e bater o tamanho, se conhecido).
@@ -135,42 +132,66 @@ async fn baixar_um(http: &reqwest::Client, t: &Tarefa, bytes: &AtomicU64) -> Res
         tokio::fs::create_dir_all(pasta).await.map_err(|e| Erro::io(pasta, e))?;
     }
     let temp = t.caminho.with_extension("baixando");
-    let erro_rede = |fonte| Erro::Rede { url: t.url.clone(), fonte };
-    // Retomada: o que já veio numa tentativa anterior (menor que o tamanho esperado, se souber).
-    let ja_tem = tokio::fs::metadata(&temp).await.map(|m| m.len()).unwrap_or(0);
-    let ja_tem = if t.tamanho.is_some_and(|s| ja_tem >= s) { 0 } else { ja_tem };
+    let ja_tem = ja_baixado(t, &temp).await;
+    let resp = pedir(http, t, ja_tem).await?;
+    let continuando = ja_tem > 0 && resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    let mut hash = Sha1::new();
+    let arquivo = abrir_temporario(&temp, continuando, &mut hash).await?;
+    gravar_corpo(t, resp, arquivo, &temp, &mut hash, bytes).await?;
+    conferir_e_mover(t, &temp, hash).await
+}
+
+fn erro_rede(t: &Tarefa) -> impl Fn(reqwest::Error) -> Erro + '_ {
+    |fonte| Erro::Rede { url: t.url.clone(), fonte }
+}
+
+/// Retomada: o que já veio numa tentativa anterior (menor que o tamanho esperado, se souber).
+async fn ja_baixado(t: &Tarefa, temp: &Path) -> u64 {
+    let ja_tem = tokio::fs::metadata(temp).await.map(|m| m.len()).unwrap_or(0);
+    if t.tamanho.is_some_and(|s| ja_tem >= s) { 0 } else { ja_tem }
+}
+
+/// Pede o arquivo; com parte já baixada, só o resto (`Range`).
+async fn pedir(http: &reqwest::Client, t: &Tarefa, ja_tem: u64) -> Resultado<reqwest::Response> {
     let mut pedido = http.get(&t.url);
     if ja_tem > 0 {
         pedido = pedido.header(reqwest::header::RANGE, format!("bytes={ja_tem}-"));
     }
-    let resp = pedido.send().await.and_then(|r| r.error_for_status()).map_err(erro_rede)?;
-    let continuando = ja_tem > 0 && resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
-    let mut hash = Sha1::new();
-    let mut arquivo = if continuando {
-        // O SHA-1 precisa ver o arquivo inteiro: primeiro o pedaço que já estava no disco.
-        let parcial = tokio::fs::read(&temp).await.map_err(|e| Erro::io(&temp, e))?;
-        hash.update(&parcial);
-        tokio::fs::OpenOptions::new().append(true).open(&temp).await.map_err(|e| Erro::io(&temp, e))?
-    } else {
-        tokio::fs::File::create(&temp).await.map_err(|e| Erro::io(&temp, e))?
-    };
+    pedido.send().await.and_then(|r| r.error_for_status()).map_err(erro_rede(t))
+}
+
+/// Abre o `.baixando`: continuando, para acrescentar; senão, vazio.
+async fn abrir_temporario(temp: &Path, continuando: bool, hash: &mut Sha1) -> Resultado<tokio::fs::File> {
+    if !continuando {
+        return tokio::fs::File::create(temp).await.map_err(|e| Erro::io(temp, e));
+    }
+    // O SHA-1 precisa ver o arquivo inteiro: primeiro o pedaço que já estava no disco.
+    let parcial = tokio::fs::read(temp).await.map_err(|e| Erro::io(temp, e))?;
+    hash.update(&parcial);
+    tokio::fs::OpenOptions::new().append(true).open(temp).await.map_err(|e| Erro::io(temp, e))
+}
+
+async fn gravar_corpo(t: &Tarefa, resp: reqwest::Response, mut arquivo: tokio::fs::File, temp: &Path, hash: &mut Sha1, bytes: &AtomicU64) -> Resultado<()> {
     let mut corpo = resp.bytes_stream();
     while let Some(pedaco) = corpo.next().await {
         // Caiu no meio: o `.baixando` fica para a próxima tentativa continuar.
-        let pedaco = pedaco.map_err(erro_rede)?;
+        let pedaco = pedaco.map_err(erro_rede(t))?;
         hash.update(&pedaco);
         bytes.fetch_add(pedaco.len() as u64, Ordering::Relaxed);
-        arquivo.write_all(&pedaco).await.map_err(|e| Erro::io(&temp, e))?;
+        arquivo.write_all(&pedaco).await.map_err(|e| Erro::io(temp, e))?;
     }
-    arquivo.flush().await.map_err(|e| Erro::io(&temp, e))?;
-    drop(arquivo);
+    arquivo.flush().await.map_err(|e| Erro::io(temp, e))
+}
+
+/// Confere o SHA-1 (se conhecido) e troca o `.baixando` pelo arquivo final.
+async fn conferir_e_mover(t: &Tarefa, temp: &Path, hash: Sha1) -> Resultado<()> {
     if let Some(esperado) = &t.sha1
         && !hex::encode(hash.finalize()).eq_ignore_ascii_case(esperado)
     {
-        let _ = tokio::fs::remove_file(&temp).await;
+        let _ = tokio::fs::remove_file(temp).await;
         return Err(Erro::HashDiferente { caminho: t.caminho.clone() });
     }
-    tokio::fs::rename(&temp, &t.caminho).await.map_err(|e| Erro::io(&t.caminho, e))?;
+    tokio::fs::rename(temp, &t.caminho).await.map_err(|e| Erro::io(&t.caminho, e))?;
     guardar_no_cache(t);
     Ok(())
 }
@@ -261,31 +282,30 @@ mod testes {
         hex::encode(Sha1::digest(b))
     }
 
+    /// Baixa `corpo` com um `.baixando` já no disco, confere o resultado e devolve os `Range` pedidos.
+    async fn baixar_com_parcial(corpo: &[u8], parcial: &[u8]) -> Vec<String> {
+        let (url, pedidos) = servidor(corpo.to_vec()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let destino = dir.path().join("mod.jar");
+        std::fs::write(destino.with_extension("baixando"), parcial).unwrap();
+        let t = Tarefa { url, caminho: destino.clone(), sha1: Some(sha1_de(corpo)), tamanho: Some(corpo.len() as u64) };
+        baixar_todos(&reqwest::Client::new(), vec![t], None).await.unwrap();
+        assert_eq!(std::fs::read(&destino).unwrap(), corpo);
+        pedidos.lock().unwrap().clone()
+    }
+
     #[tokio::test]
     async fn continua_de_onde_parou() {
         let corpo: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
-        let (url, pedidos) = servidor(corpo.clone()).await;
-        let dir = tempfile::tempdir().unwrap();
-        let destino = dir.path().join("mod.jar");
         // Metade já veio numa tentativa que caiu.
-        std::fs::write(destino.with_extension("baixando"), &corpo[..40_000]).unwrap();
-        let t = Tarefa { url, caminho: destino.clone(), sha1: Some(sha1_de(&corpo)), tamanho: Some(corpo.len() as u64) };
-        baixar_todos(&reqwest::Client::new(), vec![t], None).await.unwrap();
-        assert_eq!(std::fs::read(&destino).unwrap(), corpo);
-        assert!(pedidos.lock().unwrap()[0].contains("bytes=40000-"), "{:?}", pedidos.lock().unwrap());
+        let pedidos = baixar_com_parcial(&corpo, &corpo[..40_000]).await;
+        assert!(pedidos[0].contains("bytes=40000-"), "{pedidos:?}");
     }
 
     #[tokio::test]
     async fn parcial_estragado_recomeca() {
-        let corpo = b"conteudo certo do arquivo".to_vec();
-        let (url, _) = servidor(corpo.clone()).await;
-        let dir = tempfile::tempdir().unwrap();
-        let destino = dir.path().join("a.jar");
         // O parcial não bate com o começo do arquivo: o SHA-1 falha, a tentativa seguinte começa do zero.
-        std::fs::write(destino.with_extension("baixando"), b"lixo").unwrap();
-        let t = Tarefa { url, caminho: destino.clone(), sha1: Some(sha1_de(&corpo)), tamanho: Some(corpo.len() as u64) };
-        baixar_todos(&reqwest::Client::new(), vec![t], None).await.unwrap();
-        assert_eq!(std::fs::read(&destino).unwrap(), corpo);
+        baixar_com_parcial(b"conteudo certo do arquivo", b"lixo").await;
     }
 
     #[tokio::test]

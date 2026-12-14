@@ -79,13 +79,13 @@ pub struct Manifesto {
     pub canais: std::collections::HashMap<String, Canal>,
 }
 
+/// Versão de um canal no manifesto (campos `Option` ausentes viram `None`).
 #[derive(Debug, Clone, Deserialize)]
 pub struct Canal {
     pub versao: String,
     pub minecraft: String,
     pub loader: String,
     pub jar: Arquivo,
-    #[serde(default)]
     pub cosmeticos: Option<Arquivo>,
 }
 
@@ -93,7 +93,6 @@ pub struct Canal {
 pub struct Arquivo {
     pub url: String,
     pub sha256: String,
-    #[serde(default)]
     pub tamanho: Option<u64>,
 }
 
@@ -129,26 +128,19 @@ fn caminho_jar(pastas: &Pastas, versao: &str) -> PathBuf {
 }
 
 pub fn sha256_arquivo(caminho: &Path) -> std::io::Result<String> {
-    let mut f = std::fs::File::open(caminho)?;
-    let mut h = Sha256::new();
-    std::io::copy(&mut f, &mut h)?;
-    Ok(hex::encode(h.finalize()))
+    crate::arquivos::hash_arquivo::<Sha256>(caminho)
 }
 
 fn versao_valida(v: &str) -> bool {
-    !v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_'))
+    crate::texto::texto_restrito(v, 64, &['.', '-', '+', '_'])
 }
 
 fn ler_conferido(pastas: &Pastas) -> Option<Conferido> {
-    let texto = std::fs::read_to_string(pasta(pastas).join("estado.json")).ok()?;
-    serde_json::from_str(&texto).ok()
+    crate::arquivos::ler_json(&pasta(pastas).join("estado.json"))
 }
 
 fn gravar_conferido(pastas: &Pastas, c: &Conferido) -> Resultado<()> {
-    let destino = pasta(pastas).join("estado.json");
-    let temp = destino.with_extension("tmp");
-    std::fs::write(&temp, serde_json::to_vec_pretty(c).unwrap_or_default()).map_err(|e| Erro::io(&temp, e))?;
-    std::fs::rename(&temp, &destino).map_err(|e| Erro::io(&destino, e))
+    crate::arquivos::gravar_json(&pasta(pastas).join("estado.json"), c)
 }
 
 /// Último jar conferido que ainda está íntegro no disco.
@@ -216,17 +208,39 @@ async fn baixar(http: &reqwest::Client, arq: &Arquivo, destino: &Path, ao_baixar
 pub async fn garantir(http: &reqwest::Client, pastas: &Pastas, url_manifesto: &str, canal: &str, ao_baixar: Option<AoBaixar>) -> Resultado<Pronto> {
     let m = match manifesto(http, url_manifesto).await {
         Ok(m) => m,
-        Err(e @ Erro::Validacao(_)) => return Err(e),
-        Err(e) => {
-            return ultimo_conferido(pastas).ok_or_else(|| {
-                eprintln!("[ligeirinho-client] sem manifesto: {e}");
-                Erro::Validacao(
-                    "Não deu para baixar o Ligeirinho Client: sem internet ou o servidor de downloads não respondeu. Tente de novo em instantes."
-                        .into(),
-                )
-            });
-        }
+        Err(e) => return offline_ou_erro(pastas, e),
     };
+    let c = canal_valido(&m, canal)?;
+    let jar = caminho_jar(pastas, &c.versao);
+    let ja_tem = sha256_arquivo(&jar).is_ok_and(|h| h.eq_ignore_ascii_case(&c.jar.sha256));
+    if !ja_tem
+        && let Err(e) = baixar_com_nova_tentativa(http, &c.jar, &jar, ao_baixar.as_ref()).await
+    {
+        return conferido_apos_falha(pastas, e);
+    }
+    let atualizou = !ja_tem;
+    let sha = c.jar.sha256.to_ascii_lowercase();
+    gravar_conferido(pastas, &Conferido { versao: c.versao.clone(), sha256: sha.clone() })?;
+    limpar_antigos(pastas, &c.versao);
+    Ok(Pronto { versao: c.versao.clone(), offline: false, atualizou, jar, sha256: sha })
+}
+
+/// Sem manifesto: erro de versão do launcher passa direto; falha de rede usa o último jar conferido.
+fn offline_ou_erro(pastas: &Pastas, e: Erro) -> Resultado<Pronto> {
+    if matches!(e, Erro::Validacao(_)) {
+        return Err(e);
+    }
+    ultimo_conferido(pastas).ok_or_else(|| {
+        eprintln!("[ligeirinho-client] sem manifesto: {e}");
+        Erro::Validacao(
+            "Não deu para baixar o Ligeirinho Client: sem internet ou o servidor de downloads não respondeu. Tente de novo em instantes."
+                .into(),
+        )
+    })
+}
+
+/// O canal pedido, com versão e SHA-256 em formato válido.
+fn canal_valido<'a>(m: &'a Manifesto, canal: &str) -> Resultado<&'a Canal> {
     let c = m
         .canais
         .get(canal)
@@ -234,45 +248,36 @@ pub async fn garantir(http: &reqwest::Client, pastas: &Pastas, url_manifesto: &s
     if !versao_valida(&c.versao) || c.jar.sha256.len() != 64 {
         return Err(Erro::Validacao("O manifesto do Ligeirinho Client veio inválido.".into()));
     }
-    let jar = caminho_jar(pastas, &c.versao);
-    let mut atualizou = false;
-    let ja_tem = sha256_arquivo(&jar).is_ok_and(|h| h.eq_ignore_ascii_case(&c.jar.sha256));
-    if !ja_tem {
-        // Uma nova tentativa se a conexão cair no meio.
-        let mut ultimo = None;
-        for _ in 0..2 {
-            match baixar(http, &c.jar, &jar, ao_baixar.as_ref()).await {
-                Ok(()) => {
-                    ultimo = None;
-                    break;
-                }
-                Err(e) => ultimo = Some(e),
-            }
-        }
-        if let Some(e) = ultimo {
-            // Falhou o download, mas há um jar conferido: joga com ele em vez de travar.
-            if let Some(p) = ultimo_conferido(pastas)
-                && !matches!(e, Erro::HashDiferente { .. })
-            {
-                return Ok(p);
-            }
-            return Err(e);
-        }
-        atualizou = true;
+    Ok(c)
+}
+
+/// Baixa com uma nova tentativa se a conexão cair no meio; devolve o erro da última.
+async fn baixar_com_nova_tentativa(http: &reqwest::Client, arq: &Arquivo, destino: &Path, ao_baixar: Option<&AoBaixar>) -> Resultado<()> {
+    match baixar(http, arq, destino, ao_baixar).await {
+        Ok(()) => Ok(()),
+        Err(_) => baixar(http, arq, destino, ao_baixar).await,
     }
-    let sha = c.jar.sha256.to_ascii_lowercase();
-    gravar_conferido(pastas, &Conferido { versao: c.versao.clone(), sha256: sha.clone() })?;
-    limpar_antigos(pastas, &c.versao);
-    Ok(Pronto { versao: c.versao.clone(), offline: false, atualizou, jar, sha256: sha })
+}
+
+/// Falhou o download, mas há um jar conferido: joga com ele em vez de travar (nunca com hash errado).
+fn conferido_apos_falha(pastas: &Pastas, e: Erro) -> Resultado<Pronto> {
+    match ultimo_conferido(pastas) {
+        Some(p) if !matches!(e, Erro::HashDiferente { .. }) => Ok(p),
+        _ => Err(e),
+    }
 }
 
 /// Deixa só o jar atual no cache.
 fn limpar_antigos(pastas: &Pastas, atual: &str) {
     let manter = format!("ligeirinho-{atual}.jar");
-    let Ok(itens) = std::fs::read_dir(pasta(pastas)) else { return };
+    apagar_se(&pasta(pastas), |nome| nome.starts_with("ligeirinho-") && (nome.ends_with(".jar") || nome.ends_with(".baixando")) && nome != manter);
+}
+
+/// Apaga os arquivos de `pasta` cujo nome passa em `apagar` (sem a pasta, nada).
+fn apagar_se(pasta: &Path, apagar: impl Fn(&str) -> bool) {
+    let Ok(itens) = std::fs::read_dir(pasta) else { return };
     for e in itens.flatten() {
-        let nome = e.file_name().to_string_lossy().to_string();
-        if nome.starts_with("ligeirinho-") && (nome.ends_with(".jar") || nome.ends_with(".baixando")) && nome != manter {
+        if apagar(&e.file_name().to_string_lossy()) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -289,21 +294,12 @@ fn eh_jar_ligeirinho(nome: &str) -> bool {
 pub fn instalar(pronto: &Pronto, pasta_instancia: &Path) -> Resultado<()> {
     let mods = pasta_instancia.join("mods");
     std::fs::create_dir_all(&mods).map_err(|e| Erro::io(&mods, e))?;
-    if let Ok(itens) = std::fs::read_dir(&mods) {
-        for e in itens.flatten() {
-            let nome = e.file_name().to_string_lossy().to_string();
-            if eh_jar_ligeirinho(&nome) && nome != NOME_NA_INSTANCIA {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
-    }
+    apagar_se(&mods, |nome| eh_jar_ligeirinho(nome) && nome != NOME_NA_INSTANCIA);
     let destino = mods.join(NOME_NA_INSTANCIA);
     if sha256_arquivo(&destino).is_ok_and(|h| h.eq_ignore_ascii_case(&pronto.sha256)) {
         return Ok(());
     }
-    let temp = mods.join("ligeirinho.jar.tmp");
-    std::fs::copy(&pronto.jar, &temp).map_err(|e| Erro::io(&temp, e))?;
-    std::fs::rename(&temp, &destino).map_err(|e| Erro::io(&destino, e))
+    crate::arquivos::gravar_atomico(&mods.join("ligeirinho.jar.tmp"), &destino, |t| std::fs::copy(&pronto.jar, t).map(|_| ()))
 }
 
 #[cfg(test)]
@@ -320,11 +316,15 @@ mod testes {
     fn instalar_troca_e_tira_os_outros() {
         let d = tempfile::tempdir().unwrap();
         let inst = d.path().join("inst");
-        std::fs::create_dir_all(inst.join("mods")).unwrap();
-        std::fs::write(inst.join("mods/ligeirinho-0.9.jar"), b"velho").unwrap();
-        std::fs::write(inst.join("mods/Ligeirinho-copia.jar.disabled"), b"velho").unwrap();
-        std::fs::write(inst.join("mods/outro-mod.jar"), b"fica").unwrap();
-        std::fs::write(inst.join("mods/ligeirinho.jar"), b"adulterado").unwrap();
+        crate::arquivos::escrever(
+            &inst,
+            &[
+                ("mods/ligeirinho-0.9.jar", b"velho"),
+                ("mods/Ligeirinho-copia.jar.disabled", b"velho"),
+                ("mods/outro-mod.jar", b"fica"),
+                ("mods/ligeirinho.jar", b"adulterado"),
+            ],
+        );
         let p = pronto_em(d.path(), b"novo");
         instalar(&p, &inst).unwrap();
         assert_eq!(std::fs::read(inst.join("mods/ligeirinho.jar")).unwrap(), b"novo");
@@ -335,8 +335,7 @@ mod testes {
 
     #[test]
     fn offline_usa_so_jar_integro() {
-        let d = tempfile::tempdir().unwrap();
-        let pastas = Pastas::em(d.path());
+        let (_d, pastas) = Pastas::temporarias();
         std::fs::create_dir_all(pasta(&pastas)).unwrap();
         std::fs::write(caminho_jar(&pastas, "1.0.0"), b"jar").unwrap();
         let sha = sha256_arquivo(&caminho_jar(&pastas, "1.0.0")).unwrap();
@@ -382,29 +381,40 @@ mod testes {
         base
     }
 
+
+    /// `garantir` com o cliente HTTP padrão e sem progresso.
+    async fn garantir_em(pastas: &Pastas, url: &str, canal: &str) -> Resultado<Pronto> {
+        garantir(&crate::net::cliente(), pastas, url, canal, None).await
+    }
+
+    /// Instala na instância `pvp-classico` de `raiz` e confere o SHA-256 do jar instalado.
+    fn instalar_e_conferir(raiz: &Path, p: &Pronto) -> PathBuf {
+        let inst = raiz.join("pvp-classico");
+        instalar(p, &inst).unwrap();
+        let instalado = inst.join("mods").join(NOME_NA_INSTANCIA);
+        assert_eq!(sha256_arquivo(&instalado).unwrap(), p.sha256);
+        instalado
+    }
+
     #[tokio::test]
     async fn baixa_confere_e_lembra() {
-        let d = tempfile::tempdir().unwrap();
-        let pastas = Pastas::em(d.path());
+        let (_d, pastas) = Pastas::temporarias();
         let sha = hex::encode(Sha256::digest(b"conteudo do jar"));
-        let api = servidor(b"conteudo do jar", sha.clone()).await;
-        let p = garantir(&crate::net::cliente(), &pastas, &manifesto_da_api(&api), "alpha", None).await.unwrap();
+        let api = manifesto_da_api(&servidor(b"conteudo do jar", sha.clone()).await);
+        let p = garantir_em(&pastas, &api, "alpha").await.unwrap();
         assert!(p.atualizou && !p.offline && p.versao == "1.0.0");
         assert_eq!(std::fs::read(&p.jar).unwrap(), b"conteudo do jar");
         // De novo: já está no cache, não baixa.
-        let p2 = garantir(&crate::net::cliente(), &pastas, &manifesto_da_api(&api), "alpha", None).await.unwrap();
-        assert!(!p2.atualizou);
+        assert!(!garantir_em(&pastas, &api, "alpha").await.unwrap().atualizou);
         // Sem a API: usa o conferido.
-        let p3 = garantir(&crate::net::cliente(), &pastas, &manifesto_da_api("http://127.0.0.1:9"), "alpha", None).await.unwrap();
-        assert!(p3.offline);
+        assert!(garantir_em(&pastas, &manifesto_da_api("http://127.0.0.1:9"), "alpha").await.unwrap().offline);
     }
 
     #[tokio::test]
     async fn hash_errado_nao_entra() {
-        let d = tempfile::tempdir().unwrap();
-        let pastas = Pastas::em(d.path());
+        let (_d, pastas) = Pastas::temporarias();
         let api = servidor(b"jar adulterado", "0".repeat(64)).await;
-        let r = garantir(&crate::net::cliente(), &pastas, &manifesto_da_api(&api), "alpha", None).await;
+        let r = garantir_em(&pastas, &manifesto_da_api(&api), "alpha").await;
         assert!(matches!(r, Err(Erro::HashDiferente { .. })));
         assert!(!caminho_jar(&pastas, "1.0.0").exists());
     }
@@ -414,13 +424,9 @@ mod testes {
     #[ignore]
     async fn e2e_api_real() {
         let api = std::env::var("LIGEIRINHO_E2E_API").expect("LIGEIRINHO_E2E_API");
-        let d = tempfile::tempdir().unwrap();
-        let pastas = Pastas::em(d.path());
-        let p = garantir(&crate::net::cliente(), &pastas, &manifesto_da_api(&api), "alpha", None).await.unwrap();
-        let inst = d.path().join("pvp-classico");
-        instalar(&p, &inst).unwrap();
-        let instalado = inst.join("mods").join(NOME_NA_INSTANCIA);
-        assert_eq!(sha256_arquivo(&instalado).unwrap(), p.sha256);
+        let (d, pastas) = Pastas::temporarias();
+        let p = garantir_em(&pastas, &manifesto_da_api(&api), "alpha").await.unwrap();
+        let instalado = instalar_e_conferir(d.path(), &p);
         println!("e2e: client {} instalado, {} bytes, sha256 {}", p.versao, std::fs::metadata(&instalado).unwrap().len(), &p.sha256[..12]);
     }
 
@@ -428,21 +434,17 @@ mod testes {
     #[tokio::test]
     #[ignore]
     async fn e2e_github() {
-        let d = tempfile::tempdir().unwrap();
-        let pastas = Pastas::em(d.path());
-        let p = garantir(&crate::net::cliente(), &pastas, MANIFESTO_GITHUB, "beta", None).await.unwrap();
+        let (d, pastas) = Pastas::temporarias();
+        let p = garantir_em(&pastas, MANIFESTO_GITHUB, "beta").await.unwrap();
         assert!(p.atualizou && !p.offline);
-        let inst = d.path().join("pvp-classico");
-        instalar(&p, &inst).unwrap();
-        assert_eq!(sha256_arquivo(&inst.join("mods").join(NOME_NA_INSTANCIA)).unwrap(), p.sha256);
+        instalar_e_conferir(d.path(), &p);
         println!("e2e github: client {} instalado, sha256 {}", p.versao, &p.sha256[..12]);
     }
 
     #[tokio::test]
     async fn sem_api_e_sem_jar_pede_internet() {
-        let d = tempfile::tempdir().unwrap();
-        let pastas = Pastas::em(d.path());
-        let r = garantir(&crate::net::cliente(), &pastas, &manifesto_da_api("http://127.0.0.1:9"), "alpha", None).await;
+        let (_d, pastas) = Pastas::temporarias();
+        let r = garantir_em(&pastas, &manifesto_da_api("http://127.0.0.1:9"), "alpha").await;
         assert!(matches!(r, Err(Erro::Validacao(m)) if m.contains("internet")));
     }
 }

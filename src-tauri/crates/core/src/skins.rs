@@ -10,7 +10,20 @@ use base64::Engine;
 const PERFIL: &str = "https://sessionserver.mojang.com/session/minecraft/profile";
 const VALIDADE: Duration = Duration::from_secs(6 * 3600);
 
-static CACHE: Mutex<Option<HashMap<String, (Instant, Option<String>)>>> = Mutex::new(None);
+/// Cache em memória: chave → (quando guardou, valor).
+type Cache<V> = Mutex<Option<HashMap<String, (Instant, V)>>>;
+
+static CACHE: Cache<Option<String>> = Mutex::new(None);
+
+/// O valor guardado para `chave`, se ainda está dentro da validade.
+fn do_cache<V: Clone>(cache: &Cache<V>, chave: &str) -> Option<V> {
+    let (quando, valor) = cache.lock().unwrap().as_ref().and_then(|c| c.get(chave).cloned())?;
+    (quando.elapsed() < VALIDADE).then_some(valor)
+}
+
+fn guardar<V>(cache: &Cache<V>, chave: String, valor: V) {
+    cache.lock().unwrap().get_or_insert_with(HashMap::new).insert(chave, (Instant::now(), valor));
+}
 
 /// UUID com ou sem hífens → 32 hex minúsculos.
 fn uuid_limpo(uuid: &str) -> Option<String> {
@@ -29,9 +42,7 @@ fn url_da_skin(perfil: &serde_json::Value) -> Option<String> {
 /// não existe, ou sem internet). Erros não são guardados no cache por muito tempo.
 pub async fn de(http: &reqwest::Client, uuid: &str) -> Option<String> {
     let u = uuid_limpo(uuid)?;
-    if let Some((quando, url)) = CACHE.lock().unwrap().as_ref().and_then(|c| c.get(&u).cloned())
-        && quando.elapsed() < VALIDADE
-    {
+    if let Some(url) = do_cache(&CACHE, &u) {
         return url;
     }
     let r = http.get(format!("{PERFIL}/{u}")).send().await.ok()?;
@@ -39,7 +50,7 @@ pub async fn de(http: &reqwest::Client, uuid: &str) -> Option<String> {
         return None;
     }
     let url = r.json::<serde_json::Value>().await.ok().as_ref().and_then(url_da_skin);
-    CACHE.lock().unwrap().get_or_insert_with(HashMap::new).insert(u, (Instant::now(), url.clone()));
+    guardar(&CACHE, u, url.clone());
     url
 }
 
@@ -47,11 +58,9 @@ pub async fn de(http: &reqwest::Client, uuid: &str) -> Option<String> {
 /// webview, que pode servir a mesma imagem sem CORS (já usada pela cabeça) e estragar a textura.
 /// Só aceita `https://textures.minecraft.net/texture/...`; guarda em memória por 6 horas.
 pub async fn imagem(http: &reqwest::Client, url: &str) -> Option<String> {
-    static IMAGENS: Mutex<Option<HashMap<String, (Instant, String)>>> = Mutex::new(None);
+    static IMAGENS: Cache<String> = Mutex::new(None);
     let url = crate::contas::microsoft::skin_segura(url)?;
-    if let Some((quando, dados)) = IMAGENS.lock().unwrap().as_ref().and_then(|c| c.get(&url).cloned())
-        && quando.elapsed() < VALIDADE
-    {
+    if let Some(dados) = do_cache(&IMAGENS, &url) {
         return Some(dados);
     }
     let r = http.get(&url).send().await.ok()?;
@@ -63,7 +72,7 @@ pub async fn imagem(http: &reqwest::Client, url: &str) -> Option<String> {
         return None;
     }
     let dados = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes));
-    IMAGENS.lock().unwrap().get_or_insert_with(HashMap::new).insert(url, (Instant::now(), dados.clone()));
+    guardar(&IMAGENS, url, dados.clone());
     Some(dados)
 }
 

@@ -72,7 +72,7 @@ fn caminho_seguro(p: &str) -> bool {
 }
 
 fn componente_seguro(c: &str) -> bool {
-    !c.is_empty() && c.len() <= 64 && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+    crate::texto::texto_restrito(c, 64, &['-'])
 }
 
 /// Alvo de link simbólico relativo e dentro do runtime.
@@ -110,9 +110,7 @@ fn finalizar_unix(pasta: &Path, m: &ManifestRuntime) -> Resultado<()> {
                 if std::fs::symlink_metadata(&p).is_ok() {
                     continue;
                 }
-                if let Some(pai) = p.parent() {
-                    std::fs::create_dir_all(pai).map_err(|e| Erro::io(pai, e))?;
-                }
+                crate::arquivos::criar_pai(&p)?;
                 std::os::unix::fs::symlink(alvo, &p).map_err(|e| Erro::io(&p, e))?;
             }
             ("link", _) => return Err(Erro::Validacao("manifest do Java com link inválido".into())),
@@ -149,14 +147,33 @@ pub async fn garantir(http: &reqwest::Client, pastas: &Pastas, componente: &str,
         Ok(e) => e,
         // Sem internet, mas já instalado: segue sem procurar atualização.
         // (Sem o marcador, depois de um "reparar", também segue: a conferência fica para quando a rede voltar.)
-        Err(_) if java_em(&pasta).is_file() => return Ok(java_em(&pasta)),
-        Err(e) => return Err(e),
+        Err(e) => return java_existente(&pasta).ok_or(e),
     };
-    if instalado.as_deref() == Some(entrada.version.name.as_str()) && java_em(&pasta).is_file() {
-        return Ok(java_em(&pasta));
+    if instalado.as_deref() == Some(entrada.version.name.as_str())
+        && let Some(java) = java_existente(&pasta)
+    {
+        return Ok(java);
     }
 
     let manifest: ManifestRuntime = crate::net::json(http, &entrada.manifest.url).await?;
+    let tarefas = tarefas_do_runtime(&pasta, &manifest)?;
+    // O marcador só é escrito no fim: se cair no meio, a próxima vez continua de onde parou.
+    let _ = std::fs::remove_file(&marcador);
+    download::baixar_todos(http, tarefas, ao_progredir).await?;
+    finalizar_unix(&pasta, &manifest)?;
+    std::fs::write(&marcador, &entrada.version.name).map_err(|e| Erro::io(&marcador, e))?;
+
+    let java = java_em(&pasta);
+    java_existente(&pasta).ok_or_else(|| Erro::Inicio(format!("o Java foi instalado, mas {} não existe", java.display())))
+}
+
+/// O executável do Java do runtime em `pasta`, se ele já está lá.
+fn java_existente(pasta: &Path) -> Option<PathBuf> {
+    Some(java_em(pasta)).filter(|j| j.is_file())
+}
+
+/// Cria as pastas do runtime e lista os arquivos a baixar; recusa caminho que sai da pasta.
+fn tarefas_do_runtime(pasta: &Path, manifest: &ManifestRuntime) -> Resultado<Vec<Tarefa>> {
     let mut tarefas = Vec::new();
     for (rel, f) in &manifest.files {
         if !caminho_seguro(rel) {
@@ -169,17 +186,7 @@ pub async fn garantir(http: &reqwest::Client, pastas: &Pastas, componente: &str,
             _ => {}
         }
     }
-    // O marcador só é escrito no fim: se cair no meio, a próxima vez continua de onde parou.
-    let _ = std::fs::remove_file(&marcador);
-    download::baixar_todos(http, tarefas, ao_progredir).await?;
-    finalizar_unix(&pasta, &manifest)?;
-    std::fs::write(&marcador, &entrada.version.name).map_err(|e| Erro::io(&marcador, e))?;
-
-    let java = java_em(&pasta);
-    if !java.is_file() {
-        return Err(Erro::Inicio(format!("o Java foi instalado, mas {} não existe", java.display())));
-    }
-    Ok(java)
+    Ok(tarefas)
 }
 
 /// Faz o próximo `garantir` conferir o SHA-1 de cada arquivo do Java e baixar o que estiver

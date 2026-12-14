@@ -92,6 +92,7 @@ const SERVICOS = [
         <dd class="apagado">{{ t(oque) }}</dd>
       </template>
     </dl>
+    <p class="apagado">{{ t('Alguns serviços podem processar dados fora do Brasil: Render e Neon, Microsoft/Mojang, GitHub, Modrinth e mclo.gs. Ao usar esses recursos, seus dados podem passar por transferência internacional.') }}</p>
     <p class="apagado">{{ t('Nada é vendido nem usado para anúncio. Mundos, prints, configurações e mods ficam só no seu PC.') }}</p>
   </section>
 
@@ -99,8 +100,11 @@ const SERVICOS = [
     <h2 class="titulo">{{ t('Escolhas') }}</h2>
     <label class="marcar"><input v-model="cfg.online" type="checkbox" @change="salvar"> {{ t('Amigos e presença online') }}</label>
     <p class="apagado dica">{{ t('Desligado, o launcher para de mandar a presença e de carregar os amigos. O download do Ligeirinho Client continua (ele só baixa arquivos, sem dados seus).') }}</p>
+    <label class="marcar"><input v-model="cfg.mostrarServidor" type="checkbox" @change="salvar"> {{ t('Mostrar o servidor atual aos amigos e no Discord') }}</label>
+    <p class="apagado dica">{{ t('Desligado por padrão. Quando ligado, o nome do servidor pode aparecer na sua presença.') }}</p>
     <label class="marcar"><input v-model="cfg.relatorioCrash" type="checkbox" @change="salvar"> {{ t('Enviar relatório anônimo quando o jogo fechar com erro') }}</label>
     <p class="apagado dica">{{ t('Ajuda a achar e corrigir os erros mais comuns. Desligado por padrão.') }}</p>
+    <p v-if="cfg.escolhaPrivacidade" class="apagado dica">{{ t('Última escolha registrada em {data}; política {versao}.', { data: cfg.escolhaPrivacidade.data, versao: cfg.escolhaPrivacidade.versaoPolitica }) }}</p>
   </section>
 
   <section class="cartao secao">

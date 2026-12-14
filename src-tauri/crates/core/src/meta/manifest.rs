@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use crate::download::{self, Tarefa};
 use crate::paths::Pastas;
-use crate::{Erro, Resultado};
+use crate::Resultado;
 
 pub const URL_MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 
@@ -44,6 +44,5 @@ pub async fn buscar(http: &reqwest::Client) -> Resultado<Manifest> {
 pub async fn json_da_versao(http: &reqwest::Client, pastas: &Pastas, v: &VersaoManifest) -> Resultado<super::VersionInfo> {
     let caminho = pastas.versao_json(&v.id);
     download::baixar_todos(http, vec![Tarefa { url: v.url.clone(), caminho: caminho.clone(), sha1: Some(v.sha1.clone()), tamanho: None }], None).await?;
-    let bytes = std::fs::read(&caminho).map_err(|e| Erro::io(&caminho, e))?;
-    serde_json::from_slice(&bytes).map_err(|fonte| Erro::Json { url: v.url.clone(), fonte })
+    crate::arquivos::ler_json_baixado(&caminho, &v.url)
 }

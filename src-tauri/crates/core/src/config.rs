@@ -3,7 +3,31 @@
 use serde::{Deserialize, Serialize};
 
 use crate::paths::Pastas;
-use crate::{Erro, Resultado};
+use crate::Resultado;
+
+pub const VERSAO_POLITICA_PRIVACIDADE: &str = "2026-12-14";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RegistroEscolhaPrivacidade {
+    pub data: String,
+    pub versao_politica: String,
+    pub online: bool,
+    pub mostrar_servidor: bool,
+    pub relatorio_crash: bool,
+}
+
+impl RegistroEscolhaPrivacidade {
+    pub fn agora(online: bool, mostrar_servidor: bool, relatorio_crash: bool) -> Self {
+        Self {
+            data: chrono::Utc::now().to_rfc3339(),
+            versao_politica: VERSAO_POLITICA_PRIVACIDADE.into(),
+            online,
+            mostrar_servidor,
+            relatorio_crash,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -34,6 +58,8 @@ pub struct Config {
     /// Amigos e presença na nuvem do Ligeirinho. Desliga sozinho ao apagar os dados da nuvem,
     /// para o launcher não recriar a conta na volta seguinte da presença.
     pub online: bool,
+    /// Última vez que a pessoa alterou uma escolha de privacidade.
+    pub escolha_privacidade: Option<RegistroEscolhaPrivacidade>,
 }
 
 impl Default for Config {
@@ -48,12 +74,13 @@ impl Default for Config {
             ao_jogar: "esconder".into(),
             backup_automatico: true,
             discord: true,
-            mostrar_servidor: true,
+            mostrar_servidor: false,
             bandeja: true,
             guia_concluido: false,
             gpu_dedicada: true,
             relatorio_crash: false,
-            online: true,
+            online: false,
+            escolha_privacidade: None,
         }
     }
 }
@@ -90,18 +117,11 @@ fn caminho(pastas: &Pastas) -> std::path::PathBuf {
 }
 
 pub fn ler(pastas: &Pastas, memoria_total_mb: u64) -> Config {
-    std::fs::read_to_string(caminho(pastas))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Config>(&t).ok())
-        .unwrap_or_default()
-        .normalizar(memoria_total_mb)
+    crate::arquivos::ler_json_ou_padrao::<Config>(&caminho(pastas)).normalizar(memoria_total_mb)
 }
 
 pub fn gravar(pastas: &Pastas, c: &Config) -> Resultado<()> {
-    let destino = caminho(pastas);
-    let temp = destino.with_extension("tmp");
-    std::fs::write(&temp, serde_json::to_vec_pretty(c).unwrap_or_default()).map_err(|e| Erro::io(&temp, e))?;
-    std::fs::rename(&temp, &destino).map_err(|e| Erro::io(&destino, e))
+    crate::arquivos::gravar_json(&caminho(pastas), c)
 }
 
 #[cfg(test)]
@@ -127,8 +147,7 @@ mod testes {
 
     #[test]
     fn grava_e_le() {
-        let d = tempfile::tempdir().unwrap();
-        let p = Pastas::em(d.path());
+        let (_d, p) = Pastas::temporarias();
         assert_eq!(ler(&p, 8192), Config::default());
         let c = Config { memoria_mb: Some(4096), tela_cheia: true, ..Default::default() };
         gravar(&p, &c).unwrap();

@@ -78,50 +78,14 @@ fn loader_do_pack(dep: &BTreeMap<String, String>, jogo: &str) -> Resultado<&'sta
 
 /// Cria uma instância a partir de um `.mrpack` no disco. Se algo falhar, a instância é apagada.
 pub async fn importar(http: &reqwest::Client, pastas: &Pastas, arquivo: &Path, projeto: Option<String>, progresso: Option<AoProgredir>) -> Resultado<Instancia> {
-    let bytes = std::fs::read(arquivo).map_err(|e| Erro::io(arquivo, e))?;
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| Erro::Validacao("O arquivo não é um .mrpack válido.".into()))?;
-    let indice: IndiceMrpack = {
-        let mut e = zip.by_name(INDICE).map_err(|_| Erro::Validacao("O arquivo não é um .mrpack válido (falta o modrinth.index.json).".into()))?;
-        let mut texto = String::new();
-        e.read_to_string(&mut texto).map_err(|e| Erro::io(arquivo, e))?;
-        serde_json::from_str(&texto).map_err(|fonte| Erro::Json { url: INDICE.into(), fonte })?
-    };
-    if indice.game != "minecraft" {
-        return Err(Erro::Validacao("Este modpack não é de Minecraft.".into()));
-    }
-    let jogo = indice.dependencies.get("minecraft").cloned().ok_or_else(|| Erro::Validacao("O modpack não diz a versão do Minecraft.".into()))?;
-    let loader = loader_do_pack(&indice.dependencies, &jogo)?;
+    let (mut zip, indice) = abrir_mrpack(arquivo)?;
+    let (jogo, loader) = jogo_e_loader(&indice)?;
     let nome: String = indice.name.chars().take(40).collect();
     let inst = instancias::criar(pastas, &nome, &jogo, loader, Some(Modpack { projeto, versao: indice.version_id.clone(), nome: indice.name.clone() }))?;
     let pasta = pastas.instancia(&inst.id);
     let resultado = async {
-        let mut tarefas = Vec::new();
-        for f in &indice.files {
-            if f.env.as_ref().and_then(|e| e.get("client")).is_some_and(|c| c == "unsupported") {
-                continue;
-            }
-            let url = f.downloads.iter().find(|u| url_permitida(u)).ok_or_else(|| Erro::Validacao(format!("{} vem de um endereço não permitido.", f.path)))?;
-            tarefas.push(Tarefa { url: url.clone(), caminho: caminho_seguro(&pasta, &f.path)?, sha1: f.hashes.get("sha1").cloned(), tamanho: Some(f.file_size) });
-        }
-        download::baixar_todos(http, tarefas, progresso).await?;
-        // overrides/ e depois client-overrides/ (este ganha quando os dois têm o mesmo arquivo).
-        for prefixo in ["overrides/", "client-overrides/"] {
-            for i in 0..zip.len() {
-                let mut e = zip.by_index(i).map_err(|_| Erro::Validacao("O .mrpack está corrompido.".into()))?;
-                let nome = e.name().to_string();
-                let Some(relativo) = nome.strip_prefix(prefixo) else { continue };
-                if relativo.is_empty() || e.is_dir() {
-                    continue;
-                }
-                let destino = caminho_seguro(&pasta, relativo)?;
-                if let Some(pai) = destino.parent() {
-                    std::fs::create_dir_all(pai).map_err(|er| Erro::io(pai, er))?;
-                }
-                let mut saida = std::fs::File::create(&destino).map_err(|er| Erro::io(&destino, er))?;
-                std::io::copy(&mut e, &mut saida).map_err(|er| Erro::io(&destino, er))?;
-            }
-        }
-        Ok::<(), Erro>(())
+        download::baixar_todos(http, tarefas_do_pack(&indice, &pasta)?, progresso).await?;
+        aplicar_overrides(&mut zip, &pasta)
     }
     .await;
     if let Err(e) = resultado {
@@ -131,12 +95,66 @@ pub async fn importar(http: &reqwest::Client, pastas: &Pastas, arquivo: &Path, p
     Ok(inst)
 }
 
+type Pacote = zip::ZipArchive<std::io::Cursor<Vec<u8>>>;
+
+/// Abre o `.mrpack` e lê o `modrinth.index.json` de dentro dele.
+fn abrir_mrpack(arquivo: &Path) -> Resultado<(Pacote, IndiceMrpack)> {
+    let bytes = std::fs::read(arquivo).map_err(|e| Erro::io(arquivo, e))?;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| Erro::Validacao("O arquivo não é um .mrpack válido.".into()))?;
+    let indice = crate::arquivos::json_no_zip(&mut zip, INDICE, arquivo, "O arquivo não é um .mrpack válido (falta o modrinth.index.json).")?;
+    Ok((zip, indice))
+}
+
+/// Versão do jogo e loader do Ligeirinho que o modpack pede.
+fn jogo_e_loader(indice: &IndiceMrpack) -> Resultado<(String, &'static str)> {
+    if indice.game != "minecraft" {
+        return Err(Erro::Validacao("Este modpack não é de Minecraft.".into()));
+    }
+    let jogo = indice.dependencies.get("minecraft").cloned().ok_or_else(|| Erro::Validacao("O modpack não diz a versão do Minecraft.".into()))?;
+    let loader = loader_do_pack(&indice.dependencies, &jogo)?;
+    Ok((jogo, loader))
+}
+
+/// Downloads dos arquivos do modpack que o cliente usa, só de endereços permitidos.
+fn tarefas_do_pack(indice: &IndiceMrpack, pasta: &Path) -> Resultado<Vec<Tarefa>> {
+    let mut tarefas = Vec::new();
+    for f in &indice.files {
+        if f.env.as_ref().and_then(|e| e.get("client")).is_some_and(|c| c == "unsupported") {
+            continue;
+        }
+        let url = f.downloads.iter().find(|u| url_permitida(u)).ok_or_else(|| Erro::Validacao(format!("{} vem de um endereço não permitido.", f.path)))?;
+        tarefas.push(Tarefa { url: url.clone(), caminho: caminho_seguro(pasta, &f.path)?, sha1: f.hashes.get("sha1").cloned(), tamanho: Some(f.file_size) });
+    }
+    Ok(tarefas)
+}
+
+/// overrides/ e depois client-overrides/ (este ganha quando os dois têm o mesmo arquivo).
+fn aplicar_overrides(zip: &mut Pacote, pasta: &Path) -> Resultado<()> {
+    for prefixo in ["overrides/", "client-overrides/"] {
+        for i in 0..zip.len() {
+            extrair_override(zip, i, prefixo, pasta)?;
+        }
+    }
+    Ok(())
+}
+
+fn extrair_override(zip: &mut Pacote, i: usize, prefixo: &str, pasta: &Path) -> Resultado<()> {
+    let mut e = zip.by_index(i).map_err(|_| Erro::Validacao("O .mrpack está corrompido.".into()))?;
+    let nome = e.name().to_string();
+    let Some(relativo) = nome.strip_prefix(prefixo) else { return Ok(()) };
+    if relativo.is_empty() || e.is_dir() {
+        return Ok(());
+    }
+    let destino = caminho_seguro(pasta, relativo)?;
+    crate::arquivos::copiar_para_arquivo(&mut e, &destino)
+}
+
 // --- Modrinth -------------------------------------------------------------
 
 /// Modpacks de Fabric (o loader que o Ligeirinho instala em qualquer versão).
 pub async fn buscar(http: &reqwest::Client, termo: &str, ordem: &str, offset: u32, quantidade: u32) -> Resultado<Pagina> {
     let facetas = vec![vec!["project_type:modpack".to_string()], vec!["categories:fabric".to_string()]];
-    conteudo::pesquisar(http, &facetas, termo, ordem, offset, quantidade).await
+    conteudo::pesquisar(&conteudo::Consulta { http, facetas: &facetas, termo, ordem }, offset, quantidade).await
 }
 
 #[derive(Deserialize)]
@@ -250,44 +268,8 @@ pub async fn exportar(http: &reqwest::Client, pastas: &Pastas, id: &str, pasta_d
     if let Some((k, v)) = versao_do_loader(http, &inst).await? {
         dependencias.insert(k, v);
     }
-    let origens = conteudo::origens(&base);
-    let mut arquivos = Vec::new();
-    let mut extras: Vec<(String, PathBuf)> = Vec::new();
-    for pasta in PASTAS_CONTEUDO {
-        let Ok(entradas) = std::fs::read_dir(base.join(pasta)) else { continue };
-        for e in entradas.flatten() {
-            let caminho = e.path();
-            let Some(nome) = caminho.file_name().and_then(|n| n.to_str()).map(str::to_string) else { continue };
-            if !caminho.is_file() || nome.ends_with(".disabled") || nome.starts_with('.') || nome == "ligeirinho.jar" {
-                continue;
-            }
-            match origens.get(&nome).and_then(|o| o.url.clone()) {
-                Some(url) if url_permitida(&url) => {
-                    let (sha1, sha512, tamanho) = hashes(&caminho).map_err(|er| Erro::io(&caminho, er))?;
-                    arquivos.push(ArquivoMrpack {
-                        path: format!("{pasta}/{nome}"),
-                        hashes: BTreeMap::from([("sha1".into(), sha1), ("sha512".into(), sha512)]),
-                        env: Some(BTreeMap::from([("client".into(), "required".into()), ("server".into(), "optional".into())])),
-                        downloads: vec![url],
-                        file_size: tamanho,
-                    });
-                }
-                _ => extras.push((format!("{pasta}/{nome}"), caminho)),
-            }
-        }
-    }
+    let (arquivos, mut extras) = conteudo_para_exportar(&base)?;
     // config/ inteira vai junto (sem ela, os mods voltam para o padrão).
-    fn juntar(base: &Path, pasta: &Path, extras: &mut Vec<(String, PathBuf)>) {
-        let Ok(entradas) = std::fs::read_dir(pasta) else { return };
-        for e in entradas.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                juntar(base, &p, extras);
-            } else if let Ok(rel) = p.strip_prefix(base) {
-                extras.push((rel.to_string_lossy().replace('\\', "/"), p));
-            }
-        }
-    }
     juntar(&base, &base.join("config"), &mut extras);
 
     let indice = IndiceMrpack {
@@ -301,23 +283,75 @@ pub async fn exportar(http: &reqwest::Client, pastas: &Pastas, id: &str, pasta_d
     };
     std::fs::create_dir_all(pasta_destino).map_err(|e| Erro::io(pasta_destino, e))?;
     let destino = destino_livre(pasta_destino, &inst.nome);
-    let escrever = || -> std::io::Result<()> {
-        let mut zip = zip::ZipWriter::new(std::fs::File::create(&destino)?);
-        let op = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        zip.start_file(INDICE, op)?;
-        zip.write_all(&serde_json::to_vec_pretty(&indice).map_err(std::io::Error::other)?)?;
-        for (rel, caminho) in &extras {
-            zip.start_file(format!("overrides/{rel}"), op)?;
-            std::io::copy(&mut std::fs::File::open(caminho)?, &mut zip)?;
-        }
-        zip.finish()?;
-        Ok(())
-    };
-    if let Err(e) = escrever() {
+    if let Err(e) = escrever_mrpack(&destino, &indice, &extras) {
         let _ = std::fs::remove_file(&destino);
         return Err(Erro::io(&destino, e));
     }
     Ok(destino)
+}
+
+type Extras = Vec<(String, PathBuf)>;
+
+/// Mods, resource packs e shaders ligados: o que veio do Modrinth vira link; o resto vai como arquivo extra.
+fn conteudo_para_exportar(base: &Path) -> Resultado<(Vec<ArquivoMrpack>, Extras)> {
+    let origens = conteudo::origens(base);
+    let mut arquivos = Vec::new();
+    let mut extras: Extras = Vec::new();
+    for pasta in PASTAS_CONTEUDO {
+        for (_, caminho, nome) in crate::arquivos::entradas_com_nome(&base.join(pasta)) {
+            if !vai_no_mrpack(&caminho, &nome) {
+                continue;
+            }
+            let rel = format!("{pasta}/{nome}");
+            match origens.get(&nome).and_then(|o| o.url.clone()) {
+                Some(url) if url_permitida(&url) => arquivos.push(arquivo_com_link(rel, &caminho, url)?),
+                _ => extras.push((rel, caminho)),
+            }
+        }
+    }
+    Ok((arquivos, extras))
+}
+
+/// Arquivo ligado e visível; o mod do Ligeirinho fica de fora.
+fn vai_no_mrpack(caminho: &Path, nome: &str) -> bool {
+    caminho.is_file() && !nome.ends_with(".disabled") && !nome.starts_with('.') && nome != "ligeirinho.jar"
+}
+
+fn arquivo_com_link(path: String, caminho: &Path, url: String) -> Resultado<ArquivoMrpack> {
+    let (sha1, sha512, tamanho) = hashes(caminho).map_err(|er| Erro::io(caminho, er))?;
+    Ok(ArquivoMrpack {
+        path,
+        hashes: BTreeMap::from([("sha1".into(), sha1), ("sha512".into(), sha512)]),
+        env: Some(BTreeMap::from([("client".into(), "required".into()), ("server".into(), "optional".into())])),
+        downloads: vec![url],
+        file_size: tamanho,
+    })
+}
+
+/// Junta os arquivos de `pasta` (recursivo) com o caminho relativo a `base`.
+fn juntar(base: &Path, pasta: &Path, extras: &mut Extras) {
+    let Ok(entradas) = std::fs::read_dir(pasta) else { return };
+    for e in entradas.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            juntar(base, &p, extras);
+        } else if let Ok(rel) = p.strip_prefix(base) {
+            extras.push((rel.to_string_lossy().replace('\\', "/"), p));
+        }
+    }
+}
+
+fn escrever_mrpack(destino: &Path, indice: &IndiceMrpack, extras: &Extras) -> std::io::Result<()> {
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(destino)?);
+    let op = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    zip.start_file(INDICE, op)?;
+    zip.write_all(&serde_json::to_vec_pretty(indice).map_err(std::io::Error::other)?)?;
+    for (rel, caminho) in extras {
+        zip.start_file(format!("overrides/{rel}"), op)?;
+        std::io::copy(&mut std::fs::File::open(caminho)?, &mut zip)?;
+    }
+    zip.finish()?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -349,15 +383,13 @@ mod testes {
     #[tokio::test]
     #[ignore]
     async fn exporta_e_importa_de_volta() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = Pastas::em(dir.path());
+        let (dir, p) = Pastas::temporarias();
         let http = crate::net::cliente();
         let inst = instancias::criar(&p, "Meu pack", "26.3", "fabric", None).unwrap();
         let alvo = conteudo::Alvo { pasta: p.instancia(&inst.id), loader: "fabric", versao: "26.3".into() };
         conteudo::instalar(&http, &alvo, conteudo::Tipo::Mod, "sodium").await.unwrap();
-        std::fs::write(p.instancia(&inst.id).join("mods/manual.jar"), b"manual").unwrap();
-        std::fs::create_dir_all(p.instancia(&inst.id).join("config")).unwrap();
-        std::fs::write(p.instancia(&inst.id).join("config/x.json"), b"{}").unwrap();
+        // Um mod posto à mão e uma config: vão dentro do .mrpack.
+        crate::arquivos::escrever(&alvo.pasta, &[("mods/manual.jar", b"manual"), ("config/x.json", b"{}")]);
 
         let arq = exportar(&http, &p, &inst.id, &dir.path().join("saida")).await.unwrap();
         assert!(arq.ends_with("Meu pack.mrpack"));

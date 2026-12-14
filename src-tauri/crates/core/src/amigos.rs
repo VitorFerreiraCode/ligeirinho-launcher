@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::contas::Contas;
 use crate::cosmeticos::Cosmeticos as Api;
+use crate::api::{api_acao, api_get};
 use crate::{Erro, Resultado};
+
+// Campos `Option` ausentes no JSON já viram `None` (o serde trata), sem `#[serde(default)]`.
 
 /// Modpack da instância na presença. `fonte`: modrinth, curseforge, ligeirinho ou local.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -14,7 +17,6 @@ use crate::{Erro, Resultado};
 pub struct PresencaModpack {
     pub fonte: String,
     pub id: String,
-    #[serde(default)]
     pub versao: Option<String>,
     pub nome: String,
 }
@@ -25,12 +27,9 @@ pub struct PresencaModpack {
 pub struct PresencaInstancia {
     pub nome: String,
     /// URL https ou `data:image/png;base64,` (máx. 64 KB).
-    #[serde(default)]
     pub icone: Option<String>,
-    #[serde(default)]
     pub modpack: Option<PresencaModpack>,
     pub minecraft: String,
-    #[serde(default)]
     pub loader: Option<String>,
 }
 
@@ -39,26 +38,19 @@ pub struct PresencaInstancia {
 #[serde(rename_all = "camelCase")]
 pub struct PresencaMundo {
     pub tipo: String,
-    #[serde(default)]
     pub endereco: Option<String>,
-    #[serde(default)]
     pub nome: Option<String>,
-    #[serde(default)]
     pub icone: Option<String>,
 }
 
+/// Todo campo ausente vale o padrão (offline, sem instância nem mundo).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Presenca {
-    #[serde(default)]
     pub online: bool,
-    #[serde(default)]
     pub jogando: bool,
-    #[serde(default)]
     pub instancia: Option<PresencaInstancia>,
-    #[serde(default)]
     pub mundo: Option<PresencaMundo>,
-    #[serde(default)]
     pub desde: Option<String>,
 }
 
@@ -70,7 +62,6 @@ pub struct Amigo {
     #[serde(default)]
     pub online: bool,
     /// Ausente em API antiga: o amigo conta como offline.
-    #[serde(default)]
     pub presenca: Option<Presenca>,
     pub status: Option<String>,
     pub instancia: Option<String>,
@@ -131,7 +122,7 @@ fn checar_uuid(u: &str) -> Resultado<()> {
 }
 
 pub async fn listar(api: &Api, contas: &Contas) -> Resultado<ListaAmigos> {
-    api.chamar(contas, Method::GET, "/v1/amigos", None).await
+    api_get(api, contas, "/v1/amigos").await
 }
 
 pub async fn pedir(api: &Api, contas: &Contas, nome: &str) -> Resultado<()> {
@@ -139,26 +130,30 @@ pub async fn pedir(api: &Api, contas: &Contas, nome: &str) -> Resultado<()> {
     if !nick_valido(nome) {
         return Err(Erro::Api("Digite o nick do Minecraft do seu amigo (3 a 16 letras, números ou _).".into()));
     }
-    api.chamar::<serde_json::Value>(contas, Method::POST, "/v1/amigos/pedidos", Some(serde_json::json!({ "nome": nome }))).await.map(|_| ())
+    api_acao(api, contas, Method::POST, "/v1/amigos/pedidos", Some(serde_json::json!({ "nome": nome }))).await
+}
+
+/// Aceita ou recusa o pedido de amizade de `uuid` (`acao`: "aceitar" ou "recusar").
+async fn responder_pedido(api: &Api, contas: &Contas, uuid: &str, acao: &str) -> Resultado<()> {
+    checar_uuid(uuid)?;
+    api_acao(api, contas, Method::POST, &format!("/v1/amigos/pedidos/{uuid}/{acao}"), None).await
 }
 
 pub async fn aceitar(api: &Api, contas: &Contas, uuid: &str) -> Resultado<()> {
-    checar_uuid(uuid)?;
-    api.chamar::<serde_json::Value>(contas, Method::POST, &format!("/v1/amigos/pedidos/{uuid}/aceitar"), None).await.map(|_| ())
+    responder_pedido(api, contas, uuid, "aceitar").await
 }
 
 pub async fn recusar(api: &Api, contas: &Contas, uuid: &str) -> Resultado<()> {
-    checar_uuid(uuid)?;
-    api.chamar::<serde_json::Value>(contas, Method::POST, &format!("/v1/amigos/pedidos/{uuid}/recusar"), None).await.map(|_| ())
+    responder_pedido(api, contas, uuid, "recusar").await
 }
 
 pub async fn remover(api: &Api, contas: &Contas, uuid: &str) -> Resultado<()> {
     checar_uuid(uuid)?;
-    api.chamar::<serde_json::Value>(contas, Method::DELETE, &format!("/v1/amigos/{uuid}"), None).await.map(|_| ())
+    api_acao(api, contas, Method::DELETE, &format!("/v1/amigos/{uuid}"), None).await
 }
 
 pub async fn convites(api: &Api, contas: &Contas) -> Resultado<ListaConvites> {
-    api.chamar(contas, Method::GET, "/v1/convites", None).await
+    api_get(api, contas, "/v1/convites").await
 }
 
 /// Convida o amigo `uuid` para `servidor` (host[:porta]); `instancia` é a pasta da instância de quem convida.
@@ -174,18 +169,18 @@ pub async fn responder_convite(api: &Api, contas: &Contas, id: &str, aceitar: bo
     if aceitar {
         api.chamar(contas, Method::POST, &format!("/v1/convites/{id}/aceitar"), None).await.map(Some)
     } else {
-        api.chamar::<serde_json::Value>(contas, Method::POST, &format!("/v1/convites/{id}/recusar"), None).await.map(|_| None)
+        api_acao(api, contas, Method::POST, &format!("/v1/convites/{id}/recusar"), None).await.map(|_| None)
     }
 }
 
 /// LGPD: tudo o que a nuvem guarda sobre a conta (jogador, amizades, pedidos, presença).
 pub async fn meus_dados(api: &Api, contas: &Contas) -> Resultado<serde_json::Value> {
-    api.chamar(contas, Method::GET, "/v1/eu/dados", None).await
+    api_get(api, contas, "/v1/eu/dados").await
 }
 
 /// LGPD: apaga a conta na nuvem, com amizades, pedidos e presença.
 pub async fn apagar_meus_dados(api: &Api, contas: &Contas) -> Resultado<()> {
-    api.chamar::<serde_json::Value>(contas, Method::DELETE, "/v1/eu", None).await.map(|_| ())
+    api_acao(api, contas, Method::DELETE, "/v1/eu", None).await
 }
 
 /// Ícone da presença: URL https ou data URL PNG de até 64 KB; senão, sem ícone.
@@ -202,7 +197,7 @@ pub async fn presenca(api: &Api, contas: &Contas, status: &str, instancia: Optio
     if instancia.is_none() {
         corpo["mundo"] = serde_json::Value::Null;
     }
-    api.chamar::<serde_json::Value>(contas, Method::PUT, "/v1/eu/presenca", Some(corpo)).await.map(|_| ())
+    api_acao(api, contas, Method::PUT, "/v1/eu/presenca", Some(corpo)).await
 }
 
 /// Instância local candidata a "Entrar na sessão".
@@ -256,7 +251,7 @@ pub fn so_host(endereco: &str) -> &str {
 }
 
 pub async fn sair(api: &Api, contas: &Contas) -> Resultado<()> {
-    api.chamar::<serde_json::Value>(contas, Method::DELETE, "/v1/eu/presenca", None).await.map(|_| ())
+    api_acao(api, contas, Method::DELETE, "/v1/eu/presenca", None).await
 }
 
 /// Ponte com o mod Ligeirinho (jogo aberto), pelo mesmo canal de arquivos do `estado.json` e do
@@ -292,6 +287,7 @@ pub mod jogo {
         pub em: i64,
     }
 
+    /// O que o mod lê: a lista, ou o `erro` para o jogador, e o aviso e o pedido para conectar.
     #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
     #[serde(rename_all = "camelCase")]
     pub struct ParaMod {
@@ -301,6 +297,7 @@ pub mod jogo {
         pub erro: Option<String>,
         pub amigos: Vec<Amigo>,
         pub convites: Vec<Convite>,
+        /// Uma mensagem por vez, e um servidor para entrar quando o jogador aceitou um convite.
         pub aviso: Option<Aviso>,
         pub conectar: Option<Conectar>,
     }
@@ -337,7 +334,7 @@ pub mod jogo {
                 .ok()
                 .and_then(|m| m.elapsed().ok())
                 .is_none_or(|d| d.as_millis() < VALIDADE_ACAO_MS);
-            let lida = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice::<Acao>(&b).ok());
+            let lida = crate::arquivos::ler_json::<Acao>(&p);
             let _ = std::fs::remove_file(&p);
             if let (true, Some(a)) = (recente, lida)
                 && acoes.len() < MAX_ACOES
@@ -390,9 +387,9 @@ mod testes {
     #[test]
     fn valida_nick_e_uuid() {
         assert!(nick_valido("Steve_PvP"));
-        assert!(!nick_valido("ab"));
-        assert!(!nick_valido("nome com espaço"));
-        assert!(!nick_valido("../../x"));
+        for ruim in ["ab", "nome com espaço", "../../x"] {
+            assert!(!nick_valido(ruim), "{ruim}");
+        }
         assert!(uuid_valido("0123456789abcdef0123456789abcdef"));
         assert!(!uuid_valido("../aceitar"));
     }

@@ -44,34 +44,25 @@ pub enum Tipo {
     Aura,
 }
 
+const TIPOS: [(&str, Tipo); 4] = [("capa", Tipo::Capa), ("asas", Tipo::Asas), ("cabeca", Tipo::Cabeca), ("aura", Tipo::Aura)];
+
 impl Tipo {
     pub fn chave(self) -> &'static str {
-        match self {
-            Tipo::Capa => "capa",
-            Tipo::Asas => "asas",
-            Tipo::Cabeca => "cabeca",
-            Tipo::Aura => "aura",
-        }
+        crate::texto::chave_de(&TIPOS, &self)
     }
 
     pub fn de_texto(texto: &str) -> Option<Self> {
-        match texto {
-            "capa" => Some(Tipo::Capa),
-            "asas" => Some(Tipo::Asas),
-            "cabeca" => Some(Tipo::Cabeca),
-            "aura" => Some(Tipo::Aura),
-            _ => None,
-        }
+        crate::texto::por_chave(&TIPOS, texto)
     }
 }
 
+/// Item do catálogo, com `modelo` e `textura` já resolvidos para URLs da API.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Item {
     pub id: String,
     pub tipo: Tipo,
     pub nome: String,
     pub modelo: String,
-    #[serde(default)]
     pub textura: Option<String>,
 }
 
@@ -95,19 +86,15 @@ struct ItemCru {
     tipo: String,
     nome: String,
     modelo: String,
-    #[serde(default)]
     textura: Option<String>,
 }
 
+/// Item equipado em cada slot; slot ausente no JSON vira `None`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Equipados {
-    #[serde(default)]
     pub capa: Option<String>,
-    #[serde(default)]
     pub asas: Option<String>,
-    #[serde(default)]
     pub cabeca: Option<String>,
-    #[serde(default)]
     pub aura: Option<String>,
 }
 
@@ -245,6 +232,21 @@ pub fn mensagem_erro(status: u16, corpo: &[u8]) -> String {
     }
 }
 
+/// Resposta 2xx passa; as outras viram erro com a mensagem do backend.
+fn checar_status(status: u16, corpo: &[u8]) -> Resultado<()> {
+    if (200..300).contains(&status) { Ok(()) } else { Err(Erro::Api(mensagem_erro(status, corpo))) }
+}
+
+/// Lê o JSON da resposta; `servidor` entra na mensagem de erro.
+fn ler_resposta<T: serde::de::DeserializeOwned>(corpo: &[u8], servidor: &str) -> Resultado<T> {
+    serde_json::from_slice(corpo).map_err(|e| Erro::Api(format!("Resposta inválida do {servidor} ({e}).")))
+}
+
+/// 401 de "sessão em outro computador": outro PC entrou com a mesma conta.
+fn em_outro_computador(status: u16, corpo: &[u8]) -> bool {
+    status == 401 && codigo_erro(corpo).as_deref() == Some("sessao_em_outro_computador")
+}
+
 fn token_serve(t: &TokenApi, uuid: &str, agora: DateTime<Utc>) -> bool {
     t.uuid == uuid && t.expira_em - agora > chrono::Duration::seconds(FOLGA_TOKEN)
 }
@@ -309,10 +311,15 @@ impl Cosmeticos {
 
     async fn json<T: serde::de::DeserializeOwned>(&self, pedido: reqwest::RequestBuilder) -> Resultado<T> {
         let (status, corpo) = self.enviar(pedido).await?;
-        if !(200..300).contains(&status) {
-            return Err(Erro::Api(mensagem_erro(status, &corpo)));
-        }
-        serde_json::from_slice(&corpo).map_err(|e| Erro::Api(format!("Resposta inválida do servidor de cosméticos ({e}).")))
+        checar_status(status, &corpo)?;
+        ler_resposta(&corpo, "servidor de cosméticos")
+    }
+
+    /// `GET` sem login; devolve o corpo de uma resposta 2xx.
+    async fn obter(&self, url: &str) -> Resultado<Vec<u8>> {
+        let (status, corpo) = self.enviar(self.http.get(url)).await?;
+        checar_status(status, &corpo)?;
+        Ok(corpo)
     }
 
     /// Baixa um arquivo de cosmético (`{API}/v1/arquivos/...`) pelo núcleo, sem CORS: PNG vira data URL,
@@ -324,10 +331,7 @@ impl Cosmeticos {
         let Some(url) = valida else {
             return Err(Erro::Validacao("Arquivo de cosmético fora do servidor de cosméticos.".into()));
         };
-        let (status, corpo) = self.enviar(self.http.get(&url)).await?;
-        if !(200..300).contains(&status) {
-            return Err(Erro::Api(mensagem_erro(status, &corpo)));
-        }
+        let corpo = self.obter(&url).await?;
         if corpo.len() > MAX {
             return Err(Erro::Api("Arquivo de cosmético grande demais.".into()));
         }
@@ -340,11 +344,7 @@ impl Cosmeticos {
 
     /// Catálogo público.
     pub async fn catalogo(&self) -> Resultado<Catalogo> {
-        let url = self.url("/v1/catalogo")?;
-        let (status, corpo) = self.enviar(self.http.get(&url)).await?;
-        if !(200..300).contains(&status) {
-            return Err(Erro::Api(mensagem_erro(status, &corpo)));
-        }
+        let corpo = self.obter(&self.url("/v1/catalogo")?).await?;
         ler_catalogo(&self.base, &corpo)
     }
 
@@ -378,28 +378,37 @@ impl Cosmeticos {
         let token = self.token_para(&quem, false).await?;
         let (status, corpo) = self.enviar(pedido(&token)).await?;
         // Outro computador entrou: não entra de novo sozinho (os dois ficariam se derrubando).
-        let outro = |status: u16, corpo: &[u8]| status == 401 && codigo_erro(corpo).as_deref() == Some("sessao_em_outro_computador");
-        if outro(status, &corpo) {
-            self.sessao.bloquear(Bloqueio::OutroComputador);
+        if em_outro_computador(status, &corpo) {
+            let erro = self.bloquear_outro();
             *self.token.lock().await = None;
-            return Err(Erro::Api(MSG_OUTRO_COMPUTADOR.into()));
+            return Err(erro);
         }
-        let (status, corpo) = if status == 401 {
-            let token = self.token_para(&quem, true).await?;
-            self.enviar(pedido(&token)).await?
-        } else {
-            (status, corpo)
-        };
-        if outro(status, &corpo) {
-            self.sessao.bloquear(Bloqueio::OutroComputador);
-            return Err(Erro::Api(MSG_OUTRO_COMPUTADOR.into()));
+        let (status, corpo) = self.de_novo_se_401(&quem, status, corpo, &pedido).await?;
+        if em_outro_computador(status, &corpo) {
+            return Err(self.bloquear_outro());
         }
-        if !(200..300).contains(&status) {
-            return Err(Erro::Api(mensagem_erro(status, &corpo)));
-        }
+        checar_status(status, &corpo)?;
         // 204 sem corpo vira `null` (serve para T = () ou Option).
         let corpo: &[u8] = if corpo.is_empty() { b"null" } else { &corpo };
-        serde_json::from_slice(corpo).map_err(|e| Erro::Api(format!("Resposta inválida do servidor do Ligeirinho ({e}).")))
+        ler_resposta(corpo, "servidor do Ligeirinho")
+    }
+
+    /// Marca o bloqueio de "em uso em outro computador" e devolve o erro para a tela.
+    fn bloquear_outro(&self) -> Erro {
+        self.sessao.bloquear(Bloqueio::OutroComputador);
+        Erro::Api(MSG_OUTRO_COMPUTADOR.into())
+    }
+
+    /// Num 401, entra de novo (token novo) e repete o pedido uma vez.
+    async fn de_novo_se_401<F>(&self, quem: &Quem, status: u16, corpo: Vec<u8>, pedido: &F) -> Resultado<(u16, Vec<u8>)>
+    where
+        F: Fn(&str) -> reqwest::RequestBuilder,
+    {
+        if status != 401 {
+            return Ok((status, corpo));
+        }
+        let token = self.token_para(quem, true).await?;
+        self.enviar(pedido(&token)).await
     }
 
     /// Pedido autenticado genérico (amigos, presença), com o mesmo login dos cosméticos.
@@ -509,10 +518,8 @@ impl Cosmeticos {
             let lista = serde_json::from_slice::<Limite>(&corpo).map(|l| l.dispositivos).unwrap_or_default();
             self.sessao.bloquear(Bloqueio::Limite { dispositivos: lista });
         }
-        if !(200..300).contains(&status) {
-            return Err(Erro::Api(mensagem_erro(status, &corpo)));
-        }
-        serde_json::from_slice(&corpo).map_err(|e| Erro::Api(format!("Resposta inválida do servidor do Ligeirinho ({e}).")))
+        checar_status(status, &corpo)?;
+        ler_resposta(&corpo, "servidor do Ligeirinho")
     }
 
     /// Esquece o token do backend (ao trocar ou remover conta).
@@ -643,19 +650,20 @@ mod testes {
         assert_eq!(parcial, Equipados::default());
     }
 
+    /// Mensagem do erro ao pedir o catálogo numa API em `base`.
+    async fn erro_do_catalogo(base: &str) -> String {
+        Cosmeticos::new(base, reqwest::Client::new()).catalogo().await.unwrap_err().to_string()
+    }
+
     #[tokio::test]
     async fn sem_endereco_explica() {
-        let c = Cosmeticos::new("", reqwest::Client::new());
-        let erro = c.catalogo().await.unwrap_err().to_string();
-        assert!(erro.contains("endereço do servidor"));
+        assert!(erro_do_catalogo("").await.contains("endereço do servidor"));
     }
 
     #[tokio::test]
     async fn backend_fora_do_ar_tem_mensagem_clara() {
         // Porta 9 (discard) quase nunca escuta: a conexão é recusada na hora.
-        let c = Cosmeticos::new("http://127.0.0.1:9", reqwest::Client::new());
-        let erro = c.catalogo().await.unwrap_err().to_string();
-        assert_eq!(erro, FORA_DO_AR);
+        assert_eq!(erro_do_catalogo("http://127.0.0.1:9").await, FORA_DO_AR);
     }
 
     /// Contra o backend local (`client/backend`, `pnpm dev` com DEV_LOGIN=1):
@@ -663,8 +671,8 @@ mod testes {
     #[tokio::test]
     #[ignore]
     async fn contra_backend_local() {
-        let dir = tempfile::tempdir().unwrap();
-        let contas = Contas::new(crate::paths::Pastas::em(dir.path()), reqwest::Client::new());
+        let (_dir, pastas) = crate::paths::Pastas::temporarias();
+        let contas = Contas::new(pastas, reqwest::Client::new());
         let c = Cosmeticos::new(API_URL, reqwest::Client::new());
         let catalogo = c.catalogo().await.unwrap();
         let capa = catalogo.itens.iter().find(|i| i.tipo == Tipo::Capa).expect("uma capa no catálogo");

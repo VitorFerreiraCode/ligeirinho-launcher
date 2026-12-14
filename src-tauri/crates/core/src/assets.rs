@@ -11,6 +11,23 @@ use crate::{Erro, Resultado};
 
 const URL_OBJETOS: &str = "https://resources.download.minecraft.net";
 
+fn hash_objeto_valido(hash: &str) -> bool {
+    hash.len() == 40 && hash.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn materializar_virtual(assets: &std::path::Path, indice_id: &str, idx: &Indice) -> Resultado<std::path::PathBuf> {
+    let destino = assets.join("virtual").join(indice_id);
+    for (nome, objeto) in &idx.objects {
+        if nome.split('/').any(|s| s.is_empty() || s == "..") {
+            continue;
+        }
+        let Some(alvo) = crate::arquivos::novo_destino(&destino, nome)? else { continue };
+        let origem = assets.join("objects").join(&objeto.hash[..2]).join(&objeto.hash);
+        std::fs::copy(&origem, &alvo).map_err(|e| Erro::io(&alvo, e))?;
+    }
+    Ok(destino)
+}
+
 #[derive(Debug, Deserialize)]
 struct Indice {
     objects: HashMap<String, Objeto>,
@@ -37,13 +54,12 @@ pub async fn instalar(http: &reqwest::Client, pastas: &Pastas, indice: &AssetInd
         None,
     )
     .await?;
-    let bytes = std::fs::read(&caminho_indice).map_err(|e| Erro::io(&caminho_indice, e))?;
-    let idx: Indice = serde_json::from_slice(&bytes).map_err(|fonte| Erro::Json { url: indice.url.clone(), fonte })?;
+    let idx: Indice = crate::arquivos::ler_json_baixado(&caminho_indice, &indice.url)?;
 
     let tarefas = idx
         .objects
         .values()
-        .filter(|o| o.hash.len() == 40 && o.hash.chars().all(|c| c.is_ascii_hexdigit()))
+        .filter(|o| hash_objeto_valido(&o.hash))
         .map(|o| {
             let pre = &o.hash[..2];
             Tarefa {
@@ -59,22 +75,7 @@ pub async fn instalar(http: &reqwest::Client, pastas: &Pastas, indice: &AssetInd
     if !(idx.virtual_ || idx.map_to_resources) {
         return Ok(None);
     }
-    let destino = assets.join("virtual").join(&indice.id);
-    for (nome, o) in &idx.objects {
-        if nome.split('/').any(|s| s.is_empty() || s == "..") {
-            continue;
-        }
-        let alvo = destino.join(nome);
-        if alvo.exists() {
-            continue;
-        }
-        if let Some(p) = alvo.parent() {
-            std::fs::create_dir_all(p).map_err(|e| Erro::io(p, e))?;
-        }
-        let origem = assets.join("objects").join(&o.hash[..2]).join(&o.hash);
-        std::fs::copy(&origem, &alvo).map_err(|e| Erro::io(&alvo, e))?;
-    }
-    Ok(Some(destino))
+    materializar_virtual(&assets, &indice.id, &idx).map(Some)
 }
 
 /// Confere o SHA-1 de todos os objetos do índice e apaga os estragados, para o próximo
@@ -89,7 +90,7 @@ pub fn conferir(pastas: &Pastas, indice_id: &str) -> Resultado<usize> {
         return Ok(1);
     };
     let mut ruins = 0;
-    for o in idx.objects.values().filter(|o| o.hash.len() == 40 && o.hash.chars().all(|c| c.is_ascii_hexdigit())) {
+    for o in idx.objects.values().filter(|o| hash_objeto_valido(&o.hash)) {
         let arq = assets.join("objects").join(&o.hash[..2]).join(&o.hash);
         if !arq.is_file() {
             continue;

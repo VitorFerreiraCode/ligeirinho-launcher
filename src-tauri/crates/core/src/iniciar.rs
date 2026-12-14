@@ -78,7 +78,7 @@ fn lote(f: &AoAvancar, etapa: fn(ProgressoLote) -> Etapa) -> AoProgredir {
 /// Lê o JSON da versão, juntando com a versão base quando há `inheritsFrom` (loaders, M3).
 pub async fn carregar_versao(http: &reqwest::Client, pastas: &Pastas, id: &str) -> Resultado<VersionInfo> {
     let local = pastas.versao_json(id);
-    let filho: Option<VersionInfo> = std::fs::read(&local).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let filho: Option<VersionInfo> = crate::arquivos::ler_json(&local);
     let versao = match filho {
         Some(v) if v.inherits_from.is_none() => v,
         Some(v) => {
@@ -95,10 +95,20 @@ pub async fn carregar_versao(http: &reqwest::Client, pastas: &Pastas, id: &str) 
     Ok(versao)
 }
 
+/// Avisa a etapa "versão" e carrega o JSON dela (início do preparo e do reparo).
+async fn abrir_versao(http: &reqwest::Client, pastas: &Pastas, id: &str, ao_avancar: &AoAvancar) -> Resultado<VersionInfo> {
+    ao_avancar(Etapa::Versao);
+    carregar_versao(http, pastas, id).await
+}
+
+/// Componente do Java da Mojang que a versão usa (`jre-legacy` é o Java 8).
+fn componente_de(versao: &VersionInfo) -> &str {
+    versao.java_version.as_ref().map(|j| j.component.as_str()).unwrap_or(java::COMPONENTE_LEGADO)
+}
+
 /// Baixa jar, bibliotecas, natives, assets, configuração de log e Java.
 pub async fn preparar(http: &reqwest::Client, pastas: &Pastas, id: &str, ao_avancar: AoAvancar) -> Resultado<Preparada> {
-    ao_avancar(Etapa::Versao);
-    let versao = carregar_versao(http, pastas, id).await?;
+    let versao = abrir_versao(http, pastas, id, &ao_avancar).await?;
     let recursos = Features { custom_resolution: true, ..Features::default() };
 
     // Bibliotecas e o jar do jogo
@@ -137,8 +147,7 @@ pub async fn preparar(http: &reqwest::Client, pastas: &Pastas, id: &str, ao_avan
     };
 
     // Java
-    let componente = versao.java_version.as_ref().map(|j| j.component.as_str()).unwrap_or(java::COMPONENTE_LEGADO);
-    let java = java::garantir(http, pastas, componente, Some(lote(&ao_avancar, Etapa::Java))).await?;
+    let java = java::garantir(http, pastas, componente_de(&versao), Some(lote(&ao_avancar, Etapa::Java))).await?;
 
     let mut classpath: Vec<PathBuf> = libs.iter().filter(|l| l.on_classpath).map(|l| pasta_libs.join(&l.path)).collect();
     classpath.push(jar);
@@ -159,8 +168,7 @@ pub struct Reparo {
 /// natives refeitos, assets e Java conferidos por SHA-1 (o preparo normal só olha o tamanho),
 /// bibliotecas e jar já são conferidos a cada início.
 pub async fn reparar(http: &reqwest::Client, pastas: &Pastas, id: &str, ao_avancar: AoAvancar) -> Resultado<Reparo> {
-    ao_avancar(Etapa::Versao);
-    let versao = carregar_versao(http, pastas, id).await?;
+    let versao = abrir_versao(http, pastas, id, &ao_avancar).await?;
     let mut r = Reparo::default();
     let natives = pastas.natives(id);
     if natives.exists() {
@@ -170,8 +178,7 @@ pub async fn reparar(http: &reqwest::Client, pastas: &Pastas, id: &str, ao_avanc
         let (p, i) = (pastas.clone(), idx.id.clone());
         r.assets_ruins = tokio::task::spawn_blocking(move || crate::assets::conferir(&p, &i)).await.map_err(|e| Erro::Validacao(e.to_string()))??;
     }
-    let componente = versao.java_version.as_ref().map(|j| j.component.as_str()).unwrap_or(java::COMPONENTE_LEGADO);
-    java::forcar_conferencia(pastas, componente);
+    java::forcar_conferencia(pastas, componente_de(&versao));
     // Conta o que o preparo baixou de verdade (o total de cada lote é só o que faltava).
     let baixados = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let conta = baixados.clone();
@@ -197,39 +204,33 @@ pub async fn reparar(http: &reqwest::Client, pastas: &Pastas, id: &str, ao_avanc
 impl Preparada {
     /// Componente do Java da Mojang que esta versão usa (`jre-legacy` é o Java 8).
     pub fn componente_java(&self) -> &str {
-        self.versao.java_version.as_ref().map(|j| j.component.as_str()).unwrap_or(java::COMPONENTE_LEGADO)
+        componente_de(&self.versao)
     }
 }
 
 /// Para perfis de loader, o jar é o da versão vanilla de origem.
 fn jar_base(pastas: &Pastas, id: &str) -> String {
-    let json = pastas.versao_json(id);
-    std::fs::read(&json)
-        .ok()
-        .and_then(|b| serde_json::from_slice::<VersionInfo>(&b).ok())
+    crate::arquivos::ler_json::<VersionInfo>(&pastas.versao_json(id))
         .and_then(|v| v.inherits_from)
         .unwrap_or_else(|| id.to_string())
 }
 
+/// Entrada do jar de natives que não vai para a pasta (pasta, `META-INF/` ou excluída pela versão).
+fn native_ignorado(nome: &Path, eh_pasta: bool, excluir: &[String]) -> bool {
+    let nome = nome.to_string_lossy().replace('\\', "/");
+    eh_pasta || excluir.iter().any(|x| nome.starts_with(x.as_str())) || nome.starts_with("META-INF/")
+}
+
 fn extrair_natives(jar: &Path, destino: &Path, excluir: &[String]) -> Resultado<()> {
-    let arquivo = std::fs::File::open(jar).map_err(|e| Erro::io(jar, e))?;
-    let mut zip = zip::ZipArchive::new(arquivo).map_err(|e| Erro::Validacao(format!("{}: {e}", jar.display())))?;
+    let mut zip = crate::arquivos::abrir_zip(jar, |e| format!("{}: {e}", jar.display()))?;
     for i in 0..zip.len() {
         let mut entrada = zip.by_index(i).map_err(|e| Erro::Validacao(e.to_string()))?;
         let Some(nome) = entrada.enclosed_name() else { continue };
-        let nome_str = nome.to_string_lossy().replace('\\', "/");
-        if entrada.is_dir() || excluir.iter().any(|x| nome_str.starts_with(x.as_str())) || nome_str.starts_with("META-INF/") {
+        if native_ignorado(&nome, entrada.is_dir(), excluir) {
             continue;
         }
-        let alvo = destino.join(&nome);
-        if alvo.exists() {
-            continue;
-        }
-        if let Some(p) = alvo.parent() {
-            std::fs::create_dir_all(p).map_err(|e| Erro::io(p, e))?;
-        }
-        let mut saida = std::fs::File::create(&alvo).map_err(|e| Erro::io(&alvo, e))?;
-        std::io::copy(&mut entrada, &mut saida).map_err(|e| Erro::io(&alvo, e))?;
+        let Some(alvo) = crate::arquivos::novo_destino(destino, &nome)? else { continue };
+        crate::arquivos::copiar_para_arquivo(&mut entrada, &alvo)?;
     }
     Ok(())
 }
@@ -272,10 +273,73 @@ fn expandir(args: &[Argument], recursos: &Features, vars: &HashMap<&str, String>
 /// Monta os argumentos do Java (sem o executável).
 pub fn argumentos(p: &Preparada, pastas: &Pastas, sessao: &Sessao, op: &Opcoes) -> Vec<String> {
     let v = &p.versao;
+    let vars = variaveis(p, pastas, sessao, op);
+    // 1.20+: Quick Play (o próprio JSON da versão traz o argumento). Antes disso, --server/--port.
+    let quick_play = tem_quick_play(v);
+    let recursos = Features { custom_resolution: op.largura.is_some(), quick_play_multiplayer: op.servidor.is_some() && quick_play, ..Features::default() };
+    let mut args = argumentos_jvm(p, op, &recursos, &vars);
+    args.push(v.main_class.clone().unwrap_or_else(|| "net.minecraft.client.main.Main".into()));
+    argumentos_jogo(v, op, &recursos, &vars, &mut args);
+    if op.tela_cheia {
+        args.push("--fullscreen".into());
+    }
+    if let Some(s) = op.servidor.as_deref().filter(|_| !quick_play)
+        && let Ok((host, porta)) = crate::servidores::validar_endereco(s)
+    {
+        args.extend(["--server".into(), host, "--port".into(), porta.unwrap_or(25565).to_string()]);
+    }
+    args
+}
+
+/// O JSON da versão traz o argumento `--quickPlayMultiplayer` (1.20+).
+fn tem_quick_play(v: &VersionInfo) -> bool {
+    v.arguments.as_ref().is_some_and(|a| a.game.iter().any(|x| matches!(x, Argument::Conditional { value, .. } if value.iter().any(|s| s == "--quickPlayMultiplayer"))))
+}
+
+/// Memória, extras do jogador, argumentos da JVM da versão (ou os de sempre, nas antigas) e log.
+fn argumentos_jvm(p: &Preparada, op: &Opcoes, recursos: &Features, vars: &HashMap<&str, String>) -> Vec<String> {
+    let v = &p.versao;
+    let mut args = vec![format!("-Xmx{}M", op.memoria_mb), "-Xms512M".to_string()];
+    args.extend(op.jvm_extra.iter().cloned());
+    match v.arguments.as_ref().filter(|a| !a.jvm.is_empty()) {
+        Some(a) => expandir(&a.jvm, recursos, vars, &mut args),
+        None => {
+            // Versões antigas (como a 1.8.9) não trazem argumentos de JVM.
+            if cfg!(target_os = "macos") {
+                args.push("-XstartOnFirstThread".into());
+            }
+            for s in ["-Djava.library.path=${natives_directory}", "-Dminecraft.launcher.brand=${launcher_name}", "-Dminecraft.launcher.version=${launcher_version}", "-cp", "${classpath}"] {
+                args.push(substituir(s, vars));
+            }
+        }
+    }
+    if let (Some(cfg), Some(caminho)) = (v.logging.as_ref().and_then(|l| l.client.as_ref()), &p.log_config) {
+        args.push(cfg.argument.replace("${path}", &caminho.display().to_string()));
+    }
+    args
+}
+
+/// Argumentos do jogo: os novos (`arguments.game`) ou os antigos (`minecraftArguments`) com o tamanho da janela.
+fn argumentos_jogo(v: &VersionInfo, op: &Opcoes, recursos: &Features, vars: &HashMap<&str, String>, args: &mut Vec<String>) {
+    match (&v.arguments, &v.minecraft_arguments) {
+        (Some(a), _) if !a.game.is_empty() => expandir(&a.game, recursos, vars, args),
+        (_, Some(antigos)) => {
+            args.extend(antigos.split_whitespace().map(|s| substituir(s, vars)));
+            if let (Some(l), Some(a)) = (op.largura, op.altura) {
+                args.extend(["--width".into(), l.to_string(), "--height".into(), a.to_string()]);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Valores das `${variáveis}` dos argumentos da versão.
+fn variaveis(p: &Preparada, pastas: &Pastas, sessao: &Sessao, op: &Opcoes) -> HashMap<&'static str, String> {
+    let v = &p.versao;
     let classpath = p.classpath.iter().map(|c| c.display().to_string()).collect::<Vec<_>>().join(SEPARADOR_CLASSPATH);
     let indice = v.asset_index.as_ref().map(|a| a.id.clone()).or_else(|| v.assets.clone()).unwrap_or_else(|| "legacy".into());
     let assets_raiz = pastas.assets().display().to_string();
-    let mut vars: HashMap<&str, String> = HashMap::new();
+    let mut vars: HashMap<&'static str, String> = HashMap::new();
     vars.insert("auth_player_name", sessao.nome.clone());
     vars.insert("version_name", v.id.clone());
     vars.insert("game_directory", op.pasta_jogo.display().to_string());
@@ -298,50 +362,10 @@ pub fn argumentos(p: &Preparada, pastas: &Pastas, sessao: &Sessao, op: &Opcoes) 
     vars.insert("library_directory", pastas.libraries().display().to_string());
     vars.insert("resolution_width", op.largura.unwrap_or(1280).to_string());
     vars.insert("resolution_height", op.altura.unwrap_or(720).to_string());
-    // 1.20+: Quick Play (o próprio JSON da versão traz o argumento). Antes disso, --server/--port.
-    let tem_quick_play = v.arguments.as_ref().is_some_and(|a| a.game.iter().any(|x| matches!(x, Argument::Conditional { value, .. } if value.iter().any(|s| s == "--quickPlayMultiplayer"))));
     if let Some(s) = &op.servidor {
         vars.insert("quickPlayMultiplayer", s.clone());
     }
-    let recursos = Features { custom_resolution: op.largura.is_some(), quick_play_multiplayer: op.servidor.is_some() && tem_quick_play, ..Features::default() };
-
-    let mut args = vec![format!("-Xmx{}M", op.memoria_mb), "-Xms512M".to_string()];
-    args.extend(op.jvm_extra.iter().cloned());
-    match v.arguments.as_ref().filter(|a| !a.jvm.is_empty()) {
-        Some(a) => expandir(&a.jvm, &recursos, &vars, &mut args),
-        None => {
-            // Versões antigas (como a 1.8.9) não trazem argumentos de JVM.
-            if cfg!(target_os = "macos") {
-                args.push("-XstartOnFirstThread".into());
-            }
-            for s in ["-Djava.library.path=${natives_directory}", "-Dminecraft.launcher.brand=${launcher_name}", "-Dminecraft.launcher.version=${launcher_version}", "-cp", "${classpath}"] {
-                args.push(substituir(s, &vars));
-            }
-        }
-    }
-    if let (Some(cfg), Some(caminho)) = (v.logging.as_ref().and_then(|l| l.client.as_ref()), &p.log_config) {
-        args.push(cfg.argument.replace("${path}", &caminho.display().to_string()));
-    }
-    args.push(v.main_class.clone().unwrap_or_else(|| "net.minecraft.client.main.Main".into()));
-    match (&v.arguments, &v.minecraft_arguments) {
-        (Some(a), _) if !a.game.is_empty() => expandir(&a.game, &recursos, &vars, &mut args),
-        (_, Some(antigos)) => {
-            args.extend(antigos.split_whitespace().map(|s| substituir(s, &vars)));
-            if let (Some(l), Some(a)) = (op.largura, op.altura) {
-                args.extend(["--width".into(), l.to_string(), "--height".into(), a.to_string()]);
-            }
-        }
-        _ => {}
-    }
-    if op.tela_cheia {
-        args.push("--fullscreen".into());
-    }
-    if let Some(s) = op.servidor.as_deref().filter(|_| !tem_quick_play)
-        && let Ok((host, porta)) = crate::servidores::validar_endereco(s)
-    {
-        args.extend(["--server".into(), host, "--port".into(), porta.unwrap_or(25565).to_string()]);
-    }
-    args
+    vars
 }
 
 /// Inicia o jogo. Cada linha do log chega em `ao_logar`; o processo segue independente do launcher.

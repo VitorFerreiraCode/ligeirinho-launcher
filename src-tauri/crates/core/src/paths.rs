@@ -34,14 +34,25 @@ pub struct Pastas {
 }
 
 impl Pastas {
+    fn pasta(&self, nome: &str) -> PathBuf {
+        self.raiz.join(nome)
+    }
+
     pub fn padrao() -> Resultado<Self> {
         Ok(Self { raiz: pasta_dados()? })
     }
     pub fn em(raiz: impl Into<PathBuf>) -> Self {
         Self { raiz: raiz.into() }
     }
+    /// Pastas do launcher num diretório temporário (some quando o `TempDir` sai de escopo).
+    #[cfg(test)]
+    pub(crate) fn temporarias() -> (tempfile::TempDir, Self) {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Self::em(dir.path());
+        (dir, p)
+    }
     pub fn versao(&self, id: &str) -> PathBuf {
-        self.raiz.join("versions").join(id)
+        self.pasta("versions").join(id)
     }
     pub fn versao_json(&self, id: &str) -> PathBuf {
         self.versao(id).join(format!("{id}.json"))
@@ -50,19 +61,19 @@ impl Pastas {
         self.versao(id).join(format!("{id}.jar"))
     }
     pub fn libraries(&self) -> PathBuf {
-        self.raiz.join("libraries")
+        self.pasta("libraries")
     }
     pub fn assets(&self) -> PathBuf {
-        self.raiz.join("assets")
+        self.pasta("assets")
     }
     pub fn runtimes(&self) -> PathBuf {
-        self.raiz.join("runtimes")
+        self.pasta("runtimes")
     }
     pub fn natives(&self, id: &str) -> PathBuf {
-        self.raiz.join("natives").join(id)
+        self.pasta("natives").join(id)
     }
     pub fn instancia(&self, id: &str) -> PathBuf {
-        self.raiz.join("instancias").join(id)
+        self.pasta("instancias").join(id)
     }
     /// Contas Microsoft; os tokens ficam cifrados (veja `contas::cofre`).
     pub fn contas(&self) -> PathBuf {

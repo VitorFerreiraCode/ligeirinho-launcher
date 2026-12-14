@@ -6,7 +6,6 @@
 //! nome e ícone, saber o que já está instalado e atualizar trocando o arquivo antigo.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -77,22 +76,34 @@ fn ids_ligados(alvo: &Alvo) -> HashSet<String> {
     ids
 }
 
-/// `id` do `fabric.mod.json` ou `modid` do `mcmod.info`.
-fn id_do_jar(caminho: &Path) -> Option<String> {
-    let arquivo = std::fs::File::open(caminho).ok()?;
-    let mut zip = zip::ZipArchive::new(arquivo).ok()?;
-    let mut ler = |nome: &str| -> Option<serde_json::Value> {
-        let mut entrada = zip.by_name(nome).ok()?;
-        let mut texto = String::new();
-        entrada.read_to_string(&mut texto).ok()?;
-        serde_json::from_str(&texto).ok()
-    };
+/// Descrição do mod dentro do jar: o `fabric.mod.json` ou o primeiro mod do `mcmod.info`.
+enum Manifesto {
+    Fabric(serde_json::Value),
+    McMod(serde_json::Value),
+}
+
+fn manifesto_do_jar(caminho: &Path) -> Option<Manifesto> {
+    let mut zip = crate::arquivos::abrir_zip(caminho, |e| e.to_string()).ok()?;
+    let mut ler = |nome: &str| -> Option<serde_json::Value> { crate::arquivos::json_no_zip(&mut zip, nome, caminho, "").ok() };
     if let Some(v) = ler("fabric.mod.json") {
-        return v.get("id").and_then(|x| x.as_str()).map(str::to_string);
+        return Some(Manifesto::Fabric(v));
     }
+    // mcmod.info: uma lista de mods, ou { "modList": [...] } no formato 2.
     let v = ler("mcmod.info")?;
     let primeiro = v.as_array().and_then(|l| l.first().cloned()).or_else(|| v.get("modList").and_then(|l| l.as_array()).and_then(|l| l.first().cloned()))?;
-    primeiro.get("modid").and_then(|x| x.as_str()).map(str::to_string)
+    Some(Manifesto::McMod(primeiro))
+}
+
+fn texto_json(v: &serde_json::Value, chave: &str) -> Option<String> {
+    v.get(chave).and_then(|x| x.as_str()).map(str::to_string)
+}
+
+/// `id` do `fabric.mod.json` ou `modid` do `mcmod.info`.
+fn id_do_jar(caminho: &Path) -> Option<String> {
+    match manifesto_do_jar(caminho)? {
+        Manifesto::Fabric(v) => texto_json(&v, "id"),
+        Manifesto::McMod(primeiro) => texto_json(&primeiro, "modid"),
+    }
 }
 
 /// Memória do jogo: ¼ da RAM (2 a 4 GB) e mais para modpacks grandes (cerca de 40 MB por mod, até
@@ -142,7 +153,8 @@ pub const JVM_BOOST: [&str; 9] = [
 /// outra janela (ex.: Discord), e baixa bibliotecas da internet para ler a bateria. No Boost:
 /// fora de foco 30 FPS com o som normal; minimizado 0 FPS com o som normal (para ouvir a fila do
 /// servidor); sem baixar nada.
-const DYNAMIC_FPS: &str = r#"{
+fn dynamic_fps() -> String {
+    const INICIO: &str = r#"{
     "enabled": true,
     "uncap_menu_frame_rate": false,
     "ignore_initial_click": "disabled",
@@ -153,16 +165,24 @@ const DYNAMIC_FPS: &str = r#"{
     },
     "volume_transition_speed": { "up": 1.0, "down": 0.5 },
     "states": {
-        "hovered": { "frame_rate_target": 60, "enable_vsync": "false", "volume_multipliers": {}, "graphics_state": "default", "show_toasts": true, "run_garbage_collector": false },
-        "unfocused": { "frame_rate_target": 30, "enable_vsync": "false", "volume_multipliers": {}, "graphics_state": "default", "show_toasts": false, "run_garbage_collector": false },
-        "invisible": { "frame_rate_target": 0, "enable_vsync": "false", "volume_multipliers": {}, "graphics_state": "default", "show_toasts": false, "run_garbage_collector": false },
-        "unplugged": { "frame_rate_target": -1, "enable_vsync": "true", "volume_multipliers": {}, "graphics_state": "default", "show_toasts": true, "run_garbage_collector": false },
-        "abandoned": { "frame_rate_target": 10, "enable_vsync": "false", "volume_multipliers": {}, "graphics_state": "default", "show_toasts": false, "run_garbage_collector": false }
+"#;
+    const FIM: &str = r#"
     },
     "download_natives": false,
     "mock_battery_data": false
 }
 "#;
+    // (estado, FPS, vsync, avisos na tela)
+    let estados: [(&str, i32, bool, bool); 5] =
+        [("hovered", 60, false, true), ("unfocused", 30, false, false), ("invisible", 0, false, false), ("unplugged", -1, true, true), ("abandoned", 10, false, false)];
+    let linhas: Vec<String> = estados
+        .iter()
+        .map(|(nome, fps, vsync, avisos)| {
+            format!(r#"        "{nome}": {{ "frame_rate_target": {fps}, "enable_vsync": "{vsync}", "volume_multipliers": {{}}, "graphics_state": "default", "show_toasts": {avisos}, "run_garbage_collector": false }}"#)
+        })
+        .collect();
+    format!("{INICIO}{}{FIM}", linhas.join(",\n"))
+}
 
 /// Uma só operação de escrita por vez (o índice é um arquivo só por instância).
 static TRAVA: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -177,12 +197,7 @@ pub enum Tipo {
 
 impl Tipo {
     pub fn de_texto(s: &str) -> Option<Self> {
-        match s {
-            "mod" => Some(Self::Mod),
-            "resourcepack" => Some(Self::Resourcepack),
-            "shader" => Some(Self::Shader),
-            _ => None,
-        }
+        crate::texto::por_chave(&[("mod", Self::Mod), ("resourcepack", Self::Resourcepack), ("shader", Self::Shader)], s)
     }
     pub fn pasta(self) -> &'static str {
         match self {
@@ -239,9 +254,9 @@ impl Alvo {
     }
 }
 
-/// De onde veio um arquivo instalado pelo Modrinth.
+/// De onde veio um arquivo instalado pelo Modrinth. Os campos são uma palavra só: o nome no JSON é
+/// o mesmo do Rust (camelCase não mudaria nada).
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct Origem {
     pub projeto: String,
     pub slug: String,
@@ -260,7 +275,7 @@ struct Indice {
 }
 
 fn ler_indice(pasta: &Path) -> Indice {
-    std::fs::read(pasta.join(INDICE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    crate::arquivos::ler_json_ou_padrao(&pasta.join(INDICE))
 }
 
 /// O que veio do Modrinth nesta instância (arquivo → origem), para exportar .mrpack.
@@ -269,12 +284,8 @@ pub fn origens(pasta_instancia: &Path) -> BTreeMap<String, Origem> {
 }
 
 fn salvar_indice(pasta: &Path, indice: &Indice) -> Resultado<()> {
-    std::fs::create_dir_all(pasta).map_err(|e| Erro::io(pasta, e))?;
-    let destino = pasta.join(INDICE);
-    let tmp = pasta.join(format!("{INDICE}.tmp"));
     let json = serde_json::to_vec_pretty(indice).map_err(|e| Erro::Validacao(e.to_string()))?;
-    std::fs::write(&tmp, json).map_err(|e| Erro::io(&tmp, e))?;
-    std::fs::rename(&tmp, &destino).map_err(|e| Erro::io(&destino, e))
+    crate::arquivos::gravar_na_pasta(pasta, INDICE, json)
 }
 
 /// O nome vem do webview: só um nome de arquivo, nunca um caminho.
@@ -310,23 +321,13 @@ pub struct Instalado {
 
 /// Nome e versão de dentro do jar (`fabric.mod.json` ou `mcmod.info`), para arquivos que não vieram do Modrinth.
 fn metadados_jar(caminho: &Path) -> Option<(String, Option<String>)> {
-    let arquivo = std::fs::File::open(caminho).ok()?;
-    let mut zip = zip::ZipArchive::new(arquivo).ok()?;
-    let mut ler = |nome: &str| -> Option<serde_json::Value> {
-        let mut entrada = zip.by_name(nome).ok()?;
-        let mut texto = String::new();
-        entrada.read_to_string(&mut texto).ok()?;
-        serde_json::from_str(&texto).ok()
-    };
-    let texto = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
-    if let Some(v) = ler("fabric.mod.json") {
-        return Some((texto(&v, "name").or_else(|| texto(&v, "id"))?, texto(&v, "version")));
+    match manifesto_do_jar(caminho)? {
+        Manifesto::Fabric(v) => Some((texto_json(&v, "name").or_else(|| texto_json(&v, "id"))?, texto_json(&v, "version"))),
+        Manifesto::McMod(primeiro) => {
+            let versao = texto_json(&primeiro, "version").filter(|s| !s.contains("${"));
+            Some((texto_json(&primeiro, "name")?, versao))
+        }
     }
-    // mcmod.info: uma lista de mods, ou { "modList": [...] } no formato 2.
-    let v = ler("mcmod.info")?;
-    let primeiro = v.as_array().and_then(|l| l.first().cloned()).or_else(|| v.get("modList").and_then(|l| l.as_array()).and_then(|l| l.first().cloned()))?;
-    let versao = texto(&primeiro, "version").filter(|s| !s.contains("${"));
-    Some((texto(&primeiro, "name")?, versao))
 }
 
 /// "sodium-fabric-0.6.0.jar" → "sodium-fabric-0.6.0".
@@ -335,35 +336,36 @@ fn nome_do_arquivo(nome: &str) -> String {
     base.rsplit_once('.').map_or(base, |(n, _)| n).to_string()
 }
 
+/// Entra na lista: arquivo com a extensão do tipo (resource packs e shaders também podem ser pastas).
+fn entra_na_lista(tipo: Tipo, arquivo: &str, meta: &std::fs::Metadata) -> bool {
+    let pasta_de_pacote = meta.is_dir() && tipo != Tipo::Mod;
+    !arquivo.starts_with('.') && (pasta_de_pacote || (meta.is_file() && extensao_aceita(tipo, arquivo)))
+}
+
+/// Nome e versão para mostrar: o Ligeirinho, o que o Modrinth disse, o de dentro do jar ou o do arquivo.
+fn nome_e_versao(tipo: Tipo, protegido: bool, origem: Option<&Origem>, caminho: &Path, arquivo: &str) -> (String, Option<String>) {
+    if protegido {
+        return ("Ligeirinho".to_string(), None);
+    }
+    if let Some(o) = origem {
+        return (o.titulo.clone(), Some(o.versao.clone()));
+    }
+    let do_jar = if tipo == Tipo::Mod { metadados_jar(caminho) } else { None };
+    do_jar.unwrap_or_else(|| (nome_do_arquivo(arquivo), None))
+}
+
 pub fn listar(alvo: &Alvo, tipo: Tipo) -> Resultado<Vec<Instalado>> {
-    let pasta = alvo.pasta_tipo(tipo);
     let indice = ler_indice(&alvo.pasta);
-    let Ok(entradas) = std::fs::read_dir(&pasta) else { return Ok(Vec::new()) };
     let mut lista = Vec::new();
-    for entrada in entradas.flatten() {
-        let caminho = entrada.path();
-        let Some(arquivo) = caminho.file_name().and_then(|n| n.to_str()).map(str::to_string) else { continue };
-        let meta = match entrada.metadata() {
-            Ok(m) => m,
-            Err(_) => continue,
-        };
-        // Resource packs e shaders também podem ser pastas.
-        let pasta_de_pacote = meta.is_dir() && tipo != Tipo::Mod;
-        if arquivo.starts_with('.') || !(pasta_de_pacote || (meta.is_file() && extensao_aceita(tipo, &arquivo))) {
+    for (entrada, caminho, arquivo) in crate::arquivos::entradas_com_nome(&alvo.pasta_tipo(tipo)) {
+        let Ok(meta) = entrada.metadata() else { continue };
+        if !entra_na_lista(tipo, &arquivo, &meta) {
             continue;
         }
         let ativo = !arquivo.ends_with(DESATIVADO);
         let protegido = tipo == Tipo::Mod && arquivo == MOD_LIGEIRINHO;
         let origem = indice.arquivos.get(sem_desativado(&arquivo)).cloned();
-        let (nome, versao) = if protegido {
-            ("Ligeirinho".to_string(), None)
-        } else if let Some(o) = &origem {
-            (o.titulo.clone(), Some(o.versao.clone()))
-        } else if tipo == Tipo::Mod {
-            metadados_jar(&caminho).unwrap_or_else(|| (nome_do_arquivo(&arquivo), None))
-        } else {
-            (nome_do_arquivo(&arquivo), None)
-        };
+        let (nome, versao) = nome_e_versao(tipo, protegido, origem.as_ref(), &caminho, &arquivo);
         lista.push(Instalado { arquivo, nome, versao, ativo, tamanho: meta.len(), protegido, origem });
     }
     // Ligeirinho primeiro, depois por nome.
@@ -492,7 +494,15 @@ pub async fn buscar(http: &reqwest::Client, alvo: &Alvo, tipo: Tipo, termo: &str
         Tipo::Shader => facetas.push(vec!["categories:iris".into()]),
         Tipo::Resourcepack => {}
     }
-    pesquisar(http, &facetas, termo, ordem, offset, quantidade).await
+    pesquisar(&Consulta { http, facetas: &facetas, termo, ordem }, offset, quantidade).await
+}
+
+/// Uma busca no Modrinth: facetas prontas, termo e ordem.
+pub(crate) struct Consulta<'a> {
+    pub http: &'a reqwest::Client,
+    pub facetas: &'a [Vec<String>],
+    pub termo: &'a str,
+    pub ordem: &'a str,
 }
 
 /// Quantos resultados por página o jogador pode escolher.
@@ -505,13 +515,13 @@ pub fn quantidade_valida(q: u32) -> u32 {
 
 /// Busca no Modrinth com as facetas prontas (também usada pelos modpacks). O Modrinth devolve
 /// no máximo 100 por pedido: 200 viram dois pedidos seguidos.
-pub(crate) async fn pesquisar(http: &reqwest::Client, facetas: &[Vec<String>], termo: &str, ordem: &str, offset: u32, quantidade: u32) -> Resultado<Pagina> {
+pub(crate) async fn pesquisar(consulta: &Consulta<'_>, offset: u32, quantidade: u32) -> Resultado<Pagina> {
     let quantidade = quantidade_valida(quantidade);
     let mut pagina = Pagina { itens: Vec::new(), total: 0 };
     let mut feitos = 0;
     while feitos < quantidade {
         let lote = (quantidade - feitos).min(100);
-        let p = pesquisar_lote(http, facetas, termo, ordem, offset + feitos, lote).await?;
+        let p = consulta.lote(offset + feitos, lote).await?;
         let veio = p.itens.len() as u32;
         pagina.total = p.total;
         pagina.itens.extend(p.itens);
@@ -523,19 +533,26 @@ pub(crate) async fn pesquisar(http: &reqwest::Client, facetas: &[Vec<String>], t
     Ok(pagina)
 }
 
-async fn pesquisar_lote(http: &reqwest::Client, facetas: &[Vec<String>], termo: &str, ordem: &str, offset: u32, limite: u32) -> Resultado<Pagina> {
-    let ordem = match ordem {
-        "downloads" | "updated" => ordem,
-        _ => "relevance",
-    };
-    let mut url = url::Url::parse(&format!("{API}/search")).expect("url fixa");
-    url.query_pairs_mut()
-        .append_pair("query", termo.trim())
-        .append_pair("facets", &serde_json::to_string(facetas).expect("facetas"))
-        .append_pair("index", ordem)
-        .append_pair("limit", &limite.to_string())
-        .append_pair("offset", &offset.to_string());
-    let r: BuscaModrinth = crate::net::json(http, url.as_str()).await?;
+impl Consulta<'_> {
+    /// Um pedido só (até 100 resultados).
+    async fn lote(&self, offset: u32, limite: u32) -> Resultado<Pagina> {
+        let ordem = match self.ordem {
+            "downloads" | "updated" => self.ordem,
+            _ => "relevance",
+        };
+        let mut url = url::Url::parse(&format!("{API}/search")).expect("url fixa");
+        url.query_pairs_mut()
+            .append_pair("query", self.termo.trim())
+            .append_pair("facets", &serde_json::to_string(self.facetas).expect("facetas"))
+            .append_pair("index", ordem)
+            .append_pair("limit", &limite.to_string())
+            .append_pair("offset", &offset.to_string());
+        let r: BuscaModrinth = crate::net::json(self.http, url.as_str()).await?;
+        Ok(pagina_da_busca(r))
+    }
+}
+
+fn pagina_da_busca(r: BuscaModrinth) -> Pagina {
     let itens = r
         .hits
         .into_iter()
@@ -550,7 +567,7 @@ async fn pesquisar_lote(http: &reqwest::Client, facetas: &[Vec<String>], termo: 
             categorias: h.display_categories,
         })
         .collect();
-    Ok(Pagina { itens, total: r.total_hits })
+    Pagina { itens, total: r.total_hits }
 }
 
 #[derive(Deserialize)]
@@ -599,11 +616,7 @@ async fn melhor_versao(http: &reqwest::Client, alvo: &Alvo, tipo: Tipo, projeto:
 /// Instala o projeto e as dependências obrigatórias que faltam. Devolve os títulos instalados.
 /// Se o projeto já estava instalado, troca pelo arquivo novo (atualização).
 pub async fn instalar(http: &reqwest::Client, alvo: &Alvo, tipo: Tipo, projeto: &str) -> Resultado<Vec<String>> {
-    nome_seguro(projeto)?;
-    alvo.aceita(tipo)?;
-    if tipo == Tipo::Shader && !alvo.aceita_shaders() {
-        return Err(Erro::Validacao("Shaders precisam do OptiFine na 1.8.9, e o Ligeirinho não pode distribuí-lo. Use a versão mais recente (com Iris).".into()));
-    }
+    conferir_instalavel(alvo, tipo, projeto)?;
     let _t = TRAVA.lock().await;
     let mut indice = ler_indice(&alvo.pasta);
     let mut fila: VecDeque<(String, Tipo, bool)> = VecDeque::from([(projeto.to_string(), tipo, true)]);
@@ -617,54 +630,89 @@ pub async fn instalar(http: &reqwest::Client, alvo: &Alvo, tipo: Tipo, projeto: 
         if !vistos.insert(id.clone()) {
             continue;
         }
-        let ja_tem = indice.arquivos.values().any(|o| o.projeto == id || o.slug == id);
-        // Dependência que já está lá fica como está; o projeto pedido é atualizado.
-        if ja_tem && !principal {
-            continue;
-        }
-        let info: ProjetoModrinth = crate::net::json(http, &format!("{API}/project/{id}")).await?;
-        if !principal && indice.arquivos.values().any(|o| o.projeto == info.id) {
-            continue;
-        }
-        let Some(versao) = melhor_versao(http, alvo, tipo_atual, &info.id).await? else {
-            if principal {
-                return Err(Erro::Validacao(format!("{} não tem versão para {} {}.", info.title, alvo.versao, rotulo_loader(alvo.loader))));
-            }
-            continue;
-        };
-        let Some(arquivo) = versao.files.iter().find(|f| f.primary).or(versao.files.first()) else { continue };
-        let nome = nome_seguro(&arquivo.filename)?.to_string();
-        if !extensao_aceita(tipo_atual, &nome) {
-            return Err(Erro::Validacao(format!("{} veio num formato inesperado ({nome}).", info.title)));
-        }
-        let pasta = alvo.pasta_tipo(tipo_atual);
-        download::baixar_todos(
-            http,
-            vec![Tarefa { url: arquivo.url.clone(), caminho: pasta.join(&nome), sha1: arquivo.hashes.get("sha1").cloned(), tamanho: Some(arquivo.size) }],
-            None,
-        )
-        .await?;
-        // Atualização: some o arquivo antigo do mesmo projeto (ligado ou desligado).
-        let antigos: Vec<String> = indice.arquivos.iter().filter(|(n, o)| o.projeto == info.id && **n != nome).map(|(n, _)| n.clone()).collect();
-        for antigo in antigos {
-            let _ = std::fs::remove_file(pasta.join(&antigo));
-            let _ = std::fs::remove_file(pasta.join(format!("{antigo}{DESATIVADO}")));
-            indice.arquivos.remove(&antigo);
-        }
-        let _ = std::fs::remove_file(pasta.join(format!("{nome}{DESATIVADO}")));
-        indice.arquivos.insert(
-            nome,
-            Origem { projeto: info.id.clone(), slug: info.slug, titulo: info.title.clone(), icone: info.icon_url.filter(|u| !u.is_empty()), versao: versao.version_number, url: Some(arquivo.url.clone()) },
-        );
-        salvar_indice(&alvo.pasta, &indice)?;
-        instalados.push(info.title);
-        for dep in versao.dependencies.iter().filter(|d| d.dependency_type == "required") {
-            if let Some(p) = &dep.project_id {
-                fila.push_back((p.clone(), Tipo::Mod, false));
-            }
-        }
+        let Some((titulo, dependencias)) = instalar_um(http, alvo, &mut indice, &id, tipo_atual, principal).await? else { continue };
+        instalados.push(titulo);
+        fila.extend(dependencias.into_iter().map(|p| (p, Tipo::Mod, false)));
     }
     Ok(instalados)
+}
+
+fn conferir_instalavel(alvo: &Alvo, tipo: Tipo, projeto: &str) -> Resultado<()> {
+    nome_seguro(projeto)?;
+    alvo.aceita(tipo)?;
+    if tipo == Tipo::Shader && !alvo.aceita_shaders() {
+        return Err(Erro::Validacao("Shaders precisam do OptiFine na 1.8.9, e o Ligeirinho não pode distribuí-lo. Use a versão mais recente (com Iris).".into()));
+    }
+    Ok(())
+}
+
+/// Instala um item da fila. `None` quando ele fica de fora; senão o título e as dependências obrigatórias.
+async fn instalar_um(http: &reqwest::Client, alvo: &Alvo, indice: &mut Indice, id: &str, tipo: Tipo, principal: bool) -> Resultado<Option<(String, Vec<String>)>> {
+    let ja_tem = indice.arquivos.values().any(|o| o.projeto == id || o.slug == id);
+    // Dependência que já está lá fica como está; o projeto pedido é atualizado.
+    if ja_tem && !principal {
+        return Ok(None);
+    }
+    let info: ProjetoModrinth = crate::net::json(http, &format!("{API}/project/{id}")).await?;
+    if !principal && indice.arquivos.values().any(|o| o.projeto == info.id) {
+        return Ok(None);
+    }
+    let Some(versao) = escolher_versao(http, alvo, tipo, &info, principal).await? else { return Ok(None) };
+    if !gravar_versao(http, alvo, indice, tipo, &info, &versao).await? {
+        return Ok(None);
+    }
+    let dependencias = versao.dependencies.iter().filter(|d| d.dependency_type == "required").filter_map(|d| d.project_id.clone()).collect();
+    Ok(Some((info.title, dependencias)))
+}
+
+/// A versão a instalar. Sem versão compatível, o projeto pedido é um erro; a dependência só fica de fora.
+async fn escolher_versao(http: &reqwest::Client, alvo: &Alvo, tipo: Tipo, info: &ProjetoModrinth, principal: bool) -> Resultado<Option<VersaoModrinth>> {
+    let versao = melhor_versao(http, alvo, tipo, &info.id).await?;
+    if versao.is_none() && principal {
+        return Err(Erro::Validacao(format!("{} não tem versão para {} {}.", info.title, alvo.versao, rotulo_loader(alvo.loader))));
+    }
+    Ok(versao)
+}
+
+/// Baixa o arquivo da versão, tira o antigo do mesmo projeto e anota no índice. `false` se a versão não tem arquivo.
+async fn gravar_versao(http: &reqwest::Client, alvo: &Alvo, indice: &mut Indice, tipo: Tipo, info: &ProjetoModrinth, versao: &VersaoModrinth) -> Resultado<bool> {
+    let Some(arquivo) = versao.files.iter().find(|f| f.primary).or(versao.files.first()) else { return Ok(false) };
+    let nome = nome_seguro(&arquivo.filename)?.to_string();
+    if !extensao_aceita(tipo, &nome) {
+        return Err(Erro::Validacao(format!("{} veio num formato inesperado ({nome}).", info.title)));
+    }
+    let pasta = alvo.pasta_tipo(tipo);
+    download::baixar_todos(
+        http,
+        vec![Tarefa { url: arquivo.url.clone(), caminho: pasta.join(&nome), sha1: arquivo.hashes.get("sha1").cloned(), tamanho: Some(arquivo.size) }],
+        None,
+    )
+    .await?;
+    tirar_antigos(indice, &pasta, &info.id, &nome);
+    indice.arquivos.insert(
+        nome,
+        Origem {
+            projeto: info.id.clone(),
+            slug: info.slug.clone(),
+            titulo: info.title.clone(),
+            icone: info.icon_url.clone().filter(|u| !u.is_empty()),
+            versao: versao.version_number.clone(),
+            url: Some(arquivo.url.clone()),
+        },
+    );
+    salvar_indice(&alvo.pasta, indice)?;
+    Ok(true)
+}
+
+/// Atualização: some o arquivo antigo do mesmo projeto (ligado ou desligado) e a cópia desligada do novo.
+fn tirar_antigos(indice: &mut Indice, pasta: &Path, projeto: &str, nome: &str) {
+    let antigos: Vec<String> = indice.arquivos.iter().filter(|(n, o)| o.projeto == projeto && *n != nome).map(|(n, _)| n.clone()).collect();
+    for antigo in antigos {
+        let _ = std::fs::remove_file(pasta.join(&antigo));
+        let _ = std::fs::remove_file(pasta.join(format!("{antigo}{DESATIVADO}")));
+        indice.arquivos.remove(&antigo);
+    }
+    let _ = std::fs::remove_file(pasta.join(format!("{nome}{DESATIVADO}")));
 }
 
 /// Uma atualização disponível no Modrinth para algo instalado por ele.
@@ -708,16 +756,7 @@ pub async fn atualizacoes(http: &reqwest::Client, alvo: &Alvo, tipo: Tipo) -> Re
         "loaders": alvo.loaders(tipo),
         "game_versions": [&alvo.versao],
     });
-    let r: BTreeMap<String, VersaoAtualizada> = http
-        .post(&url)
-        .json(&corpo)
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|fonte| Erro::Rede { url: url.clone(), fonte })?
-        .json()
-        .await
-        .map_err(|fonte| Erro::Rede { url, fonte })?;
+    let r: BTreeMap<String, VersaoAtualizada> = crate::net::enviar_json(http.post(&url).json(&corpo), &url).await?;
     let mut lista: Vec<Atualizacao> = r
         .into_iter()
         .filter_map(|(hash, v)| {
@@ -762,60 +801,83 @@ pub async fn boost(http: &reqwest::Client, alvo: &Alvo, ligar: bool) -> Resultad
     }
     let mods = mods_do_boost(alvo);
     let ligados = ids_ligados(alvo);
-    if ligar && alvo.loader == "fabric" {
-        let ruins: Vec<&str> = INCOMPATIVEIS_FABRIC.iter().filter(|(id, _)| ligados.contains(*id)).map(|(_, nome)| *nome).collect();
-        if !ruins.is_empty() {
-            return Err(Erro::Validacao(format!(
-                "O Boost não liga com {} instalado: não funciona junto com o Sodium. Desligue {} e tente de novo.",
-                ruins.join(", "),
-                if ruins.len() > 1 { "esses mods" } else { "esse mod" }
-            )));
-        }
+    if ligar {
+        conferir_incompativeis(alvo, &ligados)?;
     }
-    let trava = TRAVA.lock().await;
+    let (indice, do_boost) = alternar_do_boost(alvo, mods, &ligados, ligar).await?;
+    let faltando = if ligar { completar_boost(http, alvo, mods, &ligados, &indice, &do_boost).await? } else { Vec::new() };
+    let marca = alvo.pasta.join(MARCA_BOOST);
+    std::fs::write(&marca, format!("{{ \"ligado\": {ligar} }}\n")).map_err(|e| Erro::io(&marca, e))?;
+    Ok(faltando)
+}
+
+/// No Fabric o Boost não liga junto com mods que brigam com o Sodium.
+fn conferir_incompativeis(alvo: &Alvo, ligados: &HashSet<String>) -> Resultado<()> {
+    if alvo.loader != "fabric" {
+        return Ok(());
+    }
+    let ruins: Vec<&str> = INCOMPATIVEIS_FABRIC.iter().filter(|(id, _)| ligados.contains(*id)).map(|(_, nome)| *nome).collect();
+    if ruins.is_empty() {
+        return Ok(());
+    }
+    Err(Erro::Validacao(format!(
+        "O Boost não liga com {} instalado: não funciona junto com o Sodium. Desligue {} e tente de novo.",
+        ruins.join(", "),
+        if ruins.len() > 1 { "esses mods" } else { "esse mod" }
+    )))
+}
+
+/// Liga ou desliga os mods do Boost já baixados. Devolve o índice e os arquivos do Boost nele.
+async fn alternar_do_boost(alvo: &Alvo, mods: &[&str], ligados: &HashSet<String>, ligar: bool) -> Resultado<(Indice, Vec<String>)> {
+    let _trava = TRAVA.lock().await;
     let indice = ler_indice(&alvo.pasta);
     let pasta = alvo.pasta_tipo(Tipo::Mod);
     let do_boost: Vec<String> = indice.arquivos.iter().filter(|(_, o)| mods.contains(&o.slug.as_str())).map(|(n, _)| n.clone()).collect();
     for nome in &do_boost {
-        let (de, para) = if ligar { (format!("{nome}{DESATIVADO}"), nome.clone()) } else { (nome.clone(), format!("{nome}{DESATIVADO}")) };
-        // Religar a cópia do Boost quando o modpack já tem o mesmo mod ligado daria dois iguais.
-        if ligar && id_do_jar(&pasta.join(&de)).is_some_and(|id| ligados.contains(&id)) {
-            continue;
-        }
-        if pasta.join(&de).is_file() {
-            std::fs::rename(pasta.join(&de), pasta.join(&para)).map_err(|e| erro_em_uso(&pasta.join(&de), e))?;
-        }
+        renomear_do_boost(&pasta, nome, ligados, ligar)?;
     }
-    drop(trava);
+    Ok((indice, do_boost))
+}
+
+fn renomear_do_boost(pasta: &Path, nome: &str, ligados: &HashSet<String>, ligar: bool) -> Resultado<()> {
+    let desligado = format!("{nome}{DESATIVADO}");
+    let (de, para) = if ligar { (desligado.as_str(), nome) } else { (nome, desligado.as_str()) };
+    // Religar a cópia do Boost quando o modpack já tem o mesmo mod ligado daria dois iguais.
+    if ligar && id_do_jar(&pasta.join(de)).is_some_and(|id| ligados.contains(&id)) {
+        return Ok(());
+    }
+    if pasta.join(de).is_file() {
+        std::fs::rename(pasta.join(de), pasta.join(para)).map_err(|e| erro_em_uso(&pasta.join(de), e))?;
+    }
+    Ok(())
+}
+
+/// Instala os mods do Boost que faltam e aplica as configurações. Devolve os que não existem para a versão.
+async fn completar_boost(http: &reqwest::Client, alvo: &Alvo, mods: &[&str], ligados: &HashSet<String>, indice: &Indice, do_boost: &[String]) -> Resultado<Vec<String>> {
+    let pasta = alvo.pasta_tipo(Tipo::Mod);
+    let tem: HashSet<String> = indice.arquivos.values().map(|o| o.slug.clone()).collect();
+    // Mod que o modpack já trouxe (arquivo fora do índice) não é instalado de novo: dois iguais fecham o jogo.
+    let do_indice: HashSet<String> = do_boost.iter().filter_map(|n| id_do_jar(&pasta.join(n))).collect();
+    let ja_no_modpack = |s: &str| ligados.contains(id_do_mod(s)) && !do_indice.contains(id_do_mod(s));
     let mut faltando = Vec::new();
-    if ligar {
-        let tem: HashSet<String> = indice.arquivos.values().map(|o| o.slug.clone()).collect();
-        // Mod que o modpack já trouxe (arquivo fora do índice) não é instalado de novo: dois iguais fecham o jogo.
-        let do_indice: HashSet<String> = do_boost.iter().filter_map(|n| id_do_jar(&pasta.join(n))).collect();
-        let ja_no_modpack = |s: &str| ligados.contains(id_do_mod(s)) && !do_indice.contains(id_do_mod(s));
-        for slug in mods.iter().filter(|s| !tem.contains(**s) && !ja_no_modpack(s)) {
-            match instalar(http, alvo, Tipo::Mod, slug).await {
-                Ok(_) => {}
-                Err(Erro::Validacao(_)) => faltando.push(slug.to_string()),
-                Err(e) => return Err(e),
-            }
-        }
-        ajustar_opcoes(&alvo.pasta, opcoes_do_boost(alvo))?;
-        if mods.contains(&"dynamic-fps") {
-            configurar_se_faltar(&alvo.pasta.join("config").join("dynamic_fps.json"), DYNAMIC_FPS)?;
+    for slug in mods.iter().filter(|s| !tem.contains(**s) && !ja_no_modpack(s)) {
+        match instalar(http, alvo, Tipo::Mod, slug).await {
+            Ok(_) => {}
+            Err(Erro::Validacao(_)) => faltando.push(slug.to_string()),
+            Err(e) => return Err(e),
         }
     }
-    let marca = alvo.pasta.join(MARCA_BOOST);
-    std::fs::write(&marca, format!("{{ \"ligado\": {ligar} }}\n")).map_err(|e| Erro::io(&marca, e))?;
+    ajustar_opcoes(&alvo.pasta, opcoes_do_boost(alvo))?;
+    if mods.contains(&"dynamic-fps") {
+        configurar_se_faltar(&alvo.pasta.join("config").join("dynamic_fps.json"), &dynamic_fps())?;
+    }
     Ok(faltando)
 }
 
 /// Boost ligado = o mod principal dele (o primeiro da lista) está instalado e nenhum mod do Boost
 /// está desligado. Mods que não existem para a versão não contam.
 pub fn boost_ativo(alvo: &Alvo) -> bool {
-    if let Some(ligado) = std::fs::read(alvo.pasta.join(MARCA_BOOST))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+    if let Some(ligado) = crate::arquivos::ler_json::<serde_json::Value>(&alvo.pasta.join(MARCA_BOOST))
         .and_then(|v| v.get("ligado").and_then(|x| x.as_bool()))
     {
         return ligado && boost_disponivel(alvo);
@@ -854,9 +916,7 @@ fn configurar_se_faltar(caminho: &Path, conteudo: &str) -> Resultado<()> {
     if caminho.exists() {
         return Ok(());
     }
-    if let Some(pai) = caminho.parent() {
-        std::fs::create_dir_all(pai).map_err(|e| Erro::io(pai, e))?;
-    }
+    crate::arquivos::criar_pai(caminho)?;
     std::fs::write(caminho, conteudo).map_err(|e| Erro::io(caminho, e))
 }
 
@@ -864,8 +924,26 @@ fn configurar_se_faltar(caminho: &Path, conteudo: &str) -> Resultado<()> {
 mod testes {
     use super::*;
 
-    fn alvo(dir: &Path, loader: &'static str) -> Alvo {
-        Alvo { pasta: dir.to_path_buf(), loader, versao: "26.3".into() }
+    /// Instância numa pasta temporária (a pasta some quando o `TempDir` sai de escopo).
+    fn instancia(loader: &'static str, versao: &str) -> (tempfile::TempDir, Alvo) {
+        let dir = tempfile::tempdir().unwrap();
+        let a = Alvo { pasta: dir.path().to_path_buf(), loader, versao: versao.into() };
+        (dir, a)
+    }
+
+    /// Instância da 26.3 já com a pasta `mods/`.
+    fn com_mods(loader: &'static str) -> (tempfile::TempDir, Alvo, PathBuf) {
+        let (dir, a) = instancia(loader, "26.3");
+        let mods = dir.path().join("mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        (dir, a, mods)
+    }
+
+    /// Liga o Boost de uma 1.8.9 Forge: nada falta, fica ativo e o `useVbo` entra nas opções.
+    async fn liga_boost_forge(http: &reqwest::Client, a: &Alvo) {
+        assert!(boost(http, a, true).await.unwrap().is_empty());
+        assert!(boost_ativo(a));
+        assert!(std::fs::read_to_string(a.pasta.join("options.txt")).unwrap().contains("useVbo:true"));
     }
 
     #[test]
@@ -878,13 +956,8 @@ mod testes {
 
     #[tokio::test]
     async fn lista_alterna_e_remove() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = alvo(dir.path(), "fabric");
-        let mods = dir.path().join("mods");
-        std::fs::create_dir_all(&mods).unwrap();
-        std::fs::write(mods.join("ligeirinho.jar"), b"x").unwrap();
-        std::fs::write(mods.join("outro-1.0.jar"), b"x").unwrap();
-        std::fs::write(mods.join("leia-me.txt"), b"x").unwrap();
+        let (_dir, a, mods) = com_mods("fabric");
+        crate::arquivos::escrever(&mods, &[("ligeirinho.jar", b"x"), ("outro-1.0.jar", b"x"), ("leia-me.txt", b"x")]);
 
         let l = listar(&a, Tipo::Mod).unwrap();
         assert_eq!(l.len(), 2);
@@ -905,13 +978,11 @@ mod testes {
 
     #[tokio::test]
     async fn adiciona_so_a_extensao_certa() {
-        let dir = tempfile::tempdir().unwrap();
+        let (dir, a) = instancia("forge", "26.3");
         let fora = tempfile::tempdir().unwrap();
-        let a = alvo(dir.path(), "forge");
         let jar = fora.path().join("meu-mod.jar");
         let zip = fora.path().join("pack.zip");
-        std::fs::write(&jar, b"x").unwrap();
-        std::fs::write(&zip, b"x").unwrap();
+        crate::arquivos::escrever(fora.path(), &[("meu-mod.jar", b"x"), ("pack.zip", b"x")]);
         let ok = adicionar(&a, Tipo::Mod, &[jar.clone(), zip.clone()]).await.unwrap();
         assert_eq!(ok, vec!["meu-mod.jar"]);
         assert!(adicionar(&a, Tipo::Mod, &[zip.clone()]).await.is_err());
@@ -923,8 +994,7 @@ mod testes {
     #[tokio::test]
     #[ignore]
     async fn instala_do_modrinth_com_dependencias() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = alvo(dir.path(), "fabric");
+        let (dir, a) = instancia("fabric", "26.3");
         let http = crate::net::cliente();
         let p = buscar(&http, &a, Tipo::Mod, "mod menu", "relevance", 0, 25).await.unwrap();
         assert!(p.total > 0);
@@ -944,19 +1014,15 @@ mod testes {
         assert!(std::fs::read_to_string(dir.path().join("config/dynamic_fps.json")).unwrap().contains("\"download_natives\": false"));
 
         // 1.8.9 Forge: EntityCulling + useVbo.
-        let pvp = tempfile::tempdir().unwrap();
-        let f = Alvo { pasta: pvp.path().to_path_buf(), loader: "forge", versao: "1.8.9".into() };
-        assert!(boost(&http, &f, true).await.unwrap().is_empty());
-        assert!(boost_ativo(&f));
-        assert!(std::fs::read_to_string(pvp.path().join("options.txt")).unwrap().contains("useVbo:true"));
+        let (_pvp, f) = instancia("forge", "1.8.9");
+        liga_boost_forge(&http, &f).await;
         assert!(listar(&a, Tipo::Mod).unwrap().iter().any(|i| !i.ativo));
     }
 
     #[test]
     fn boost_ajusta_so_as_opcoes_dele() {
-        let dir = tempfile::tempdir().unwrap();
+        let (dir, a) = instancia("fabric", "26.3");
         std::fs::write(dir.path().join("options.txt"), "renderDistance:12\nsimulationDistance:12\ngraphicsMode:1\n").unwrap();
-        let a = Alvo { pasta: dir.path().to_path_buf(), loader: "fabric", versao: "26.3".into() };
         ajustar_opcoes(dir.path(), opcoes_do_boost(&a)).unwrap();
         let t = std::fs::read_to_string(dir.path().join("options.txt")).unwrap();
         assert_eq!(t, "renderDistance:12\nsimulationDistance:8\ngraphicsMode:1\nbiomeBlendRadius:1\n");
@@ -964,14 +1030,15 @@ mod testes {
 
     #[test]
     fn dynamic_fps_do_boost_e_json_valido_e_nao_sobrescreve() {
-        let v: serde_json::Value = serde_json::from_str(DYNAMIC_FPS).unwrap();
+        let config = dynamic_fps();
+        let v: serde_json::Value = serde_json::from_str(&config).unwrap();
         assert_eq!(v["states"]["unfocused"]["frame_rate_target"], 30);
         assert_eq!(v["download_natives"], false);
         let dir = tempfile::tempdir().unwrap();
         let c = dir.path().join("config/dynamic_fps.json");
-        configurar_se_faltar(&c, DYNAMIC_FPS).unwrap();
+        configurar_se_faltar(&c, &config).unwrap();
         std::fs::write(&c, "meu").unwrap();
-        configurar_se_faltar(&c, DYNAMIC_FPS).unwrap();
+        configurar_se_faltar(&c, &config).unwrap();
         assert_eq!(std::fs::read_to_string(&c).unwrap(), "meu");
     }
 
@@ -986,10 +1053,7 @@ mod testes {
 
     #[test]
     fn acha_os_ids_dos_mods_ligados() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = alvo(dir.path(), "fabric");
-        let mods = dir.path().join("mods");
-        std::fs::create_dir_all(&mods).unwrap();
+        let (_dir, a, mods) = com_mods("fabric");
         jar_falso(&mods.join("sodium-do-modpack.jar"), "fabric.mod.json", r#"{"id":"sodium","name":"Sodium"}"#);
         jar_falso(&mods.join("lithium.jar.disabled"), "fabric.mod.json", r#"{"id":"lithium"}"#);
         jar_falso(&mods.join("velho.jar"), "mcmod.info", r#"[{"modid":"entityculling","name":"EntityCulling"}]"#);
@@ -1002,10 +1066,7 @@ mod testes {
 
     #[tokio::test]
     async fn boost_recusa_mod_incompativel() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = alvo(dir.path(), "fabric");
-        let mods = dir.path().join("mods");
-        std::fs::create_dir_all(&mods).unwrap();
+        let (_dir, a, mods) = com_mods("fabric");
         jar_falso(&mods.join("optifabric.jar"), "fabric.mod.json", r#"{"id":"optifabric"}"#);
         let e = boost(&reqwest::Client::new(), &a, true).await.unwrap_err();
         assert!(e.to_string().contains("OptiFabric"), "{e}");
@@ -1014,34 +1075,36 @@ mod testes {
 
     #[tokio::test]
     async fn boost_na_1_8_9_com_ligeirinho_nao_instala_entityculling() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = Alvo { pasta: dir.path().to_path_buf(), loader: "forge", versao: "1.8.9".into() };
+        let (dir, a) = instancia("forge", "1.8.9");
         assert_eq!(mods_do_boost(&a), &["entityculling"]);
-        std::fs::create_dir_all(dir.path().join("mods")).unwrap();
-        std::fs::write(dir.path().join("mods/ligeirinho.jar"), b"x").unwrap();
+        crate::arquivos::escrever(dir.path(), &[("mods/ligeirinho.jar", b"x")]);
         assert!(mods_do_boost(&a).is_empty());
         assert!(boost_disponivel(&a));
         // Sem mod para baixar: liga sem rede.
-        assert!(boost(&reqwest::Client::new(), &a, true).await.unwrap().is_empty());
-        assert!(boost_ativo(&a));
-        assert!(std::fs::read_to_string(dir.path().join("options.txt")).unwrap().contains("useVbo:true"));
+        liga_boost_forge(&reqwest::Client::new(), &a).await;
         boost(&reqwest::Client::new(), &a, false).await.unwrap();
         assert!(!boost_ativo(&a));
     }
 
     #[test]
     fn memoria_cresce_com_o_modpack() {
-        // PC de 16 GB: 4 GB sem mods; modpack de 150 mods ganha 8 GB.
-        assert_eq!(memoria_recomendada(16_000, 0), 4000);
-        assert_eq!(memoria_recomendada(16_000, 30), 4000);
-        assert_eq!(memoria_recomendada(16_000, 100), 6048);
-        assert_eq!(memoria_recomendada(16_000, 150), 8000);
-        assert_eq!(memoria_recomendada(32_000, 300), 8192);
-        // PC de 8 GB: nunca passa da metade.
-        assert_eq!(memoria_recomendada(8_000, 200), 4000);
-        // PC de 4 GB: mínimo de 2 GB.
-        assert_eq!(memoria_recomendada(4_000, 0), 2048);
-        assert_eq!(memoria_recomendada(4_000, 100), 2048);
+        // (RAM do PC em MB, mods ligados, memória esperada)
+        let casos = [
+            // PC de 16 GB: 4 GB sem mods; modpack de 150 mods ganha 8 GB.
+            (16_000, 0, 4000),
+            (16_000, 30, 4000),
+            (16_000, 100, 6048),
+            (16_000, 150, 8000),
+            (32_000, 300, 8192),
+            // PC de 8 GB: nunca passa da metade.
+            (8_000, 200, 4000),
+            // PC de 4 GB: mínimo de 2 GB.
+            (4_000, 0, 2048),
+            (4_000, 100, 2048),
+        ];
+        for (total, mods, esperado) in casos {
+            assert_eq!(memoria_recomendada(total, mods), esperado, "{total} MB com {mods} mods");
+        }
     }
 
     #[test]
@@ -1055,16 +1118,14 @@ mod testes {
 
     #[tokio::test]
     async fn vanilla_so_aceita_resource_packs() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = Alvo { pasta: dir.path().to_path_buf(), loader: "vanilla", versao: "1.21.1".into() };
+        let (_dir, a) = instancia("vanilla", "1.21.1");
         assert!(instalar(&reqwest::Client::new(), &a, Tipo::Mod, "sodium").await.is_err());
         assert!(a.aceita(Tipo::Resourcepack).is_ok());
     }
 
     #[tokio::test]
     async fn shaders_na_1_8_9_explicam_o_optifine() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = alvo(dir.path(), "forge");
+        let (_dir, a) = instancia("forge", "26.3");
         let e = instalar(&reqwest::Client::new(), &a, Tipo::Shader, "complementary").await.unwrap_err();
         assert!(e.to_string().contains("OptiFine"));
     }

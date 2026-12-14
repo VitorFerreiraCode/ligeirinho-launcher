@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::logs;
 use crate::paths::Pastas;
+use crate::privacidade;
 use crate::{Erro, Resultado};
 
 /// O que a tela mostra e o que vai no relatório. Volta da tela no "Enviar relatório": o
@@ -118,7 +119,7 @@ pub fn montar(pastas: &Pastas, instancia: &str, c: &Crash, launcher: &str, clien
         java,
         codigo: c.codigo,
         resumo: if c.resumo.is_empty() { "sem causa identificada".into() } else { cortar(&c.resumo, 480) },
-        log,
+        log: privacidade::limpar(&log),
     }
 }
 
@@ -143,13 +144,8 @@ mod testes {
 
     #[test]
     fn so_conta_crash_novo_ou_codigo_de_erro() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = Pastas::em(dir.path());
-        let inst = p.instancia("pvp");
-        std::fs::create_dir_all(inst.join("crash-reports")).unwrap();
-        std::fs::create_dir_all(inst.join("logs")).unwrap();
-        std::fs::write(inst.join("crash-reports/crash-velho.txt"), RELATORIO).unwrap();
-        std::fs::write(inst.join("logs/latest.log"), "[x] [main/ERROR]: falhou\n").unwrap();
+        let (_dir, p, inst) = crate::arquivos::instancia_de_teste("pvp");
+        crate::arquivos::escrever(&inst, &[("crash-reports/crash-velho.txt", RELATORIO.as_bytes()), ("logs/latest.log", b"[x] [main/ERROR]: falhou\n")]);
         let depois = SystemTime::now() + std::time::Duration::from_secs(5);
         // Saiu normal e o crash é antigo: nada.
         assert!(analisar(&p, "pvp", depois, Some(0)).is_none());

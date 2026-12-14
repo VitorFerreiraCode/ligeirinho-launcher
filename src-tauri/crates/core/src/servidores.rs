@@ -25,8 +25,7 @@ const MAX_RESPOSTA: usize = 256 * 1024;
 pub struct Servidor {
     pub nome: String,
     pub endereco: String,
-    /// Versão que o servidor pede ("1.8.9"); o launcher sugere a instância que bate.
-    #[serde(default)]
+    /// Versão que o servidor pede ("1.8.9"); o launcher sugere a instância que bate. Ausente = `None`.
     pub versao: Option<String>,
     /// Da lista do Ligeirinho (não dá para apagar, só esconder).
     #[serde(default)]
@@ -47,15 +46,11 @@ fn caminho(dados: &Path) -> PathBuf {
 }
 
 pub fn salvos(dados: &Path) -> Vec<Servidor> {
-    std::fs::read(caminho(dados)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    crate::arquivos::ler_json_ou_padrao(&caminho(dados))
 }
 
 fn gravar(dados: &Path, lista: &[Servidor]) -> Resultado<()> {
-    std::fs::create_dir_all(dados).map_err(|e| Erro::io(dados, e))?;
-    let c = caminho(dados);
-    let tmp = c.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(lista).expect("json")).map_err(|e| Erro::io(&tmp, e))?;
-    std::fs::rename(&tmp, &c).map_err(|e| Erro::io(&c, e))
+    crate::arquivos::gravar_na_pasta(dados, ARQUIVO, serde_json::to_vec_pretty(lista).expect("json"))
 }
 
 /// Destaques primeiro, depois os do jogador.
@@ -87,12 +82,18 @@ pub fn validar_endereco(endereco: &str) -> Resultado<(String, Option<u16>)> {
     Ok((host.to_ascii_lowercase(), porta))
 }
 
-pub fn adicionar(dados: &Path, nome: &str, endereco: &str) -> Resultado<Servidor> {
+/// Confere endereço e nome de um servidor que o jogador digitou; devolve o nome sem espaços nas pontas.
+fn validar_entrada<'a>(nome: &'a str, endereco: &str) -> Resultado<&'a str> {
     validar_endereco(endereco)?;
     let nome = nome.trim();
     if nome.is_empty() || nome.chars().count() > 40 {
         return Err(Erro::Validacao("O nome precisa ter de 1 a 40 caracteres.".into()));
     }
+    Ok(nome)
+}
+
+pub fn adicionar(dados: &Path, nome: &str, endereco: &str) -> Resultado<Servidor> {
+    let nome = validar_entrada(nome, endereco)?;
     let mut l = salvos(dados);
     let e = endereco.trim().to_ascii_lowercase();
     if l.iter().chain(destaques().iter()).any(|s| s.endereco.eq_ignore_ascii_case(&e)) {
@@ -112,11 +113,7 @@ pub fn remover(dados: &Path, endereco: &str) -> Resultado<()> {
 
 /// Troca nome e/ou endereço de um servidor salvo (o endereço novo não pode repetir outro).
 pub fn editar(dados: &Path, endereco: &str, nome: &str, novo_endereco: &str) -> Resultado<Servidor> {
-    validar_endereco(novo_endereco)?;
-    let nome = nome.trim();
-    if nome.is_empty() || nome.chars().count() > 40 {
-        return Err(Erro::Validacao("O nome precisa ter de 1 a 40 caracteres.".into()));
-    }
+    let nome = validar_entrada(nome, novo_endereco)?;
     let novo = novo_endereco.trim().to_ascii_lowercase();
     let mut l = salvos(dados);
     let pos = l.iter().position(|s| s.endereco.eq_ignore_ascii_case(endereco)).ok_or_else(|| Erro::Validacao("Servidor não encontrado.".into()))?;
@@ -166,7 +163,7 @@ pub fn registrar_ultimo(dados: &Path, endereco: &str, instancia: &str) -> Result
 }
 
 pub fn ultimo(dados: &Path) -> Option<Ultimo> {
-    std::fs::read(dados.join(ULTIMO)).ok().and_then(|b| serde_json::from_slice(&b).ok())
+    crate::arquivos::ler_json(&dados.join(ULTIMO))
 }
 
 // --- Endereço (SRV) -------------------------------------------------------------
@@ -328,10 +325,16 @@ mod testes {
         assert_eq!(validar_endereco("Mush.com.br").unwrap(), ("mush.com.br".into(), None));
         assert_eq!(validar_endereco("1.2.3.4:25566").unwrap(), ("1.2.3.4".into(), Some(25566)));
         assert_eq!(validar_endereco("[::1]:25565").unwrap(), ("::1".into(), Some(25565)));
-        assert!(validar_endereco("").is_err());
-        assert!(validar_endereco("a:0").is_err());
-        assert!(validar_endereco("http://x").is_err());
-        assert!(validar_endereco("a:99999").is_err());
+        for ruim in ["", "a:0", "http://x", "a:99999"] {
+            assert!(validar_endereco(ruim).is_err(), "{ruim}");
+        }
+    }
+
+    /// Escuta numa porta livre do 127.0.0.1.
+    async fn ouvinte_local() -> (TcpListener, u16) {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let porta = l.local_addr().unwrap().port();
+        (l, porta)
     }
 
     #[test]
@@ -364,8 +367,7 @@ mod testes {
     /// Servidor falso que responde o status como um de verdade.
     #[tokio::test]
     async fn ping_num_servidor_local() {
-        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let porta = l.local_addr().unwrap().port();
+        let (l, porta) = ouvinte_local().await;
         tokio::spawn(async move {
             let (mut s, _) = l.accept().await.unwrap();
             // handshake + pedido de status
@@ -388,8 +390,7 @@ mod testes {
 
     #[tokio::test]
     async fn porta_fechada_da_erro_claro() {
-        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let porta = l.local_addr().unwrap().port();
+        let (l, porta) = ouvinte_local().await;
         drop(l);
         assert!(ping(&format!("127.0.0.1:{porta}")).await.unwrap_err().to_string().contains("fora do ar"));
     }

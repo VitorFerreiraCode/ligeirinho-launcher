@@ -16,6 +16,7 @@ export interface Config {
   gpuDedicada: boolean
   relatorioCrash: boolean
   online: boolean
+  escolhaPrivacidade: { data: string; versaoPolitica: string; online: boolean; mostrarServidor: boolean; relatorioCrash: boolean } | null
 }
 
 export interface ConfigTela {

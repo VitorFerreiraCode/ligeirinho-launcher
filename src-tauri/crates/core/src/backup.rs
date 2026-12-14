@@ -29,21 +29,14 @@ pub enum Motivo {
     AntesDeRestaurar,
 }
 
+const MOTIVOS: [(&str, Motivo); 3] = [("manual", Motivo::Manual), ("automatico", Motivo::Automatico), ("antes-de-restaurar", Motivo::AntesDeRestaurar)];
+
 impl Motivo {
     fn chave(self) -> &'static str {
-        match self {
-            Motivo::Manual => "manual",
-            Motivo::Automatico => "automatico",
-            Motivo::AntesDeRestaurar => "antes-de-restaurar",
-        }
+        crate::texto::chave_de(&MOTIVOS, &self)
     }
     fn de(chave: &str) -> Option<Self> {
-        match chave {
-            "manual" => Some(Motivo::Manual),
-            "automatico" => Some(Motivo::Automatico),
-            "antes-de-restaurar" => Some(Motivo::AntesDeRestaurar),
-            _ => None,
-        }
+        crate::texto::por_chave(&MOTIVOS, chave)
     }
 }
 
@@ -290,8 +283,7 @@ fn caminho_seguro(nome: &str) -> Option<PathBuf> {
 }
 
 fn extrair(zip_path: &Path, destino: &Path) -> Resultado<()> {
-    let f = std::fs::File::open(zip_path).map_err(|e| Erro::io(zip_path, e))?;
-    let mut zip = zip::ZipArchive::new(f).map_err(|e| Erro::Validacao(format!("Backup corrompido: {e}")))?;
+    let mut zip = crate::arquivos::abrir_zip(zip_path, |e| format!("Backup corrompido: {e}"))?;
     for i in 0..zip.len() {
         let mut item = zip.by_index(i).map_err(|e| Erro::Validacao(format!("Backup corrompido: {e}")))?;
         let Some(rel) = caminho_seguro(item.name().trim_end_matches('/')) else {
@@ -301,11 +293,7 @@ fn extrair(zip_path: &Path, destino: &Path) -> Resultado<()> {
         if item.is_dir() {
             std::fs::create_dir_all(&alvo).map_err(|e| Erro::io(&alvo, e))?;
         } else {
-            if let Some(p) = alvo.parent() {
-                std::fs::create_dir_all(p).map_err(|e| Erro::io(p, e))?;
-            }
-            let mut out = std::fs::File::create(&alvo).map_err(|e| Erro::io(&alvo, e))?;
-            std::io::copy(&mut item, &mut out).map_err(|e| Erro::io(&alvo, e))?;
+            crate::arquivos::copiar_para_arquivo(&mut item, &alvo)?;
         }
     }
     Ok(())
@@ -314,11 +302,7 @@ fn extrair(zip_path: &Path, destino: &Path) -> Resultado<()> {
 /// Volta o mundo para o backup. O mundo atual vira um backup "antes-de-restaurar".
 /// Também serve para recuperar um mundo apagado (a pasta não precisa existir).
 pub fn restaurar(pastas: &Pastas, instancia: &str, mundo: &str, arquivo: &str) -> Resultado<()> {
-    validar(instancia, mundo)?;
-    if !nome_valido(arquivo) || ler_nome(arquivo).is_none() {
-        return Err(Erro::Validacao("Backup inválido.".into()));
-    }
-    let zip_path = pasta_backups(pastas, instancia, mundo).join(arquivo);
+    let zip_path = arquivo_de_backup(pastas, instancia, mundo, arquivo)?;
     if !zip_path.is_file() {
         return Err(Erro::Validacao("Esse backup não existe mais.".into()));
     }
@@ -346,12 +330,17 @@ pub fn restaurar(pastas: &Pastas, instancia: &str, mundo: &str, arquivo: &str) -
 }
 
 pub fn apagar(pastas: &Pastas, instancia: &str, mundo: &str, arquivo: &str) -> Resultado<()> {
+    let p = arquivo_de_backup(pastas, instancia, mundo, arquivo)?;
+    std::fs::remove_file(&p).map_err(|e| Erro::io(&p, e))
+}
+
+/// Caminho do zip de um backup, depois de conferir instância, mundo e nome do arquivo.
+fn arquivo_de_backup(pastas: &Pastas, instancia: &str, mundo: &str, arquivo: &str) -> Resultado<PathBuf> {
     validar(instancia, mundo)?;
     if !nome_valido(arquivo) || ler_nome(arquivo).is_none() {
         return Err(Erro::Validacao("Backup inválido.".into()));
     }
-    let p = pasta_backups(pastas, instancia, mundo).join(arquivo);
-    std::fs::remove_file(&p).map_err(|e| Erro::io(&p, e))
+    Ok(pasta_backups(pastas, instancia, mundo).join(arquivo))
 }
 
 /// Pasta dos backups de uma instância (para abrir no gerenciador de arquivos).
@@ -384,18 +373,26 @@ mod testes {
 
     fn mundo_teste(pastas: &Pastas, nome: &str, conteudo: &[u8]) {
         let m = saves(pastas, "inst").join(nome);
-        std::fs::create_dir_all(m.join("region")).unwrap();
-        std::fs::write(m.join("level.dat"), conteudo).unwrap();
-        std::fs::write(m.join("region/r.0.0.mca"), b"regiao").unwrap();
-        std::fs::write(m.join("session.lock"), b"lock").unwrap();
+        crate::arquivos::escrever(&m, &[("level.dat", conteudo), ("region/r.0.0.mca", b"regiao"), ("session.lock", b"lock")]);
+    }
+
+    /// Pastas temporárias com o mundo `nome` (level.dat "v1") na instância "inst".
+    fn com_mundo(nome: &str) -> (tempfile::TempDir, Pastas) {
+        let (d, p) = Pastas::temporarias();
+        mundo_teste(&p, nome, b"v1");
+        (d, p)
+    }
+
+    /// Como [`com_mundo`], já com um backup manual dele.
+    fn com_backup(nome: &str) -> (tempfile::TempDir, Pastas, Backup) {
+        let (d, p) = com_mundo(nome);
+        let b = criar(&p, "inst", nome, Motivo::Manual).unwrap();
+        (d, p, b)
     }
 
     #[test]
     fn cria_lista_e_restaura() {
-        let d = tempfile::tempdir().unwrap();
-        let p = Pastas::em(d.path());
-        mundo_teste(&p, "Meu Mundo", b"v1");
-        let b = criar(&p, "inst", "Meu Mundo", Motivo::Manual).unwrap();
+        let (_d, p, b) = com_backup("Meu Mundo");
         assert_eq!(b.motivo, "manual");
         let mundos = listar_mundos(&p, "inst").unwrap();
         assert_eq!(mundos.len(), 1);
@@ -415,10 +412,7 @@ mod testes {
 
     #[test]
     fn recupera_mundo_apagado() {
-        let d = tempfile::tempdir().unwrap();
-        let p = Pastas::em(d.path());
-        mundo_teste(&p, "Sumiu", b"v1");
-        let b = criar(&p, "inst", "Sumiu", Motivo::Manual).unwrap();
+        let (_d, p, b) = com_backup("Sumiu");
         std::fs::remove_dir_all(saves(&p, "inst").join("Sumiu")).unwrap();
         restaurar(&p, "inst", "Sumiu", &b.arquivo).unwrap();
         assert!(saves(&p, "inst").join("Sumiu/level.dat").is_file());
@@ -426,9 +420,7 @@ mod testes {
 
     #[test]
     fn automatico_so_quando_muda_e_uma_vez_por_dia() {
-        let d = tempfile::tempdir().unwrap();
-        let p = Pastas::em(d.path());
-        mundo_teste(&p, "A", b"v1");
+        let (_d, p) = com_mundo("A");
         assert_eq!(automatico(&p, "inst").unwrap(), 1);
         // Mesmo dia: não repete, mesmo que o mundo mude.
         std::thread::sleep(std::time::Duration::from_millis(1100));
@@ -438,10 +430,7 @@ mod testes {
 
     #[test]
     fn guarda_so_os_ultimos_automaticos() {
-        let d = tempfile::tempdir().unwrap();
-        let p = Pastas::em(d.path());
-        mundo_teste(&p, "A", b"v1");
-        criar(&p, "inst", "A", Motivo::Manual).unwrap();
+        let (_d, p, _) = com_backup("A");
         for _ in 0..(AUTOMATICOS_POR_MUNDO + 2) {
             criar(&p, "inst", "A", Motivo::Automatico).unwrap();
         }
@@ -452,8 +441,7 @@ mod testes {
 
     #[test]
     fn recusa_caminhos_perigosos() {
-        let d = tempfile::tempdir().unwrap();
-        let p = Pastas::em(d.path());
+        let (_d, p) = Pastas::temporarias();
         assert!(criar(&p, "inst", "../fora", Motivo::Manual).is_err());
         assert!(restaurar(&p, "inst", "A", "../../x.zip").is_err());
         assert!(caminho_seguro("../x").is_none());
