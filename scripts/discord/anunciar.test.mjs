@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { montarEmbed, parseChangelog } from './anunciar.mjs';
+import { montarEmbed, montarMensagemAtualizacoes, montarMensagemLauncher, parseChangelog } from './anunciar.mjs';
 
 const CHANGELOG = `# Changelog
 
@@ -48,6 +48,20 @@ test('versão inexistente devolve categorias vazias', () => {
   assert.deepEqual(c, { adicionado: [], alterado: [], corrigido: [] });
   const embed = montarEmbed({ versao: '9.9.9', categorias: c, linkRelease: 'https://x' });
   assert.equal(embed.fields.length, 0);
+});
+
+test('canal de atualizações marca @everyone junto do embed', () => {
+  const embed = montarEmbed({ versao: '1.0.0', categorias: { adicionado: [], alterado: [], corrigido: [] }, linkRelease: 'https://x' });
+  const msg = montarMensagemAtualizacoes({ embed });
+  assert.equal(msg.content, '@everyone');
+  assert.deepEqual(msg.embeds, [embed]);
+  assert.deepEqual(msg.allowed_mentions, { parse: ['everyone'] });
+});
+
+test('canal do launcher não marca ninguém', () => {
+  const msg = montarMensagemLauncher({ versao: '1.0.0', linkRelease: 'https://x', assets: [] });
+  assert.deepEqual(msg.allowed_mentions, { parse: [] });
+  assert.equal(msg.content.includes('@'), false);
 });
 
 test('corta os campos em 1024 e o embed em 6000', () => {

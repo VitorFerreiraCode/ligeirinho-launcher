@@ -106,6 +106,15 @@ export function montarEmbed({ versao, categorias, linkRelease, agora = new Date(
   };
 }
 
+// Mensagem do canal de atualizações: marca @everyone junto do embed (é o único aviso de nova versão).
+export function montarMensagemAtualizacoes({ embed }) {
+  return {
+    content: '@everyone',
+    embeds: [embed],
+    allowed_mentions: { parse: ['everyone'] },
+  };
+}
+
 // Mensagem do canal do launcher: um botão de link por plataforma, numa linha de ação (type 1).
 export function montarMensagemLauncher({ versao, linkRelease, assets }) {
   const botoes = [];
@@ -181,15 +190,16 @@ async function main() {
   }
 
   const embed = montarEmbed({ versao, categorias, linkRelease });
+  const mensagemAtualizacoes = montarMensagemAtualizacoes({ embed });
   const mensagemLauncher = montarMensagemLauncher({ versao, linkRelease, assets });
 
   if (values['dry-run']) {
-    console.log(JSON.stringify({ atualizacoes: { embeds: [embed] }, launcher: mensagemLauncher }, null, 2));
+    console.log(JSON.stringify({ atualizacoes: mensagemAtualizacoes, launcher: mensagemLauncher }, null, 2));
     return;
   }
 
   const token = exigirEnv('DISCORD_BOT_TOKEN');
-  await enviar(exigirEnv('DISCORD_CANAL_ATUALIZACOES'), { embeds: [embed] }, token);
+  await enviar(exigirEnv('DISCORD_CANAL_ATUALIZACOES'), mensagemAtualizacoes, token);
   await enviar(exigirEnv('DISCORD_CANAL_LAUNCHER'), mensagemLauncher, token);
   console.log(`Anúncio da v${versao} enviado.`);
 }
