@@ -38,6 +38,10 @@ pub struct VinculoDiscord {
     pub nome_exibicao: String,
     pub avatar_url: Option<String>,
     pub vinculado_em: String,
+    /// Segredo do vínculo (a API só guarda o hash), cifrado com o cofre das contas. Vínculos
+    /// feitos antes da 1.0.3 não têm: a API não deixa o launcher apagá-los.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_vinculo: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -22,6 +22,9 @@ const TEMPO_MAX: Duration = Duration::from_secs(180);
 #[serde(rename_all = "camelCase")]
 pub struct ResultadoVinculo {
     pub vinculo: VinculoDiscord,
+    /// Token em claro devolvido pela API: quem chama guarda cifrado no cofre e não manda para a tela.
+    #[serde(skip)]
+    pub token_vinculo: Option<String>,
     pub entrou_no_servidor: bool,
     pub ja_estava: bool,
 }
@@ -29,6 +32,9 @@ pub struct ResultadoVinculo {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RespostaApi {
+    /// Ausente em servidores antigos.
+    #[serde(default)]
+    token_vinculo: Option<String>,
     id: String,
     usuario: String,
     #[serde(default)]
@@ -162,17 +168,81 @@ pub async fn vincular(
     let r: RespostaApi = resp.json().await.map_err(|e| Erro::Api(format!("Resposta inválida do servidor: {e}")))?;
     let nome = r.nome_exibicao.filter(|n| !n.is_empty()).unwrap_or_else(|| r.usuario.clone());
     Ok(ResultadoVinculo {
-        vinculo: VinculoDiscord { id: r.id, usuario: r.usuario, nome_exibicao: nome, avatar_url: r.avatar_url, vinculado_em: chrono::Utc::now().to_rfc3339() },
+        token_vinculo: r.token_vinculo.filter(|t| !t.is_empty()),
+        vinculo: VinculoDiscord {
+            id: r.id,
+            usuario: r.usuario,
+            nome_exibicao: nome,
+            avatar_url: r.avatar_url,
+            vinculado_em: chrono::Utc::now().to_rfc3339(),
+            token_vinculo: None,
+        },
         entrou_no_servidor: r.entrou_no_servidor,
         ja_estava: r.ja_estava,
     })
 }
 
-/// Avisa a API que o vínculo acabou. Falha não importa: o vínculo local já foi apagado.
-pub async fn desvincular(http: &reqwest::Client, api: &str, id: &str) {
+/// Avisa a API que o vínculo acabou, com o token do vínculo (em claro). Falha não importa: o
+/// vínculo local já foi apagado. Sem token (vínculo antigo) a API recusa; só o admin apaga esses.
+pub async fn desvincular(http: &reqwest::Client, api: &str, id: &str, token: Option<&str>) {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return;
     }
+    let Some(token) = token.filter(|t| !t.is_empty()) else { return };
     let url = format!("{}/v1/discord/vinculo/{id}", api.trim_end_matches('/'));
-    let _ = http.delete(&url).timeout(Duration::from_secs(10)).send().await;
+    let _ = http.delete(&url).bearer_auth(token).timeout(Duration::from_secs(10)).send().await;
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    /// Servidor mínimo que responde 204 a tudo e devolve o texto da requisição recebida.
+    async fn servidor_eco() -> (String, tokio::task::JoinHandle<String>) {
+        let l = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let h = tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let n = s.read(&mut buf).await.unwrap();
+            let _ = s.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").await;
+            String::from_utf8_lossy(&buf[..n]).into_owned()
+        });
+        (base, h)
+    }
+
+    #[tokio::test]
+    async fn desvincular_manda_o_token_no_bearer() {
+        let (base, h) = servidor_eco().await;
+        desvincular(&reqwest::Client::new(), &base, "123", Some("segredo-abc")).await;
+        let req = h.await.unwrap().to_lowercase();
+        assert!(req.starts_with("delete /v1/discord/vinculo/123 "), "{req}");
+        assert!(req.contains("authorization: bearer segredo-abc"), "{req}");
+    }
+
+    #[tokio::test]
+    async fn desvincular_sem_token_nem_chama_a_api() {
+        // Porta sem ninguém: se tentasse chamar, só falharia em silêncio; o ponto é não travar nem entrar em pânico.
+        desvincular(&reqwest::Client::new(), "http://127.0.0.1:9", "123", None).await;
+        desvincular(&reqwest::Client::new(), "http://127.0.0.1:9", "12 3", Some("x")).await;
+    }
+
+    #[test]
+    fn resposta_da_api_com_e_sem_token() {
+        let nova: RespostaApi = serde_json::from_str(r#"{"tokenVinculo":"abc","id":"1","usuario":"u"}"#).unwrap();
+        assert_eq!(nova.token_vinculo.as_deref(), Some("abc"));
+        let antiga: RespostaApi = serde_json::from_str(r#"{"id":"1","usuario":"u"}"#).unwrap();
+        assert_eq!(antiga.token_vinculo, None);
+    }
+
+    #[test]
+    fn token_nao_vai_para_a_tela() {
+        let r = ResultadoVinculo {
+            vinculo: VinculoDiscord::default(),
+            token_vinculo: Some("segredo".into()),
+            entrou_no_servidor: false,
+            ja_estava: true,
+        };
+        assert!(!serde_json::to_string(&r).unwrap().contains("segredo"));
+    }
 }

@@ -1170,12 +1170,24 @@ async fn discord_vincular() -> Result<ligeirinho_core::discord::ResultadoVinculo
     }
     let r = ligeirinho_core::discord::vincular(&net::cliente(), client_mod::API, id, &abrir_no_navegador, rx).await;
     VINCULO_EM_CURSO.lock().unwrap().take();
-    let r = r.map_err(|e| e.to_string())?;
+    let mut r = r.map_err(|e| e.to_string())?;
+    // O token do vínculo vai para o disco cifrado pelo cofre das contas (nunca em texto puro).
+    if let Some(token) = r.token_vinculo.take() {
+        if ligeirinho_core::contas::cofre::protecao().is_none() {
+            let raiz = pastas.raiz.clone();
+            let _ = tokio::task::spawn_blocking(move || ligeirinho_core::contas::cofre::iniciar(&raiz)).await;
+        }
+        match ligeirinho_core::contas::cofre::proteger(&token) {
+            Ok(cifrado) => r.vinculo.token_vinculo = Some(cifrado),
+            Err(e) => eprintln!("[discord] não deu para guardar o token do vínculo: {e}"),
+        }
+    }
     let total = system::memoria_total_mb();
     let mut c = config::ler(&pastas, total);
     c.discord_vinculo = Some(r.vinculo.clone());
     c.discord_perguntado = true;
     config::gravar(&pastas, &c).map_err(|e| e.to_string())?;
+    r.vinculo.token_vinculo = None; // a tela não precisa do segredo, nem cifrado
     Ok(r)
 }
 
@@ -1194,7 +1206,18 @@ async fn discord_desvincular() -> Result<(), String> {
     let mut c = config::ler(&pastas, system::memoria_total_mb());
     let Some(v) = c.discord_vinculo.take() else { return Ok(()) };
     config::gravar(&pastas, &c).map_err(|e| e.to_string())?;
-    ligeirinho_core::discord::desvincular(&net::cliente(), client_mod::API, &v.id).await;
+    // Sem o cofre ou com o token ilegível, não há o que mandar: a API recusa e o vínculo some só daqui.
+    let token = match v.token_vinculo.as_deref() {
+        Some(cifrado) => {
+            if ligeirinho_core::contas::cofre::protecao().is_none() {
+                let raiz = pastas.raiz.clone();
+                let _ = tokio::task::spawn_blocking(move || ligeirinho_core::contas::cofre::iniciar(&raiz)).await;
+            }
+            ligeirinho_core::contas::cofre::abrir(cifrado).ok()
+        }
+        None => None,
+    };
+    ligeirinho_core::discord::desvincular(&net::cliente(), client_mod::API, &v.id, token.as_deref()).await;
     Ok(())
 }
 
