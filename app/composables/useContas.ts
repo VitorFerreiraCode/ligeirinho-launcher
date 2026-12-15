@@ -1,6 +1,7 @@
 // Contas Microsoft (M4). Os tokens nunca saem do núcleo: o front só vê nome, UUID e skin.
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { comLinkLogin } from '~/composables/useLinkLogin'
 import { noTauri } from '~/composables/useNucleo'
 
 export interface Conta {
@@ -53,7 +54,7 @@ export async function entrar(modo: 'navegador' | 'codigo') {
     ? await listen<CodigoLogin>('login-codigo', ({ payload }) => (e.value.codigo = payload))
     : null
   try {
-    await invoke<Conta>(modo === 'navegador' ? 'entrar_navegador' : 'entrar_codigo')
+    await comLinkLogin('microsoft', () => invoke<Conta>(modo === 'navegador' ? 'entrar_navegador' : 'entrar_codigo'))
     await carregarContas()
   } catch (err) {
     const msg = String(err)

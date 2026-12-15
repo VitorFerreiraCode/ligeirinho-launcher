@@ -52,7 +52,10 @@ struct ErroApi {
     erro: Option<String>,
 }
 
-fn url_autorizacao(client_id: &str, state: &str) -> String {
+fn url_autorizacao(client_id: &str, state: &str) -> Resultado<String> {
+    if client_id.is_empty() || !client_id.chars().all(|c| c.is_ascii_digit()) {
+        return Err(Erro::Login("Esta versão do Ligeirinho foi compilada sem o ID do Discord, então não dá para vincular.".into()));
+    }
     let mut u = Url::parse("https://discord.com/oauth2/authorize").expect("url fixa");
     u.query_pairs_mut()
         .append_pair("client_id", client_id)
@@ -61,7 +64,7 @@ fn url_autorizacao(client_id: &str, state: &str) -> String {
         .append_pair("redirect_uri", REDIRECT)
         .append_pair("state", state)
         .append_pair("prompt", "consent");
-    u.into()
+    Ok(u.into())
 }
 
 fn novo_state() -> Resultado<String> {
@@ -131,6 +134,16 @@ async fn esperar_codigo(listener: TcpListener, state: &str) -> Resultado<String>
     }
 }
 
+/// O `code` do Discord, ou o erro de quem cancelou ou deixou passar `tempo`.
+async fn codigo_ou_desistir(listener: TcpListener, state: &str, tempo: Duration, cancelar: oneshot::Receiver<()>) -> Resultado<String> {
+    tokio::select! {
+        r = tokio::time::timeout(tempo, esperar_codigo(listener, state)) => {
+            r.map_err(|_| Erro::Login("O tempo para autorizar acabou. Tente de novo.".into()))?
+        }
+        _ = cancelar => Err(Erro::Cancelado),
+    }
+}
+
 /// Fluxo completo: abre o navegador, espera a autorização (até 3 min ou `cancelar`) e troca o code na API.
 pub async fn vincular(
     http: &reqwest::Client,
@@ -139,18 +152,14 @@ pub async fn vincular(
     abrir: &(dyn Fn(&str) + Sync),
     cancelar: oneshot::Receiver<()>,
 ) -> Resultado<ResultadoVinculo> {
+    let state = novo_state()?;
+    let autorizar = url_autorizacao(client_id, &state)?;
     let listener = TcpListener::bind(("127.0.0.1", PORTA))
         .await
         .map_err(|_| Erro::Login("A porta local 47613 está em uso. Feche o que a usa (ou outra janela de vínculo) e tente de novo.".into()))?;
-    let state = novo_state()?;
-    abrir(&url_autorizacao(client_id, &state));
+    abrir(&autorizar);
 
-    let code = tokio::select! {
-        r = tokio::time::timeout(TEMPO_MAX, esperar_codigo(listener, &state)) => {
-            r.map_err(|_| Erro::Login("Tempo esgotado esperando a autorização no navegador.".into()))??
-        }
-        _ = cancelar => return Err(Erro::Cancelado),
-    };
+    let code = codigo_ou_desistir(listener, &state, TEMPO_MAX, cancelar).await?;
 
     let url = format!("{}/v1/discord/vincular", api.trim_end_matches('/'));
     let resp = http
@@ -209,6 +218,22 @@ mod testes {
             String::from_utf8_lossy(&buf[..n]).into_owned()
         });
         (base, h)
+    }
+
+    #[test]
+    fn sem_client_id_da_erro_claro() {
+        for id in ["", "abc"] {
+            assert!(url_autorizacao(id, "s").unwrap_err().to_string().contains("sem o ID do Discord"));
+        }
+        assert!(url_autorizacao("123", "s").unwrap().starts_with("https://discord.com/oauth2/authorize?client_id=123&"));
+    }
+
+    #[tokio::test]
+    async fn espera_acaba_no_tempo() {
+        let l = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let (_tx, rx) = oneshot::channel();
+        let e = codigo_ou_desistir(l, "s", Duration::from_millis(50), rx).await.unwrap_err();
+        assert_eq!(e.to_string(), "O tempo para autorizar acabou. Tente de novo.");
     }
 
     #[tokio::test]

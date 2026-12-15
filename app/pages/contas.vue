@@ -75,6 +75,7 @@ async function copiarCodigo() {
       </div>
     </div>
 
+    <LinkLogin v-if="ocupado" origem="microsoft" />
     <p v-if="contas.erro || erroAcao" class="erro" role="alert">{{ contas.erro || erroAcao }}</p>
     <p v-if="!noApp" class="apagado">{{ t('Abra pelo app (pnpm app:dev) para entrar.') }}</p>
   </section>

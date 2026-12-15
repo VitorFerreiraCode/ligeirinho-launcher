@@ -1,5 +1,6 @@
 // Servidor do Ligeirinho no Discord. O link abre pelo núcleo, que só conhece este convite.
 import { invoke } from '@tauri-apps/api/core'
+import { comLinkLogin } from '~/composables/useLinkLogin'
 import { noTauri } from '~/composables/useNucleo'
 import type { VinculoDiscord } from '~/composables/useConfig'
 
@@ -17,7 +18,7 @@ export interface ResultadoVinculo {
 }
 
 /** Abre o navegador, espera a autorização (até 3 min) e salva o vínculo. Rejeita com a mensagem pronta. */
-export const vincularDiscord = () => invoke<ResultadoVinculo>('discord_vincular')
+export const vincularDiscord = () => comLinkLogin('discord', () => invoke<ResultadoVinculo>('discord_vincular'))
 export const cancelarVinculoDiscord = () => invoke<void>('discord_cancelar')
 export const desvincularDiscord = () => invoke<void>('discord_desvincular')
 

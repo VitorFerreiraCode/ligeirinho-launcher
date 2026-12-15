@@ -146,6 +146,11 @@ async function cancelarVinculo() {
   await cancelarVinculoDiscord().catch(() => {})
 }
 
+// Sair da tela encerra a espera: senão o próximo "Vincular" diria que já existe um em andamento.
+onBeforeUnmount(() => {
+  if (vinculando.value) void cancelarVinculo()
+})
+
 async function desvincular() {
   vinculoOk.value = ''
   vinculoErro.value = ''
@@ -311,6 +316,7 @@ watch(
             <button v-else-if="cfg.discordVinculo" type="button" class="botao-2" @click="desvincular">{{ t('Desvincular') }}</button>
             <button v-else type="button" class="botao" @click="vincular">{{ t('Vincular Discord') }}</button>
           </div>
+          <LinkLogin v-if="vinculando" origem="discord" />
           <p v-if="vinculoOk" class="ok" role="status">{{ vinculoOk }}</p>
           <p v-if="vinculoErro" class="erro" role="alert">{{ vinculoErro }}</p>
           <div class="campo">
@@ -318,7 +324,7 @@ watch(
               <span>{{ t('Servidor do Ligeirinho') }}</span>
               <small class="apagado">{{ t('Novidades, atualizações, suporte e gente para jogar.') }} <code>discord.gg/S6rpXw4njK</code></small>
             </div>
-            <button type="button" class="botao-2" @click="abrirDiscord().catch(() => {})">{{ t('Entrar no servidor') }}</button>
+            <button type="button" class="botao-2" @click="abrirDiscord().catch((e) => (vinculoErro = String(e)))">{{ t('Entrar no servidor') }}</button>
           </div>
           <div class="campo">
             <div class="rotulo-campo">

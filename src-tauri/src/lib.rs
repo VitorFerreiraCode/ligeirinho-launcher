@@ -2,6 +2,7 @@
 // Camada Tauri fina: a lógica fica em `ligeirinho-core`, e o webview só fala com ela por comandos e eventos.
 
 mod bandeja;
+mod navegador;
 mod presenca;
 
 use std::sync::{Arc, Mutex};
@@ -1156,10 +1157,49 @@ async fn protecao_contas(contas: State<'_, Arc<Contas>>) -> Result<&'static str,
 }
 
 /// Abre o navegador do sistema. Só pelo núcleo: o webview não ganha um "abrir qualquer link".
-fn abrir_no_navegador(url: &str) {
-    if let Err(e) = open::that_detached(url) {
-        eprintln!("[contas] não abriu o navegador: {e}");
-    }
+async fn abrir_no_navegador(url: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || navegador::abrir(&url))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Não consegui abrir o navegador ({e})."))
+}
+
+/// Links de login esperando a pessoa autorizar, por origem ("discord" ou "microsoft").
+static LINKS_LOGIN: Mutex<std::collections::BTreeMap<&'static str, String>> = Mutex::new(std::collections::BTreeMap::new());
+
+#[derive(Clone, Serialize)]
+struct LinkLogin {
+    origem: &'static str,
+    url: String,
+    /// Por que o navegador não abriu, se não abriu.
+    falha: Option<String>,
+}
+
+/// Mostra o link de login na tela (evento `login-link`) e tenta abrir o navegador. Se não abrir,
+/// repete o evento com a falha; a espera continua, porque o link ainda vale.
+fn abrir_login(app: &AppHandle, origem: &'static str, url: &str) {
+    LINKS_LOGIN.lock().unwrap().insert(origem, url.to_string());
+    let mut link = LinkLogin { origem, url: url.to_string(), falha: None };
+    let _ = app.emit("login-link", link.clone());
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = abrir_no_navegador(link.url.clone()).await {
+            eprintln!("[login] {e}");
+            link.falha = Some(e);
+            let _ = app.emit("login-link", link);
+        }
+    });
+}
+
+fn esquecer_link(origem: &str) {
+    LINKS_LOGIN.lock().unwrap().remove(origem);
+}
+
+/// Abre de novo o link do login em andamento. A tela diz só a origem, nunca a URL.
+#[tauri::command]
+async fn login_link_abrir(origem: String) -> Result<(), String> {
+    let url = LINKS_LOGIN.lock().unwrap().get(origem.as_str()).cloned();
+    abrir_no_navegador(url.ok_or("Esse login já terminou. Comece de novo.")?).await
 }
 
 /// Convite permanente do servidor do Ligeirinho no Discord.
@@ -1167,8 +1207,8 @@ const DISCORD_CONVITE: &str = "https://discord.gg/S6rpXw4njK";
 
 /// Abre o convite do Discord no navegador (ou no app do Discord, se ele cuidar desses links).
 #[tauri::command]
-fn abrir_discord() {
-    abrir_no_navegador(DISCORD_CONVITE);
+async fn abrir_discord() -> Result<(), String> {
+    abrir_no_navegador(DISCORD_CONVITE.into()).await
 }
 
 /// Cancelamento do vínculo em andamento (só um por vez).
@@ -1176,10 +1216,8 @@ static VINCULO_EM_CURSO: Mutex<Option<oneshot::Sender<()>>> = Mutex::new(None);
 
 /// Vincula o Discord: abre o navegador, espera a autorização e salva o vínculo na config.
 #[tauri::command]
-async fn discord_vincular() -> Result<ligeirinho_core::discord::ResultadoVinculo, String> {
-    let id = presenca::DISCORD_ID
-        .filter(|i| !i.is_empty() && i.chars().all(|c| c.is_ascii_digit()))
-        .ok_or("Esta versão do Ligeirinho foi compilada sem o ID do Discord, então não dá para vincular.")?;
+async fn discord_vincular(app: AppHandle) -> Result<ligeirinho_core::discord::ResultadoVinculo, String> {
+    let id = presenca::DISCORD_ID.unwrap_or_default();
     let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
     let (tx, rx) = oneshot::channel();
     {
@@ -1189,8 +1227,10 @@ async fn discord_vincular() -> Result<ligeirinho_core::discord::ResultadoVinculo
         }
         *em_curso = Some(tx);
     }
-    let r = ligeirinho_core::discord::vincular(&net::cliente(), client_mod::API, id, &abrir_no_navegador, rx).await;
+    let abrir = move |url: &str| abrir_login(&app, "discord", url);
+    let r = ligeirinho_core::discord::vincular(&net::cliente(), client_mod::API, id, &abrir, rx).await;
     VINCULO_EM_CURSO.lock().unwrap().take();
+    esquecer_link("discord");
     let mut r = r.map_err(|e| e.to_string())?;
     // O token do vínculo vai para o disco cifrado pelo cofre das contas (nunca em texto puro).
     if let Some(token) = r.token_vinculo.take() {
@@ -1245,8 +1285,11 @@ async fn discord_desvincular() -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn entrar_navegador(contas: State<'_, Arc<Contas>>) -> Result<Conta, String> {
-    contas.entrar_navegador(&abrir_no_navegador).await.texto()
+async fn entrar_navegador(app: AppHandle, contas: State<'_, Arc<Contas>>) -> Result<Conta, String> {
+    let abrir = move |url: &str| abrir_login(&app, "microsoft", url);
+    let r = contas.entrar_navegador(&abrir).await.texto();
+    esquecer_link("microsoft");
+    r
 }
 
 /// Login por código: o código vai para a tela pelo evento `login-codigo` e a página da
@@ -1255,9 +1298,11 @@ async fn entrar_navegador(contas: State<'_, Arc<Contas>>) -> Result<Conta, Strin
 async fn entrar_codigo(app: AppHandle, contas: State<'_, Arc<Contas>>) -> Result<Conta, String> {
     let ao_receber = move |c: &CodigoDispositivo| {
         let _ = app.emit("login-codigo", c.clone());
-        abrir_no_navegador(&c.verification_uri);
+        abrir_login(&app, "microsoft", &c.verification_uri);
     };
-    contas.entrar_codigo(&ao_receber).await.texto()
+    let r = contas.entrar_codigo(&ao_receber).await.texto();
+    esquecer_link("microsoft");
+    r
 }
 
 #[tauri::command]
@@ -1349,12 +1394,12 @@ async fn conteudo_projeto(id_ou_slug: String) -> Result<conteudo::ProjetoComplet
 /// Abre no navegador do sistema um link da página do projeto. Só https, e só de quem o Modrinth
 /// listou: o webview não ganha um "abrir qualquer link".
 #[tauri::command]
-fn conteudo_abrir_link(url: String) -> Result<(), String> {
+async fn conteudo_abrir_link(url: String) -> Result<(), String> {
     let url = url.trim();
     if !url.starts_with("https://") || url.len() < 12 || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err("Só links https abrem no navegador.".into());
     }
-    open::that_detached(url).map_err(|e| e.to_string())
+    abrir_no_navegador(url.to_string()).await
 }
 
 #[tauri::command]
@@ -1972,6 +2017,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             info_app,
             abrir_discord,
+            login_link_abrir,
             discord_vincular,
             discord_cancelar,
             discord_desvincular,

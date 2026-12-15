@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Primeira execução guiada: boas-vindas → conta → comunidade → do seu jeito → onde jogar.
 // Aparece uma vez (config.guiaConcluido); "Pular" também conta como visto.
-import { contaAtiva, entrar, useContas } from '~/composables/useContas'
+import { cancelarLogin, contaAtiva, entrar, useContas } from '~/composables/useContas'
 import { gravarConfig, lerConfig, type Config } from '~/composables/useConfig'
 import { abrirDiscord, cancelarVinculoDiscord, textoVinculo, vincularDiscord } from '~/composables/useDiscord'
 import { useJogo } from '~/composables/useJogo'
@@ -96,6 +96,8 @@ async function vincularAgora() {
 
 async function concluir() {
   aberto.value = false
+  // Fechar o guia encerra a espera do Discord, que só aparece aqui.
+  if (vinculando.value) void cancelarConexao()
   if (!cfg.value) return
   try {
     cfg.value = await gravarConfig({ ...cfg.value, guiaConcluido: true })
@@ -140,7 +142,9 @@ async function modpackPronto() {
           <button type="button" class="botao" :disabled="contas.login !== 'parado'" @click="entrar('navegador')">
             {{ contas.login === 'navegador' ? t('Esperando o navegador…') : t('Entrar com a Microsoft') }}
           </button>
+          <button v-if="contas.login !== 'parado'" type="button" class="botao-2" @click="cancelarLogin()">{{ t('Cancelar') }}</button>
         </div>
+        <LinkLogin v-if="contas.login !== 'parado'" origem="microsoft" />
         <p v-if="contas.erro" class="erro" role="alert">{{ contas.erro }}</p>
       </template>
       <p class="apagado">{{ t('Depois de entrar uma vez, dá para jogar sem internet nos mundos locais.') }}</p>
@@ -163,6 +167,7 @@ async function modpackPronto() {
           {{ entrouNoDiscord ? t('Abrir o convite de novo') : t('Só entrar pelo convite') }}
         </button>
       </div>
+      <LinkLogin v-if="vinculando" origem="discord" />
       <p v-if="vinculoOk" class="ok" role="status">{{ vinculoOk }}</p>
       <p v-if="vinculoErro" class="erro" role="alert">{{ vinculoErro }}</p>
       <p v-else-if="entrouNoDiscord && !vinculoOk" class="ok">{{ t('Convite aberto. Aceite no Discord e volte aqui para continuar.') }}</p>
