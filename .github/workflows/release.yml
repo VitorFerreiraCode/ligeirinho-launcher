@@ -76,8 +76,48 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: 'Ligeirinho Launcher ${{ github.ref_name }}'
           releaseBody: 'Novidades em https://github.com/VitorFerreiraCode/ligeirinho-site (página Novidades).'
-          releaseDraft: true
+          releaseDraft: ${{ !contains(github.ref_name, '-tester.') }}
           # Sem pré-release: o updater lê /releases/latest, que ignora pré-releases.
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-tester.') }}
           includeUpdaterJson: true
           args: ${{ matrix.args }}
+
+  avisar-testers:
+    if: startsWith(github.ref_name, 'v') && contains(github.ref_name, '-tester.')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Publicar latest.json no canal de testes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir .
+          if ! gh release view canal-tester --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create canal-tester --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title 'Canal de testes do launcher' --notes 'latest.json para os testers.' --prerelease
+          fi
+          gh release upload canal-tester latest.json --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Avisar os testers pela API
+        env:
+          API_URL: ${{ vars.LIGEIRINHO_API_URL }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          versao="${TAG#v}"
+          versao="${versao%-tester.*}"
+          release_url="https://github.com/$REPO/releases/tag/$TAG"
+          manifesto_url="https://github.com/$REPO/releases/download/canal-tester/latest.json"
+          notas="$(git tag -n99 "$TAG" | sed '1d' | head -c 4000)"
+          [ -n "$notas" ] || notas="Versão de teste $TAG. Consulte o canal de testes para relatar o resultado."
+          jq -n --arg versao "$versao" --arg release "$release_url" --arg manifesto "$manifesto_url" --arg notas "$notas" \
+            '{produto:"launcher",versao:$versao,titulo:("Ligeirinho Launcher v"+$versao+" para teste"),notas:$notas,instrucoes:"Instale esta versão em um ambiente de teste e aprove ou reporte no canal de testers.",downloads:{releaseUrl:$release,manifestoUrl:$manifesto}}' > aviso.json
+          curl --fail-with-body -sS -X POST "${API_URL%/}/v1/admin/testes" \
+            -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' --data-binary @aviso.json
