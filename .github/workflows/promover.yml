@@ -40,5 +40,6 @@ jobs:
           fi
           git tag -a "$estavel_tag" "$tester^{commit}" -m "Ligeirinho Launcher $estavel"
           git push origin "$estavel_tag"
-          gh workflow run release.yml --ref "$estavel_tag"
+          # O workflow vem da main; o release.yml faz checkout da tag.
+          gh workflow run release.yml --ref main -f tag="$estavel_tag"
           gh workflow run discord-anuncio.yml --ref main -f versao="$estavel"

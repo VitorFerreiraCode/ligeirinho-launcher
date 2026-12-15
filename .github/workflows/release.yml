@@ -3,7 +3,13 @@
 name: Release
 
 on:
+  # A promoção roda este arquivo a partir da main e passa a tag: o código compilado é o da tag.
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag já criada que será publicada (ex.: v1.0.3)'
+        required: true
+        type: string
   push:
     tags: ['v*']
 
@@ -37,14 +43,22 @@ jobs:
       LIGEIRINHO_MOD_MANIFESTO: ${{ vars.LIGEIRINHO_MOD_MANIFESTO || 'https://github.com/VitorFerreiraCode/ligeirinho-launcher/releases/download/ligeirinho-client/manifesto.json' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
+      # A tag estável aponta para o commit da tag de teste, que ainda traz a versão -tester.N.
       - name: Ajustar versão estável no build manual
-        if: github.event_name == 'workflow_dispatch' && !contains(github.ref_name, '-tester.')
+        if: github.event_name == 'workflow_dispatch' && !contains(inputs.tag, '-tester.')
         shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
-          versao="${GITHUB_REF_NAME#v}"
+          versao="${TAG#v}"
           jq --arg versao "$versao" '.version = $versao' src-tauri/tauri.conf.json > src-tauri/tauri.conf.json.tmp
           mv src-tauri/tauri.conf.json.tmp src-tauri/tauri.conf.json
+          # O app mostra a versão do Cargo.toml.
+          sed "s/^version = \"[^\"]*\"/version = \"$versao\"/" src-tauri/Cargo.toml > src-tauri/Cargo.toml.tmp
+          mv src-tauri/Cargo.toml.tmp src-tauri/Cargo.toml
 
       - name: Dependências do Linux
         if: matrix.plataforma == 'ubuntu-22.04'
@@ -82,30 +96,30 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: 'Ligeirinho Launcher ${{ github.ref_name }}'
+          tagName: ${{ inputs.tag || github.ref_name }}
+          releaseName: 'Ligeirinho Launcher ${{ inputs.tag || github.ref_name }}'
           releaseBody: 'Novidades em https://github.com/VitorFerreiraCode/ligeirinho-site (página Novidades).'
-          releaseDraft: ${{ !contains(github.ref_name, '-tester.') }}
+          releaseDraft: ${{ !contains(inputs.tag || github.ref_name, '-tester.') }}
           # Sem pré-release: o updater lê /releases/latest, que ignora pré-releases.
-          prerelease: ${{ contains(github.ref_name, '-tester.') }}
+          prerelease: ${{ contains(inputs.tag || github.ref_name, '-tester.') }}
           includeUpdaterJson: true
           args: ${{ matrix.args }}
 
   avisar-testers:
-    if: startsWith(github.ref_name, 'v') && contains(github.ref_name, '-tester.')
+    if: startsWith(inputs.tag || github.ref_name, 'v') && contains(inputs.tag || github.ref_name, '-tester.')
     needs: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_name }}
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       - name: Publicar latest.json no canal de testes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir .
           if ! gh release view canal-tester --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -117,7 +131,7 @@ jobs:
         env:
           API_URL: ${{ vars.LIGEIRINHO_API_URL }}
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
           versao="${TAG#v}"
