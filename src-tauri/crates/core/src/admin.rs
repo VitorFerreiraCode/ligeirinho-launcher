@@ -1,8 +1,9 @@
-//! Painel de admin: a sessão sai do vínculo do Discord e fica cifrada pelo mesmo cofre das contas
-//! (`<dados>/admin.json`, nunca em texto puro).
+//! Painel de admin: a sessão sai da conta Minecraft logada (ou do vínculo do Discord) e fica cifrada
+//! pelo mesmo cofre das contas (`<dados>/admin.json`, nunca em texto puro).
 //!
-//! Liga em [`entrar`] (grava o arquivo) e desliga em [`sair`] (apaga o arquivo), também quando
-//! qualquer rota de admin responde 401/403.
+//! Liga em [`entrar`] (grava o arquivo) e desliga em [`sair`] (apaga o arquivo), também quando a API
+//! não aceita mais a sessão: 401 em qualquer rota ou 403 em `/v1/admin/eu`. Um 403 nas outras rotas
+//! pode ser só falta de nível (dev numa rota de admin), então a sessão é conferida antes de cair.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -19,6 +20,9 @@ use crate::{Erro, Resultado};
 
 const AVISO_MAX: usize = 1800;
 const NOTA_MAX: usize = 200;
+const MOTIVO_MAX: usize = 1000;
+const KEYS_MAX: u32 = 50;
+const TIPOS_KEY: [&str; 6] = ["tester", "dev", "admin", "owner", "premium_beta", "premium_vitalicio"];
 const TEMPO_MAX: Duration = Duration::from_secs(30);
 
 /// O que fica no disco: a sessão só cifrada.
@@ -29,6 +33,8 @@ struct Guardado {
     nome: String,
     #[serde(default)]
     expira_em: Option<String>,
+    #[serde(default)]
+    nivel: String,
 }
 
 /// O que a tela vê: nunca a sessão.
@@ -37,6 +43,8 @@ struct Guardado {
 pub struct Acesso {
     pub nome: String,
     pub expira_em: Option<String>,
+    /// `owner`, `admin` ou `dev`. Enquanto a API não disser, vale o menor.
+    pub nivel: String,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +55,14 @@ struct RespostaSessao {
     expira_em: Option<String>,
     #[serde(default, deserialize_with = "nulo")]
     nome: String,
+}
+
+#[derive(Deserialize)]
+struct RespostaEu {
+    #[serde(default, deserialize_with = "nulo")]
+    nome: String,
+    #[serde(default, deserialize_with = "nulo")]
+    nivel: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,9 +98,13 @@ pub struct Key {
     #[serde(deserialize_with = "texto")]
     pub id: String,
     #[serde(default, deserialize_with = "nulo")]
+    pub tipo: String,
+    #[serde(default, deserialize_with = "nulo")]
     pub nota: String,
     #[serde(default, deserialize_with = "data")]
     pub criada_em: Option<String>,
+    #[serde(default, deserialize_with = "data")]
+    pub expira_em: Option<String>,
     #[serde(default, deserialize_with = "nulo")]
     pub revogada: bool,
     #[serde(default)]
@@ -102,9 +122,85 @@ struct KeysNovas {
     keys: Vec<KeyNova>,
 }
 
-#[derive(Deserialize)]
-struct KeyNova {
-    key: String,
+/// Key recém-criada: é a única vez em que ela aparece em claro.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyNova {
+    #[serde(deserialize_with = "texto")]
+    pub id: String,
+    pub key: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub tipo: String,
+}
+
+/// Pedido de criação de keys, como a tela manda.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PedidoKeys {
+    pub tipo: String,
+    pub quantidade: u32,
+    #[serde(default)]
+    pub nota: String,
+    #[serde(default)]
+    pub expira_em: Option<String>,
+}
+
+/// Cargo do servidor do Discord.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CargoDiscord {
+    #[serde(deserialize_with = "texto")]
+    pub id: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub nome: String,
+    /// Número ou `#rrggbb`: a tela aceita os dois.
+    #[serde(default)]
+    pub cor: Option<Value>,
+}
+
+/// Cargo do Discord que cada tipo de key entrega. Sem valor = nenhum cargo.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CargosDiscord {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub admin: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dev: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub premium: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beta: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tester: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PremiumConta {
+    #[serde(default, deserialize_with = "nulo")]
+    pub ativo: bool,
+    #[serde(default, deserialize_with = "nulo")]
+    pub vitalicio: bool,
+    #[serde(default, deserialize_with = "data")]
+    pub ate: Option<String>,
+}
+
+/// Conta Minecraft que já entrou no launcher.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContaAdmin {
+    pub uuid: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub nome: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub cargos: Vec<String>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub premium: PremiumConta,
+    #[serde(default, deserialize_with = "nulo")]
+    pub selos: Vec<String>,
+    #[serde(default, deserialize_with = "data")]
+    pub primeiro_login_em: Option<String>,
+    #[serde(default)]
+    pub discord_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -161,9 +257,75 @@ pub struct Teste {
     /// Quando o aviso foi mandado no canal de testes. `None` = ainda não avisado.
     #[serde(default, deserialize_with = "data")]
     pub avisado_em: Option<String>,
-    /// Só no detalhe.
+    /// Só no detalhe, e só em testes antigos (antes dos itens).
     #[serde(default, deserialize_with = "nulo")]
     pub vereditos: Vec<Veredito>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub itens: Vec<Item>,
+}
+
+/// Uma mudança do teste, com o PR dela e o que os testers relataram.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Item {
+    #[serde(deserialize_with = "texto")]
+    pub id: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub titulo: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub descricao: String,
+    #[serde(default)]
+    pub pr: Option<PullRequest>,
+    /// `em_teste`, `aprovado` ou `reprovado`.
+    #[serde(default, deserialize_with = "nulo")]
+    pub status: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub resumo: Resumo,
+    #[serde(default, deserialize_with = "nulo")]
+    pub relatos: Vec<Relato>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PullRequest {
+    #[serde(default, deserialize_with = "nulo")]
+    pub repo: String,
+    #[serde(default)]
+    pub numero: Option<u64>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub url: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub branch: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Resumo {
+    #[serde(default, deserialize_with = "nulo")]
+    pub funcionando: u32,
+    #[serde(default, deserialize_with = "nulo")]
+    pub com_bug: u32,
+    #[serde(default, deserialize_with = "nulo")]
+    pub nao_funciona: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Relato {
+    #[serde(deserialize_with = "texto")]
+    pub tester: String,
+    /// `funcionando`, `com_bug` ou `nao_funciona`.
+    #[serde(default, deserialize_with = "nulo")]
+    pub status: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub mensagem: String,
+    #[serde(default)]
+    pub print_url: Option<String>,
+    #[serde(default)]
+    pub log_url: Option<String>,
+    /// `{so, versaoLauncher, versaoMinecraft?, loader?}` ou texto: a tela mostra os dois.
+    #[serde(default)]
+    pub sistema: Option<Value>,
+    #[serde(default, deserialize_with = "data")]
+    pub em: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -247,13 +409,23 @@ fn ler(pastas: &Pastas) -> Option<Guardado> {
     crate::arquivos::ler_json::<Guardado>(&caminho(pastas)).filter(|g| !g.sessao.is_empty())
 }
 
-/// Nome e validade da sessão guardada, sem tocar na rede. `None` = painel desligado.
+/// Nível que a tela entende; o que não for conhecido vale o menor.
+fn nivel(n: &str) -> String {
+    if matches!(n, "owner" | "admin") { n } else { "dev" }.to_string()
+}
+
+/// Nome, nível e validade da sessão guardada, sem tocar na rede. `None` = painel desligado.
 pub fn acesso(pastas: &Pastas) -> Option<Acesso> {
-    ler(pastas).map(|g| Acesso { nome: g.nome, expira_em: g.expira_em })
+    ler(pastas).map(|g| Acesso { nivel: nivel(&g.nivel), nome: g.nome, expira_em: g.expira_em })
 }
 
 fn guardar(pastas: &Pastas, sessao: &str, acesso: &Acesso) -> Resultado<()> {
-    let g = Guardado { sessao: cofre::proteger(sessao)?, nome: acesso.nome.clone(), expira_em: acesso.expira_em.clone() };
+    let g = Guardado {
+        sessao: cofre::proteger(sessao)?,
+        nome: acesso.nome.clone(),
+        expira_em: acesso.expira_em.clone(),
+        nivel: acesso.nivel.clone(),
+    };
     crate::arquivos::gravar_json(&caminho(pastas), &g)
 }
 
@@ -297,10 +469,35 @@ async fn corpo<T: DeserializeOwned>(resp: reqwest::Response) -> Resultado<T> {
     resp.json().await.map_err(|e| Erro::Api(format!("Resposta inválida do servidor: {e}")))
 }
 
-/// Abre a sessão de admin com o vínculo do Discord guardado no launcher.
-pub async fn entrar(http: &reqwest::Client, api: &str, pastas: &Pastas, vinculo: Option<&VinculoDiscord>) -> Resultado<Acesso> {
-    let vinculo = vinculo.ok_or_else(|| Erro::Validacao("Vincule o seu Discord primeiro".into()))?;
+/// Guarda a sessão que a API abriu. O nível vem depois, em [`Painel::eu`].
+async fn abrir_sessao(pastas: &Pastas, resp: reqwest::Response, nome_padrao: &str) -> Resultado<Acesso> {
+    let r: RespostaSessao = corpo(resp).await?;
+    if r.sessao.is_empty() {
+        return Err(Erro::Api("Resposta inválida do servidor: veio sem sessão.".into()));
+    }
+    let nome = if r.nome.is_empty() { nome_padrao.to_string() } else { r.nome };
+    let acesso = Acesso { nome, expira_em: r.expira_em, nivel: nivel("") };
+    guardar(pastas, &r.sessao, &acesso)?;
+    Ok(acesso)
+}
+
+/// Abre a sessão de admin com a conta Minecraft logada (`conta` é o token dela na API). Se a API não
+/// aceitar a conta, tenta o vínculo do Discord guardado no launcher.
+pub async fn entrar(http: &reqwest::Client, api: &str, pastas: &Pastas, conta: Option<&str>, vinculo: Option<&VinculoDiscord>) -> Resultado<Acesso> {
     garantir_cofre(pastas).await;
+    if let Some(token) = conta {
+        let resp = http.post(url(api, "/v1/admin/sessao/conta")).timeout(TEMPO_MAX).bearer_auth(token).send().await.map_err(sem_conexao)?;
+        // Sem cargo (403), token da conta vencido (401) ou API antiga (404): segue pelo Discord.
+        if !matches!(resp.status().as_u16(), 401 | 403 | 404) {
+            return abrir_sessao(pastas, aceitar(resp).await?, "").await;
+        }
+    }
+    let vinculo = vinculo.ok_or_else(|| {
+        Erro::Validacao(match conta {
+            Some(_) => "Esta conta Minecraft não tem acesso ao painel. Para entrar pelo Discord, vincule o seu primeiro.".into(),
+            None => "Vincule o seu Discord primeiro".into(),
+        })
+    })?;
     let token = vinculo
         .token_vinculo
         .as_deref()
@@ -316,20 +513,9 @@ pub async fn entrar(http: &reqwest::Client, api: &str, pastas: &Pastas, vinculo:
     match resp.status().as_u16() {
         401 => return Err(Erro::Api("O seu vínculo do Discord não vale mais: desvincule e vincule de novo.".into())),
         403 => return Err(Erro::Api("Sua conta do Discord não tem permissão de administrador no servidor.".into())),
-        _ if !resp.status().is_success() => {
-            let status = resp.status();
-            return Err(Erro::Api(erro_da_api(resp).await.unwrap_or_else(|| format!("O servidor respondeu {status}."))));
-        }
         _ => {}
     }
-    let r: RespostaSessao = corpo(resp).await?;
-    if r.sessao.is_empty() {
-        return Err(Erro::Api("Resposta inválida do servidor: veio sem sessão.".into()));
-    }
-    let nome = if r.nome.is_empty() { vinculo.nome_exibicao.clone() } else { r.nome };
-    let acesso = Acesso { nome, expira_em: r.expira_em };
-    guardar(pastas, &r.sessao, &acesso)?;
-    Ok(acesso)
+    abrir_sessao(pastas, aceitar(resp).await?, &vinculo.nome_exibicao).await
 }
 
 /// Sai do painel: apaga a sessão daqui e avisa a API (se ela não responder, tudo bem).
@@ -341,7 +527,7 @@ pub async fn sair(http: &reqwest::Client, api: &str, pastas: &Pastas) {
     }
 }
 
-/// Pedido autenticado, com a resposta ainda sem conferir (ver [`conferir`]).
+/// Pedido autenticado, com a resposta ainda sem conferir (ver [`Painel::conferir`]).
 async fn enviar(http: &reqwest::Client, api: &str, pastas: &Pastas, metodo: Method, caminho: &str, dados: Option<Value>) -> Resultado<reqwest::Response> {
     let Some(s) = sessao(pastas).await else {
         apagar(pastas);
@@ -354,20 +540,17 @@ async fn enviar(http: &reqwest::Client, api: &str, pastas: &Pastas, metodo: Meth
     req.send().await.map_err(sem_conexao)
 }
 
-/// Deixa passar só o sucesso. 401/403 encerram a sessão guardada e devolvem o motivo.
-async fn conferir(pastas: &Pastas, resp: reqwest::Response) -> Resultado<reqwest::Response> {
+/// Deixa passar só o sucesso; nos outros casos devolve o erro e o detalhe da API.
+async fn aceitar(resp: reqwest::Response) -> Resultado<reqwest::Response> {
     let status = resp.status();
     if status.is_success() {
         return Ok(resp);
     }
     let padrao = match status.as_u16() {
         401 => "A sua sessão de admin acabou. Entre de novo.".to_string(),
-        403 => "Sua conta do Discord não tem permissão de administrador no servidor.".to_string(),
+        403 => "A sua conta não tem permissão para isso no painel.".to_string(),
         _ => format!("O servidor respondeu {status}."),
     };
-    if matches!(status.as_u16(), 401 | 403) {
-        apagar(pastas);
-    }
     Err(Erro::Api(erro_da_api(resp).await.unwrap_or(padrao)))
 }
 
@@ -377,6 +560,18 @@ fn conferir_id(id: &str) -> Resultado<&str> {
         return Err(Erro::Validacao("Identificador inválido.".into()));
     }
     Ok(id)
+}
+
+fn conferir_tipo(tipo: &str) -> Resultado<&str> {
+    if !TIPOS_KEY.contains(&tipo) {
+        return Err(Erro::Validacao("Tipo de key inválido.".into()));
+    }
+    Ok(tipo)
+}
+
+/// Texto digitado que vai na query da URL.
+fn na_url(texto: &str) -> String {
+    url::form_urlencoded::byte_serialize(texto.trim().as_bytes()).collect()
 }
 
 fn conferir_nota(nota: &str) -> Resultado<&str> {
@@ -400,16 +595,38 @@ impl Painel<'_> {
     }
 
     async fn mandar(&self, metodo: Method, caminho: &str, dados: Option<Value>) -> Resultado<reqwest::Response> {
-        conferir(self.pastas, enviar(self.http, self.api, self.pastas, metodo, caminho, dados).await?).await
+        self.conferir(enviar(self.http, self.api, self.pastas, metodo, caminho, dados).await?).await
     }
 
-    /// Confere a sessão na API.
-    pub async fn eu(&self) -> Resultado<()> {
-        self.mandar(Method::GET, "/v1/admin/eu", None).await.map(drop)
+    /// Deixa passar só o sucesso. 401 encerra a sessão; 403 confere antes se ela ainda vale.
+    async fn conferir(&self, resp: reqwest::Response) -> Resultado<reqwest::Response> {
+        match resp.status().as_u16() {
+            401 => apagar(self.pastas),
+            403 => drop(self.eu().await),
+            _ => {}
+        }
+        aceitar(resp).await
+    }
+
+    /// Confere a sessão na API e guarda o nome e o nível atuais. 401/403 encerram a sessão.
+    pub async fn eu(&self) -> Resultado<Acesso> {
+        let resp = enviar(self.http, self.api, self.pastas, Method::GET, "/v1/admin/eu", None).await?;
+        if matches!(resp.status().as_u16(), 401 | 403) {
+            apagar(self.pastas);
+        }
+        let r: RespostaEu = corpo(aceitar(resp).await?).await?;
+        // Saiu do painel durante o pedido: não regrava a sessão.
+        let mut g = ler(self.pastas).ok_or_else(|| Erro::Api("Entre no painel de admin de novo.".into()))?;
+        g.nivel = nivel(&r.nivel);
+        if !r.nome.is_empty() {
+            g.nome = r.nome;
+        }
+        crate::arquivos::gravar_json(&caminho(self.pastas), &g)?;
+        Ok(Acesso { nome: g.nome, expira_em: g.expira_em, nivel: g.nivel })
     }
 
     pub async fn membros(&self, busca: &str, so_testers: bool) -> Resultado<Vec<Membro>> {
-        let busca: String = url::form_urlencoded::byte_serialize(busca.trim().as_bytes()).collect();
+        let busca = na_url(busca);
         let filtro = if so_testers { "&soTesters=1" } else { "" };
         self.ler(&format!("/v1/admin/discord/membros?busca={busca}{filtro}")).await
     }
@@ -424,19 +641,59 @@ impl Painel<'_> {
         self.mandar(Method::POST, "/v1/admin/tester/convidar", Some(dados)).await.map(drop)
     }
 
-    pub async fn keys(&self) -> Resultado<Vec<Key>> {
-        self.ler("/v1/admin/tester/keys").await
+    /// Keys de um tipo, ou todas com `tipo` vazio.
+    pub async fn keys(&self, tipo: &str) -> Resultado<Vec<Key>> {
+        match tipo {
+            "" => self.ler("/v1/admin/keys").await,
+            _ => self.ler(&format!("/v1/admin/keys?tipo={}", conferir_tipo(tipo)?)).await,
+        }
     }
 
-    /// Gera uma key para copiar. É a única vez em que ela aparece em claro.
-    pub async fn gerar_key(&self, nota: &str) -> Resultado<String> {
-        let dados = json!({ "quantidade": 1, "nota": conferir_nota(nota)? });
-        let r: KeysNovas = corpo(self.mandar(Method::POST, "/v1/admin/tester/keys", Some(dados)).await?).await?;
-        r.keys.into_iter().next().map(|k| k.key).ok_or_else(|| Erro::Api("Resposta inválida do servidor: veio sem key.".into()))
+    /// Cria keys para copiar. É a única vez em que elas aparecem em claro.
+    pub async fn criar_keys(&self, pedido: &PedidoKeys) -> Resultado<Vec<KeyNova>> {
+        if !(1..=KEYS_MAX).contains(&pedido.quantidade) {
+            return Err(Erro::Validacao(format!("A quantidade vai de 1 a {KEYS_MAX}.")));
+        }
+        let mut dados = json!({ "tipo": conferir_tipo(&pedido.tipo)?, "quantidade": pedido.quantidade });
+        let nota = conferir_nota(&pedido.nota)?;
+        if !nota.is_empty() {
+            dados["nota"] = nota.into();
+        }
+        if let Some(quando) = pedido.expira_em.as_deref().filter(|q| !q.is_empty()) {
+            if chrono::DateTime::parse_from_rfc3339(quando).is_err() {
+                return Err(Erro::Validacao("Data de validade inválida.".into()));
+            }
+            dados["expiraEm"] = quando.into();
+        }
+        let r: KeysNovas = corpo(self.mandar(Method::POST, "/v1/admin/keys", Some(dados)).await?).await?;
+        if r.keys.is_empty() {
+            return Err(Erro::Api("Resposta inválida do servidor: veio sem key.".into()));
+        }
+        Ok(r.keys)
     }
 
     pub async fn revogar_key(&self, id: &str) -> Resultado<()> {
-        self.mandar(Method::DELETE, &format!("/v1/admin/tester/keys/{}", conferir_id(id)?), None).await.map(drop)
+        self.mandar(Method::DELETE, &format!("/v1/admin/keys/{}", conferir_id(id)?), None).await.map(drop)
+    }
+
+    pub async fn contas(&self, busca: &str) -> Resultado<Vec<ContaAdmin>> {
+        self.ler(&format!("/v1/admin/contas?busca={}", na_url(busca))).await
+    }
+
+    /// Cargos que existem no servidor do Discord.
+    pub async fn cargos(&self) -> Resultado<Vec<CargoDiscord>> {
+        self.ler("/v1/admin/discord/cargos").await
+    }
+
+    pub async fn cargos_discord(&self) -> Resultado<CargosDiscord> {
+        self.ler("/v1/admin/cargos-discord").await
+    }
+
+    pub async fn salvar_cargos_discord(&self, cargos: &CargosDiscord) -> Resultado<()> {
+        if cargos.tester.as_deref().is_none_or(str::is_empty) {
+            return Err(Erro::Validacao("Escolha o cargo de tester.".into()));
+        }
+        self.mandar(Method::PUT, "/v1/admin/cargos-discord", Some(json!(cargos))).await.map(drop)
     }
 
     pub async fn online(&self) -> Resultado<Online> {
@@ -447,13 +704,33 @@ impl Painel<'_> {
         self.ler("/v1/admin/testes").await
     }
 
-    /// Teste com os vereditos, no mesmo objeto ou separado em `{teste, vereditos}`.
+    /// Aprova o item (a API junta o PR). Conflito no PR volta como erro, com o detalhe da API.
+    pub async fn aprovar_item(&self, teste: &str, item: &str) -> Resultado<()> {
+        let caminho = format!("/v1/admin/testes/{}/itens/{}/aprovar", conferir_id(teste)?, conferir_id(item)?);
+        self.mandar(Method::POST, &caminho, None).await.map(drop)
+    }
+
+    pub async fn reprovar_item(&self, teste: &str, item: &str, motivo: &str) -> Resultado<()> {
+        let motivo = motivo.trim();
+        if motivo.is_empty() {
+            return Err(Erro::Validacao("Conte o motivo da reprovação.".into()));
+        }
+        if motivo.chars().count() > MOTIVO_MAX {
+            return Err(Erro::Validacao(format!("O motivo passou de {MOTIVO_MAX} caracteres.")));
+        }
+        let caminho = format!("/v1/admin/testes/{}/itens/{}/reprovar", conferir_id(teste)?, conferir_id(item)?);
+        self.mandar(Method::POST, &caminho, Some(json!({ "motivo": motivo }))).await.map(drop)
+    }
+
+    /// Teste com os itens e vereditos, no mesmo objeto ou separados em `{teste, itens, vereditos}`.
     pub async fn teste(&self, id: &str) -> Resultado<Teste> {
         let mut v: Value = self.ler(&format!("/v1/admin/testes/{}", conferir_id(id)?)).await?;
         if v["teste"].is_object() {
             let mut teste = v["teste"].take();
-            if v["vereditos"].is_array() {
-                teste["vereditos"] = v["vereditos"].take();
+            for lista in ["itens", "vereditos"] {
+                if v[lista].is_array() {
+                    teste[lista] = v[lista].take();
+                }
             }
             v = teste;
         }
@@ -477,7 +754,7 @@ impl Painel<'_> {
             let motivo = erro_da_api(resp).await.unwrap_or_else(|| "Este teste já foi avisado no canal.".into());
             return Ok(AvisoTeste { ja_avisado: Some(motivo) });
         }
-        conferir(self.pastas, resp).await?;
+        self.conferir(resp).await?;
         Ok(AvisoTeste { ja_avisado: None })
     }
 
@@ -511,36 +788,50 @@ mod testes {
 
     /// Servidor que responde uma vez com `status` e `corpo` e devolve a requisição recebida.
     async fn servidor(status: &'static str, corpo: &'static str) -> (String, tokio::task::JoinHandle<String>) {
+        let (base, h) = servidor_em_ordem(vec![(status, corpo)]).await;
+        (base, tokio::spawn(async move { h.await.unwrap().remove(0) }))
+    }
+
+    /// Servidor que dá uma resposta por conexão, na ordem, e devolve as requisições recebidas.
+    async fn servidor_em_ordem(respostas: Vec<(&'static str, &'static str)>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
         let l = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());
         let h = tokio::spawn(async move {
-            let (mut s, _) = l.accept().await.unwrap();
-            let mut recebido = Vec::new();
-            let mut buf = [0u8; 4096];
-            // Cabeçalho e corpo podem chegar em pacotes separados.
-            loop {
-                let n = s.read(&mut buf).await.unwrap();
-                recebido.extend_from_slice(&buf[..n]);
-                let texto = String::from_utf8_lossy(&recebido).to_lowercase();
-                let completo = texto.split_once("\r\n\r\n").is_some_and(|(cab, corpo)| {
-                    let tamanho = cab.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse().ok()).unwrap_or(0usize);
-                    corpo.len() >= tamanho
-                });
-                if n == 0 || completo {
-                    break;
-                }
+            let mut pedidos = Vec::new();
+            for (status, corpo) in respostas {
+                pedidos.push(atender(&l, status, corpo).await);
             }
-            let r = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}", corpo.len());
-            let _ = s.write_all(r.as_bytes()).await;
-            String::from_utf8_lossy(&recebido).into_owned()
+            pedidos
         });
         (base, h)
+    }
+
+    async fn atender(l: &tokio::net::TcpListener, status: &str, corpo: &str) -> String {
+        let (mut s, _) = l.accept().await.unwrap();
+        let mut recebido = Vec::new();
+        let mut buf = [0u8; 4096];
+        // Cabeçalho e corpo podem chegar em pacotes separados.
+        loop {
+            let n = s.read(&mut buf).await.unwrap();
+            recebido.extend_from_slice(&buf[..n]);
+            let texto = String::from_utf8_lossy(&recebido).to_lowercase();
+            let completo = texto.split_once("\r\n\r\n").is_some_and(|(cab, corpo)| {
+                let tamanho = cab.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse().ok()).unwrap_or(0usize);
+                corpo.len() >= tamanho
+            });
+            if n == 0 || completo {
+                break;
+            }
+        }
+        let r = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}", corpo.len());
+        let _ = s.write_all(r.as_bytes()).await;
+        String::from_utf8_lossy(&recebido).into_owned()
     }
 
     fn com_sessao() -> (tempfile::TempDir, Pastas) {
         cofre::chave_de_teste();
         let (d, p) = Pastas::temporarias();
-        guardar(&p, "sessao-secreta", &Acesso { nome: "Ana".into(), expira_em: None }).unwrap();
+        guardar(&p, "sessao-secreta", &Acesso { nome: "Ana".into(), expira_em: None, nivel: "admin".into() }).unwrap();
         (d, p)
     }
 
@@ -555,7 +846,7 @@ mod testes {
         let (_d, p) = Pastas::temporarias();
         let http = reqwest::Client::new();
         let (api, h) = servidor("200 OK", r#"{"sessao":"sessao-secreta","expiraEm":"2026-12-16T00:00:00Z","nome":"Ana"}"#).await;
-        let a = entrar(&http, &api, &p, Some(&v)).await.unwrap();
+        let a = entrar(&http, &api, &p, None, Some(&v)).await.unwrap();
         let req = h.await.unwrap();
         assert!(req.starts_with("POST /v1/admin/sessao "), "{req}");
         assert!(req.contains(r#""discordId":"42""#) && req.contains(r#""tokenVinculo":"tok-vinculo""#), "{req}");
@@ -576,14 +867,14 @@ mod testes {
         let v = vinculo();
         let (_d, p) = Pastas::temporarias();
         let http = reqwest::Client::new();
-        let e = entrar(&http, "http://127.0.0.1:9", &p, None).await.unwrap_err();
+        let e = entrar(&http, "http://127.0.0.1:9", &p, None, None).await.unwrap_err();
         assert_eq!(e.to_string(), "Vincule o seu Discord primeiro");
         let antigo = VinculoDiscord { token_vinculo: None, ..v.clone() };
-        let e = entrar(&http, "http://127.0.0.1:9", &p, Some(&antigo)).await.unwrap_err();
+        let e = entrar(&http, "http://127.0.0.1:9", &p, None, Some(&antigo)).await.unwrap_err();
         assert!(e.to_string().contains("precisa ser refeito"), "{e}");
         for (status, texto) in [("401 Unauthorized", "não vale mais"), ("403 Forbidden", "não tem permissão de administrador")] {
             let (api, _h) = servidor(status, "{}").await;
-            let e = entrar(&http, &api, &p, Some(&v)).await.unwrap_err();
+            let e = entrar(&http, &api, &p, None, Some(&v)).await.unwrap_err();
             assert!(e.to_string().contains(texto), "{e}");
         }
         assert!(acesso(&p).is_none());
@@ -614,7 +905,7 @@ mod testes {
         ] {
             let (_d, p) = com_sessao();
             let (api, _h) = servidor(status, corpo).await;
-            let e = Painel { http: &http, api: &api, pastas: &p }.online().await.unwrap_err();
+            let e = Painel { http: &http, api: &api, pastas: &p }.eu().await.unwrap_err();
             assert_eq!(e.to_string(), motivo);
             assert!(acesso(&p).is_none(), "{status} devia derrubar a sessão");
         }
@@ -703,6 +994,216 @@ mod testes {
         let (api, _h) = servidor("401 Unauthorized", "{}").await;
         assert!(Painel { http: &http, api: &api, pastas: &p }.avisar_teste("5", false).await.is_err());
         assert!(acesso(&p).is_none());
+    }
+
+    const SESSAO: &str = r#"{"sessao":"sessao-secreta","expiraEm":"2026-12-16T00:00:00Z","nome":"Ana"}"#;
+
+    #[tokio::test]
+    async fn entrar_pela_conta_minecraft_nao_usa_o_discord() {
+        let v = vinculo();
+        let (_d, p) = Pastas::temporarias();
+        let (api, h) = servidor("200 OK", SESSAO).await;
+        let a = entrar(&reqwest::Client::new(), &api, &p, Some("conta-tok"), Some(&v)).await.unwrap();
+        let req = h.await.unwrap();
+        assert!(req.starts_with("POST /v1/admin/sessao/conta "), "{req}");
+        assert!(req.to_lowercase().contains("authorization: bearer conta-tok") && !req.contains("tok-vinculo"), "{req}");
+        assert_eq!(a.nivel, "dev", "sem o nível da API vale o menor");
+        assert_eq!(acesso(&p), Some(a));
+    }
+
+    #[tokio::test]
+    async fn conta_recusada_cai_para_o_discord() {
+        let v = vinculo();
+        let http = reqwest::Client::new();
+        for status in ["401 Unauthorized", "403 Forbidden", "404 Not Found"] {
+            let (_d, p) = Pastas::temporarias();
+            let (api, h) = servidor_em_ordem(vec![(status, "{}"), ("200 OK", SESSAO)]).await;
+            entrar(&http, &api, &p, Some("conta-tok"), Some(&v)).await.unwrap();
+            let pedidos = h.await.unwrap();
+            assert!(pedidos[0].starts_with("POST /v1/admin/sessao/conta "), "{status}: {}", pedidos[0]);
+            assert!(pedidos[1].starts_with("POST /v1/admin/sessao ") && pedidos[1].contains(r#""tokenVinculo":"tok-vinculo""#), "{status}: {}", pedidos[1]);
+            assert!(acesso(&p).is_some());
+
+            // Sem vínculo não há para onde cair.
+            let (_d, p) = Pastas::temporarias();
+            let (api, _h) = servidor(status, "{}").await;
+            let e = entrar(&http, &api, &p, Some("conta-tok"), None).await.unwrap_err();
+            assert!(e.to_string().contains("Esta conta Minecraft não tem acesso"), "{status}: {e}");
+            assert!(acesso(&p).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn outro_erro_da_conta_nao_tenta_o_discord() {
+        let v = vinculo();
+        let (_d, p) = Pastas::temporarias();
+        let (api, h) = servidor_em_ordem(vec![("500 Internal Server Error", r#"{"erro":"Falhou.","detalhe":"banco fora"}"#)]).await;
+        let e = entrar(&reqwest::Client::new(), &api, &p, Some("conta-tok"), Some(&v)).await.unwrap_err();
+        assert_eq!(e.to_string(), "Falhou.\nbanco fora");
+        assert_eq!(h.await.unwrap().len(), 1);
+        assert!(acesso(&p).is_none());
+    }
+
+    #[tokio::test]
+    async fn eu_guarda_o_nivel_e_o_desconhecido_vale_dev() {
+        let http = reqwest::Client::new();
+        for (corpo, esperado) in [
+            (r#"{"nome":"Bia","nivel":"owner"}"#, "owner"),
+            (r#"{"nome":"Bia","nivel":"admin"}"#, "admin"),
+            (r#"{"nome":"Bia","nivel":"dev"}"#, "dev"),
+            (r#"{"nome":"Bia","nivel":"chefe"}"#, "dev"),
+            (r#"{"nome":"Bia","nivel":null}"#, "dev"),
+        ] {
+            let (_d, p) = com_sessao();
+            let (api, _h) = servidor("200 OK", corpo).await;
+            let a = Painel { http: &http, api: &api, pastas: &p }.eu().await.unwrap();
+            assert_eq!((a.nome.as_str(), a.nivel.as_str()), ("Bia", esperado), "{corpo}");
+            assert_eq!(acesso(&p), Some(a));
+            assert_eq!(sessao(&p).await.as_deref(), Some("sessao-secreta"));
+        }
+        // Sessão guardada por uma versão antiga, sem nível.
+        let antigo: Guardado = serde_json::from_str(r#"{"sessao":"x","nome":"Ana"}"#).unwrap();
+        assert_eq!(nivel(&antigo.nivel), "dev");
+    }
+
+    #[tokio::test]
+    async fn recusa_403_so_derruba_se_a_sessao_nao_vale_mais() {
+        let http = reqwest::Client::new();
+        let falta_nivel = ("403 Forbidden", r#"{"erro":"Só admin."}"#);
+
+        let (_d, p) = com_sessao();
+        let (api, h) = servidor_em_ordem(vec![falta_nivel, ("200 OK", r#"{"nome":"Ana","nivel":"dev"}"#)]).await;
+        let e = Painel { http: &http, api: &api, pastas: &p }.keys("").await.unwrap_err();
+        assert_eq!(e.to_string(), "Só admin.");
+        assert!(h.await.unwrap()[1].starts_with("GET /v1/admin/eu "));
+        assert_eq!(acesso(&p).unwrap().nivel, "dev", "o nível rebaixado fica guardado");
+
+        let (_d, p) = com_sessao();
+        let (api, _h) = servidor_em_ordem(vec![falta_nivel, ("403 Forbidden", "{}")]).await;
+        assert!(Painel { http: &http, api: &api, pastas: &p }.keys("").await.is_err());
+        assert!(acesso(&p).is_none());
+    }
+
+    #[tokio::test]
+    async fn le_itens_e_relatos_do_teste() {
+        let (_d, p) = com_sessao();
+        let http = reqwest::Client::new();
+        let (api, _h) = servidor(
+            "200 OK",
+            r#"{"id":5,"produto":"mod","versao":"1.2.0","status":"aberto","avisadoEm":null,"itens":[
+                {"id":9,"titulo":"Zoom","descricao":"Tecla C","pr":{"repo":"o/r","numero":12,"url":"https://github.com/o/r/pull/12","branch":"zoom"},
+                 "status":"em_teste","resumo":{"funcionando":2,"comBug":1,"naoFunciona":0},
+                 "relatos":[{"tester":{"nome":"Ana"},"status":"com_bug","mensagem":"Trava","printUrl":"https://x/p.png","logUrl":"https://x/l.gz",
+                             "sistema":{"so":"linux","versaoLauncher":"1.0.3"},"em":1764547200000},
+                            {"tester":"Bia","status":"funcionando","mensagem":null,"sistema":null}]},
+                {"id":"i2","titulo":"Sem PR","descricao":null,"pr":null,"status":"aprovado","resumo":null,"relatos":null}]}"#,
+        )
+        .await;
+        let t = Painel { http: &http, api: &api, pastas: &p }.teste("5").await.unwrap();
+        assert_eq!(t.itens.len(), 2);
+        let (a, b) = (&t.itens[0], &t.itens[1]);
+        assert_eq!((a.id.as_str(), a.status.as_str(), a.pr.as_ref().unwrap().numero), ("9", "em_teste", Some(12)));
+        assert_eq!((a.resumo.funcionando, a.resumo.com_bug, a.resumo.nao_funciona), (2, 1, 0));
+        let r = &a.relatos[0];
+        assert_eq!((r.tester.as_str(), r.status.as_str(), r.mensagem.as_str()), ("Ana", "com_bug", "Trava"));
+        assert_eq!((r.print_url.as_deref(), r.log_url.as_deref()), (Some("https://x/p.png"), Some("https://x/l.gz")));
+        assert_eq!(r.sistema.as_ref().unwrap()["so"], "linux");
+        assert_eq!(r.em.as_deref(), Some("2025-12-01T00:00:00+00:00"));
+        assert!(a.relatos[1].mensagem.is_empty() && a.relatos[1].print_url.is_none() && a.relatos[1].sistema.is_none());
+        assert!(b.pr.is_none() && b.relatos.is_empty() && b.resumo.funcionando == 0);
+        // A tela lê em camelCase.
+        let tela = serde_json::to_string(a).unwrap();
+        assert!(["\"comBug\":1", "\"naoFunciona\":0", "\"printUrl\"", "\"logUrl\""].iter().all(|c| tela.contains(c)), "{tela}");
+    }
+
+    #[tokio::test]
+    async fn aprovar_mostra_o_conflito_e_reprovar_exige_motivo() {
+        let (_d, p) = com_sessao();
+        let http = reqwest::Client::new();
+        let (api, h) = servidor("409 Conflict", r#"{"erro":"O PR tem conflito.","detalhe":"src/a.rs"}"#).await;
+        let e = Painel { http: &http, api: &api, pastas: &p }.aprovar_item("5", "9").await.unwrap_err();
+        assert_eq!(e.to_string(), "O PR tem conflito.\nsrc/a.rs");
+        assert!(h.await.unwrap().starts_with("POST /v1/admin/testes/5/itens/9/aprovar "));
+        assert!(acesso(&p).is_some());
+
+        let (api, _h) = servidor("200 OK", r#"{"ok":true,"sha":"abc"}"#).await;
+        Painel { http: &http, api: &api, pastas: &p }.aprovar_item("5", "9").await.unwrap();
+
+        let (api, h) = servidor("200 OK", r#"{"ok":true}"#).await;
+        let painel = Painel { http: &http, api: &api, pastas: &p };
+        assert_eq!(painel.reprovar_item("5", "9", "  ").await.unwrap_err().to_string(), "Conte o motivo da reprovação.");
+        assert!(painel.reprovar_item("5", "../9", "x").await.is_err());
+        painel.reprovar_item("5", "9", " Trava ").await.unwrap();
+        let req = h.await.unwrap();
+        assert!(req.starts_with("POST /v1/admin/testes/5/itens/9/reprovar ") && req.contains(r#"{"motivo":"Trava"}"#), "{req}");
+    }
+
+    #[tokio::test]
+    async fn cria_filtra_e_revoga_keys() {
+        let (_d, p) = com_sessao();
+        let http = reqwest::Client::new();
+        let pedido = PedidoKeys { tipo: "premium_beta".into(), quantidade: 2, nota: " amigos ".into(), expira_em: Some("2027-01-01T23:59:59Z".into()) };
+        let (api, h) = servidor("200 OK", r#"{"keys":[{"id":1,"key":"LIGE-A","tipo":"premium_beta"},{"id":"k2","key":"LIGE-B","tipo":"premium_beta"}]}"#).await;
+        let novas = Painel { http: &http, api: &api, pastas: &p }.criar_keys(&pedido).await.unwrap();
+        assert_eq!((novas[0].id.as_str(), novas[0].key.as_str(), novas[1].id.as_str()), ("1", "LIGE-A", "k2"));
+        let req = h.await.unwrap();
+        assert!(req.starts_with("POST /v1/admin/keys "), "{req}");
+        let enviado: Value = serde_json::from_str(req.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(enviado, json!({ "tipo": "premium_beta", "quantidade": 2, "nota": "amigos", "expiraEm": "2027-01-01T23:59:59Z" }));
+
+        // Pedido inválido nem sai daqui.
+        let painel = Painel { http: &http, api: "http://127.0.0.1:9", pastas: &p };
+        for ruim in [
+            PedidoKeys { tipo: "chefe".into(), ..pedido.clone() },
+            PedidoKeys { quantidade: 0, ..pedido.clone() },
+            PedidoKeys { quantidade: KEYS_MAX + 1, ..pedido.clone() },
+            PedidoKeys { expira_em: Some("amanhã".into()), ..pedido.clone() },
+        ] {
+            assert!(matches!(painel.criar_keys(&ruim).await, Err(Erro::Validacao(_))), "{ruim:?}");
+        }
+
+        let (api, h) = servidor("200 OK", r#"[{"id":1,"tipo":"dev","revogada":false,"expiraEm":1764547200000,"resgatadaPor":{"nome":"AnaMC"}}]"#).await;
+        let k = Painel { http: &http, api: &api, pastas: &p }.keys("dev").await.unwrap();
+        assert!(h.await.unwrap().starts_with("GET /v1/admin/keys?tipo=dev "));
+        assert_eq!((k[0].tipo.as_str(), k[0].expira_em.as_deref()), ("dev", Some("2025-12-01T00:00:00+00:00")));
+        assert_eq!(k[0].resgatada_por.as_ref().unwrap().nome, "AnaMC");
+
+        let (api, h) = servidor("204 No Content", "").await;
+        Painel { http: &http, api: &api, pastas: &p }.revogar_key("k2").await.unwrap();
+        assert!(h.await.unwrap().starts_with("DELETE /v1/admin/keys/k2 "));
+    }
+
+    #[tokio::test]
+    async fn le_contas_e_cargos_e_salva_os_cargos_do_discord() {
+        let (_d, p) = com_sessao();
+        let http = reqwest::Client::new();
+        let (api, h) = servidor(
+            "200 OK",
+            r#"[{"uuid":"u1","nome":"Ana","cargos":["dev","tester"],"premium":{"ativo":true,"vitalicio":false,"ate":"2027-01-01T00:00:00Z"},
+                 "selos":["beta"],"primeiroLoginEm":1764547200000,"discordId":"42"},
+                {"uuid":"u2","nome":"Bia","cargos":null,"premium":null,"selos":null,"primeiroLoginEm":null}]"#,
+        )
+        .await;
+        let c = Painel { http: &http, api: &api, pastas: &p }.contas(" a b ").await.unwrap();
+        assert!(h.await.unwrap().starts_with("GET /v1/admin/contas?busca=a+b "));
+        assert_eq!((c[0].cargos.len(), c[0].selos[0].as_str(), c[0].premium.ativo), (2, "beta", true));
+        assert!(c[0].premium.ate.is_some() && c[0].primeiro_login_em.is_some());
+        assert!(c[1].cargos.is_empty() && !c[1].premium.ativo && c[1].discord_id.is_none());
+
+        let (api, _h) = servidor("200 OK", r##"[{"id":"10","nome":"Tester","cor":"#ff0000"},{"id":"11","nome":"Dev","cor":255},{"id":"12","nome":"Sem cor","cor":null}]"##).await;
+        let cargos = Painel { http: &http, api: &api, pastas: &p }.cargos().await.unwrap();
+        assert_eq!((cargos[0].cor.clone(), cargos[1].cor.clone(), cargos[2].cor.clone()), (Some(json!("#ff0000")), Some(json!(255)), None));
+
+        let (api, _h) = servidor("200 OK", r#"{"tester":"10","dev":null}"#).await;
+        let atuais = Painel { http: &http, api: &api, pastas: &p }.cargos_discord().await.unwrap();
+        assert_eq!(atuais, CargosDiscord { tester: Some("10".into()), ..Default::default() });
+
+        let (api, h) = servidor("200 OK", "{}").await;
+        let painel = Painel { http: &http, api: &api, pastas: &p };
+        assert!(painel.salvar_cargos_discord(&CargosDiscord::default()).await.is_err());
+        painel.salvar_cargos_discord(&atuais).await.unwrap();
+        let req = h.await.unwrap();
+        assert!(req.starts_with("PUT /v1/admin/cargos-discord ") && req.ends_with(r#"{"tester":"10"}"#), "{req}");
     }
 
     #[tokio::test]

@@ -1,19 +1,20 @@
 <script setup lang="ts">
-// Painel de admin (só com sessão): Testers, Online, Testes e Discord. A aba fica em ?aba= na URL.
-import { carregarAdmin, useAdmin } from '~/composables/useAdmin'
+// Painel de admin (só com sessão): Testes, Keys, Online e Discord. Dev vê só Testes. A aba fica em ?aba= na URL.
+import { carregarAdmin, NOMES_NIVEL, useAdmin } from '~/composables/useAdmin'
 import { noTauri } from '~/composables/useNucleo'
 
 const ABAS = [
-  { id: 'testers', rotulo: _t('Testers') },
-  { id: 'online', rotulo: _t('Online') },
   { id: 'testes', rotulo: _t('Testes') },
+  { id: 'keys', rotulo: _t('Keys') },
+  { id: 'online', rotulo: _t('Online') },
   { id: 'discord', rotulo: _t('Discord') },
 ] as const
 type Aba = (typeof ABAS)[number]['id']
 
 const admin = useAdmin()
 const rota = useRoute()
-const aba = computed<Aba>(() => ABAS.find((a) => a.id === rota.query.aba)?.id ?? 'testers')
+const abas = computed(() => ABAS.filter((a) => a.id === 'testes' || (admin.value && admin.value.nivel !== 'dev')))
+const aba = computed<Aba>(() => abas.value.find((a) => a.id === rota.query.aba)?.id ?? 'testes')
 const irPara = (id: Aba) => navigateTo({ query: { aba: id } }, { replace: true })
 
 const sair = () => navigateTo('/configuracoes?secao=admin', { replace: true })
@@ -31,29 +32,30 @@ function tecla(e: KeyboardEvent) {
   const passo = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
   if (!passo) return
   e.preventDefault()
-  const i = (ABAS.findIndex((a) => a.id === aba.value) + passo + ABAS.length) % ABAS.length
-  void irPara(ABAS[i]!.id)
-  document.getElementById(`aba-${ABAS[i]!.id}`)?.focus()
+  const lista = abas.value
+  const i = (lista.findIndex((a) => a.id === aba.value) + passo + lista.length) % lista.length
+  void irPara(lista[i]!.id)
+  document.getElementById(`aba-${lista[i]!.id}`)?.focus()
 }
 </script>
 
 <template>
-  <Cabecalho :titulo="t('Admin')" :sub="admin ? t('Você entrou como {nome}.', { nome: admin.nome }) : undefined" />
+  <Cabecalho :titulo="t('Admin')" :sub="admin ? t('Você entrou como {nome} ({nivel}).', { nome: admin.nome, nivel: t(NOMES_NIVEL[admin.nivel]) }) : undefined" />
   <p v-if="!noTauri()" class="apagado">{{ t('Abra pelo app (pnpm app:dev) para usar o painel de admin.') }}</p>
 
   <div v-else-if="admin" class="painel-admin">
     <div class="abas" role="tablist" :aria-label="t('Seções do painel')" @keydown="tecla">
       <button
-        v-for="a in ABAS" :id="`aba-${a.id}`" :key="a.id" type="button" role="tab" aria-controls="painel-aba"
+        v-for="a in abas" :id="`aba-${a.id}`" :key="a.id" type="button" role="tab" aria-controls="painel-aba"
         :aria-selected="aba === a.id" :tabindex="aba === a.id ? 0 : -1" @click="irPara(a.id)"
       >
         {{ t(a.rotulo) }}
       </button>
     </div>
     <div id="painel-aba" class="aba" role="tabpanel" :aria-labelledby="`aba-${aba}`">
-      <AdminTesters v-if="aba === 'testers'" />
+      <AdminTestes v-if="aba === 'testes'" />
+      <AdminKeys v-else-if="aba === 'keys'" />
       <AdminOnline v-else-if="aba === 'online'" />
-      <AdminTestes v-else-if="aba === 'testes'" />
       <AdminDiscord v-else />
     </div>
   </div>
@@ -77,7 +79,10 @@ function tecla(e: KeyboardEvent) {
 .painel-admin .texto { width: 100%; min-height: 44px; padding: 10px 12px; background: var(--fundo); border: 1px solid var(--borda-forte); color: var(--texto); font: inherit; }
 .painel-admin .texto:focus { outline: 2px solid var(--roxo); outline-offset: -1px; }
 .painel-admin .ok { color: #86efac; }
-.painel-admin .erro { color: #fca5a5; }
+/* O detalhe técnico do erro vem na linha de baixo. */
+.painel-admin .erro { color: #fca5a5; white-space: pre-line; overflow-wrap: anywhere; }
+.painel-admin .atencao { color: #fcd34d; }
+.painel-admin .key { display: block; padding: 14px; background: var(--fundo); border: 1px solid var(--borda-forte); color: var(--lilas-claro); font-size: 16px; overflow-wrap: anywhere; user-select: all; }
 .painel-admin .perigo { color: #fca5a5; }
 .painel-admin .perigo:not(:disabled):hover { border-color: #f87171; color: #fca5a5; }
 .painel-admin .botao-2:disabled { opacity: 0.5; cursor: default; }

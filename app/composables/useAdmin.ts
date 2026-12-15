@@ -1,9 +1,12 @@
 // Painel de admin: a sessão fica cifrada no núcleo; aqui só o nome e os dados das telas.
 import { invoke } from '@tauri-apps/api/core'
 import { haQuanto } from '~/composables/useInstancias'
+import { _t } from '~/composables/useIdioma'
 import { noTauri } from '~/composables/useNucleo'
 
-export interface AcessoAdmin { nome: string; expiraEm: string | null }
+export type NivelAdmin = 'owner' | 'admin' | 'dev'
+export interface AcessoAdmin { nome: string; expiraEm: string | null; nivel: NivelAdmin }
+export const NOMES_NIVEL: Record<NivelAdmin, string> = { owner: _t('Owner'), admin: _t('Admin'), dev: _t('Dev') }
 
 export interface MembroDiscord {
   id: string
@@ -14,10 +17,41 @@ export interface MembroDiscord {
   temKeyAtiva: boolean
 }
 
-export interface KeyTester {
+export type TipoKey = 'tester' | 'dev' | 'admin' | 'owner' | 'premium_beta' | 'premium_vitalicio'
+
+/** Tipos de key. `soOwner`: só o owner cria e revoga. `perde`: o que some quando a key é revogada. */
+export const TIPOS_KEY: { tipo: TipoKey; nome: string; texto: string; perde: string; soOwner?: boolean }[] = [
+  { tipo: 'tester', nome: _t('Tester'), texto: _t('Abre a aba Testes e as versões de teste.'), perde: _t('o acesso de tester: a aba Testes, as versões de teste e o selo') },
+  { tipo: 'premium_beta', nome: _t('Premium Beta'), texto: _t('Premium até a data de validade.'), perde: _t('o Premium e o selo Beta') },
+  { tipo: 'premium_vitalicio', nome: _t('Premium Vitalício'), texto: _t('Premium para sempre.'), perde: _t('o Premium Vitalício e o selo') },
+  { tipo: 'dev', nome: _t('Dev'), texto: _t('Aprova itens de teste no painel.'), perde: _t('o acesso de dev ao painel e o selo') },
+  { tipo: 'admin', nome: _t('Admin'), texto: _t('Painel completo: keys, contas e publicação.'), perde: _t('o acesso de admin ao painel e o selo'), soOwner: true },
+  { tipo: 'owner', nome: _t('Owner'), texto: _t('Tudo, inclusive criar admins e owners.'), perde: _t('o acesso de owner ao painel e o selo'), soOwner: true },
+]
+export const tipoKey = (tipo: string) => TIPOS_KEY.find((x) => x.tipo === tipo)
+
+/** Só aparece na resposta da criação. */
+export interface KeyNova { id: string; key: string; tipo: string }
+
+export interface CargoDiscord { id: string; nome: string; cor: string | number | null }
+export type CargosDiscord = Partial<Record<'owner' | 'admin' | 'dev' | 'premium' | 'beta' | 'tester', string>>
+
+export interface ContaAdmin {
+  uuid: string
+  nome: string
+  cargos: string[]
+  premium: { ativo: boolean; vitalicio: boolean; ate: string | null }
+  selos: string[]
+  primeiroLoginEm: string | null
+  discordId: string | null
+}
+
+export interface KeyAdmin {
   id: string
+  tipo: string
   nota: string
   criadaEm: string | null
+  expiraEm: string | null
   revogada: boolean
   convidado: { nome: string; discordId: string | null } | null
   resgatadaEm: string | null
@@ -48,7 +82,29 @@ export interface TesteAdmin {
   bugadas: number
   /** null = o aviso ainda não foi mandado no canal de testes. */
   avisadoEm: string | null
+  /** Só em testes antigos, de antes dos itens. */
   vereditos: { tester: string; status: string; mensagem: string; em: string | null }[]
+  itens: ItemAdmin[]
+}
+
+export interface ItemAdmin {
+  id: string
+  titulo: string
+  descricao: string
+  pr: { repo: string; numero: number | null; url: string; branch: string } | null
+  status: 'em_teste' | 'aprovado' | 'reprovado'
+  resumo: { funcionando: number; comBug: number; naoFunciona: number }
+  relatos: RelatoTeste[]
+}
+
+export interface RelatoTeste {
+  tester: string
+  status: 'funcionando' | 'com_bug' | 'nao_funciona'
+  mensagem: string
+  printUrl: string | null
+  logUrl: string | null
+  sistema: string | Record<string, string | null> | null
+  em: string | null
 }
 
 export interface ItemFila { id: string; tipo: string; tentativas: number; ultimoErro: string | null; criadoEm: string | null }
@@ -66,10 +122,9 @@ export async function chamarAdmin<T>(comando: string, args?: Record<string, unkn
     return await invoke<T>(comando, args)
   } catch (e) {
     const guardado = await invoke<AcessoAdmin | null>('admin_estado').catch(() => admin.value)
-    if (!guardado && admin.value) {
-      motivo.value = String(e)
-      admin.value = null
-    }
+    if (!guardado && admin.value) motivo.value = String(e)
+    // O nível pode ter mudado: o núcleo confere a sessão quando a API recusa um pedido.
+    if (admin.value) admin.value = guardado
     throw e
   }
 }
@@ -79,7 +134,14 @@ export async function carregarAdmin() {
   if (!noTauri()) return
   const admin = useAdmin()
   admin.value = await invoke<AcessoAdmin | null>('admin_estado')
-  if (admin.value) await chamarAdmin('admin_eu').catch(() => {})
+  if (admin.value) await conferirNivel().catch(() => {})
+}
+
+/** Nome e nível atuais, direto da API. */
+async function conferirNivel() {
+  const admin = useAdmin()
+  const eu = await chamarAdmin<AcessoAdmin>('admin_eu')
+  if (admin.value) admin.value = eu
 }
 
 export async function entrarAdmin() {
@@ -87,6 +149,7 @@ export async function entrarAdmin() {
   const motivo = useMotivoAdmin()
   motivo.value = ''
   admin.value = await invoke<AcessoAdmin>('admin_entrar')
+  await conferirNivel()
 }
 
 export async function sairAdmin() {
@@ -122,6 +185,43 @@ export function useCargaAdmin<T>(buscar: () => Promise<T>) {
   }
   return { dados, carregando, erro, carregar, limpar }
 }
+
+/** Uma ação por vez, com o erro para mostrar no diálogo. */
+export function useAcaoAdmin() {
+  const ocupado = ref(false)
+  const erro = ref('')
+  async function agir(acao: () => Promise<void>) {
+    if (ocupado.value) return
+    ocupado.value = true
+    erro.value = ''
+    try {
+      await acao()
+    } catch (e) {
+      erro.value = String(e)
+    } finally {
+      ocupado.value = false
+    }
+  }
+  return { ocupado, erro, agir }
+}
+
+/** Busca enquanto digita, com uma pausa curta entre os pedidos. */
+export function useBuscaAdmin<T>(fontes: Ref<unknown>[], ativa: () => boolean, buscar: () => Promise<T>) {
+  const carga = useCargaAdmin(buscar)
+  let espera: ReturnType<typeof setTimeout> | undefined
+  watch(fontes, () => {
+    clearTimeout(espera)
+    carga.limpar()
+    if (!ativa()) return
+    carga.carregando.value = true
+    espera = setTimeout(() => void carga.carregar(), 350)
+  })
+  onBeforeUnmount(() => clearTimeout(espera))
+  return carga
+}
+
+/** "01/01/2027", ou "—" sem data válida. */
+export const diaAdmin = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString('pt-BR') : '—')
 
 /** "há 5 min", ou "—" sem data válida. */
 export const quandoAdmin = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse(iso)) ? haQuanto(iso) : '—')

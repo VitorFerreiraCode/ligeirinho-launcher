@@ -1,7 +1,9 @@
 <script setup lang="ts">
-// Testes: lista com a contagem de vereditos; no detalhe, as mensagens, encerrar e publicar.
+// Testes: chamar testers e a lista de versões; no detalhe, decidir cada item, avisar, encerrar e publicar.
 import { invoke } from '@tauri-apps/api/core'
-import { chamarAdmin, quandoAdmin, useCargaAdmin, type TesteAdmin } from '~/composables/useAdmin'
+import { chamarAdmin, quandoAdmin, useAdmin, useCargaAdmin, type ItemAdmin, type TesteAdmin } from '~/composables/useAdmin'
+
+const admin = useAdmin()
 
 const lista = useCargaAdmin(() => chamarAdmin<TesteAdmin[]>('admin_testes'))
 onMounted(() => void lista.carregar())
@@ -16,7 +18,10 @@ const STATUS: Record<string, string> = {
 const rotuloStatus = (s: string) => (STATUS[s] ? t(STATUS[s]) : s)
 const classeStatus = (s: string) => (s === 'aprovado' || s === 'publicado' ? 'bom' : s === 'reprovado' ? 'ruim' : s === 'aberto' ? 'espera' : '')
 const produto = (p: string) => (p === 'mod' ? t('Mod') : p === 'launcher' ? t('Launcher') : p)
-const podePublicar = computed(() => !!teste.value && ['aberto', 'aprovado'].includes(teste.value.status))
+const emAndamento = computed(() => !!teste.value && ['aberto', 'aprovado'].includes(teste.value.status))
+const decididos = (x: TesteAdmin) => x.itens.filter((i) => i.status !== 'em_teste').length
+const faltam = computed(() => (teste.value ? teste.value.itens.length - decididos(teste.value) : 0))
+const podePublicar = computed(() => emAndamento.value && !!admin.value && admin.value.nivel !== 'dev')
 
 const acompanhar = ref('')
 const aviso = ref('')
@@ -36,8 +41,11 @@ function voltar() {
   void lista.carregar()
 }
 
-// --- Avisar, encerrar e publicar ------------------------------------------------
-const dialogo = ref<'' | 'avisar' | 'encerrar' | 'publicar'>('')
+// --- Decidir itens, avisar, encerrar e publicar -----------------------------------
+type Dialogo = 'aprovar' | 'reprovar' | 'avisar' | 'encerrar' | 'publicar'
+const dialogo = ref<'' | Dialogo>('')
+const item = ref<ItemAdmin | null>(null)
+const motivo = ref('')
 /** A API respondeu que o teste já foi avisado: o diálogo oferece mandar de novo. */
 const jaAvisado = ref(false)
 const versao = ref('')
@@ -45,7 +53,9 @@ const ocupado = ref(false)
 const erroAcao = ref('')
 const versaoConfere = computed(() => !!teste.value && versao.value.trim() === teste.value.versao)
 
-function pedir(qual: 'avisar' | 'encerrar' | 'publicar') {
+function pedir(qual: Dialogo, alvo: ItemAdmin | null = null) {
+  item.value = alvo
+  motivo.value = ''
   versao.value = ''
   jaAvisado.value = false
   erroAcao.value = ''
@@ -69,6 +79,20 @@ async function agir(acao: (alvo: TesteAdmin) => Promise<void>) {
   }
 }
 
+const aprovarItem = () => agir(async (alvo) => {
+  const i = item.value
+  if (!i) return
+  await chamarAdmin('admin_aprovar_item', { teste: alvo.id, item: i.id })
+  aviso.value = t('"{titulo}" aprovado.', { titulo: i.titulo })
+})
+
+const reprovarItem = () => agir(async (alvo) => {
+  const i = item.value
+  if (!i) return
+  await chamarAdmin('admin_reprovar_item', { teste: alvo.id, item: i.id, motivo: motivo.value })
+  aviso.value = t('"{titulo}" reprovado.', { titulo: i.titulo })
+})
+
 const avisar = () => agir(async (alvo) => {
   const r = await chamarAdmin<{ jaAvisado: string | null }>('admin_avisar_teste', { id: alvo.id, forcar: jaAvisado.value })
   if (r.jaAvisado) {
@@ -85,7 +109,7 @@ const encerrar = () => agir(async (alvo) => {
 })
 
 const publicar = () => agir(async (alvo) => {
-  if (!versaoConfere.value) return
+  if (!versaoConfere.value || faltam.value) return
   const r = await chamarAdmin<{ acompanharUrl: string | null }>('admin_publicar_teste', { id: alvo.id, versao: versao.value })
   acompanhar.value = r.acompanharUrl ?? ''
   aviso.value = t('Publicação da {versao} iniciada.', { versao: alvo.versao })
@@ -98,6 +122,7 @@ async function abrirLink() {
 </script>
 
 <template>
+  <AdminTesters v-if="!escolhido" />
   <section v-if="!escolhido" class="cartao bloco">
     <header class="topo">
       <h2>{{ t('Versões em teste') }}</h2>
@@ -110,9 +135,9 @@ async function abrirLink() {
       <ul class="testes">
         <li v-for="x in lista.dados.value" :key="x.id">
           <button type="button" class="teste" @click="abrir(x.id)">
-            <span class="nome"><strong>{{ x.titulo || x.versao }}</strong><small class="apagado">{{ produto(x.produto) }} {{ x.versao }} · {{ quandoAdmin(x.criadoEm) }} · {{ x.avisadoEm ? t('Avisado no canal') : t('Aviso pendente') }}</small></span>
-            <span class="conta bom-texto">{{ t('{n} aprovadas', { n: x.aprovadas }) }}</span>
-            <span class="conta" :class="{ 'ruim-texto': x.bugadas }">{{ t('{n} bugadas', { n: x.bugadas }) }}</span>
+            <span class="nome"><strong>{{ x.titulo || x.versao }}</strong><small class="apagado">{{ produto(x.produto) }} {{ x.versao }} · {{ quandoAdmin(x.criadoEm) }}</small></span>
+            <span v-if="x.itens.length" class="conta">{{ t('{a} de {b} itens decididos', { a: decididos(x), b: x.itens.length }) }}</span>
+            <span class="etiqueta" :class="{ espera: !x.avisadoEm }">{{ x.avisadoEm ? t('Avisado no canal') : t('Aviso pendente') }}</span>
             <span class="etiqueta" :class="classeStatus(x.status)">{{ rotuloStatus(x.status) }}</span>
           </button>
         </li>
@@ -146,12 +171,18 @@ async function abrirLink() {
 
         <div class="canal">
           <p :class="{ apagado: teste.avisadoEm }">{{ teste.avisadoEm ? t('Avisado no canal de testes {quando}.', { quando: quandoAdmin(teste.avisadoEm) }) : t('Este teste ainda não foi avisado no canal.') }}</p>
-          <button v-if="podePublicar" type="button" class="botao-2" @click="pedir('avisar')">{{ t('Avisar no canal') }}</button>
+          <button v-if="emAndamento" type="button" class="botao-2" @click="pedir('avisar')">{{ t('Avisar no canal') }}</button>
         </div>
 
-        <h3>{{ t('Vereditos') }}<span class="apagado">{{ t('{a} aprovadas, {b} bugadas', { a: teste.aprovadas, b: teste.bugadas }) }}</span></h3>
-        <p v-if="!teste.vereditos.length" class="apagado">{{ t('Nenhum tester respondeu ainda.') }}</p>
-        <ul v-else class="vereditos">
+        <h3>{{ t('Itens') }}<span v-if="teste.itens.length" class="apagado">{{ t('{a} de {b} decididos', { a: decididos(teste), b: teste.itens.length }) }}</span></h3>
+        <p v-if="!teste.itens.length" class="apagado">{{ t('Este teste não tem itens para decidir.') }}</p>
+        <ul v-else class="itens">
+          <AdminItem v-for="i in teste.itens" :key="i.id" :item="i" :aberto="emAndamento" @aprovar="pedir('aprovar', i)" @reprovar="pedir('reprovar', i)" />
+        </ul>
+
+        <!-- Testes de antes dos itens: o veredito era da versão inteira. -->
+        <h3 v-if="teste.vereditos.length">{{ t('Vereditos') }}<span class="apagado">{{ t('{a} aprovadas, {b} bugadas', { a: teste.aprovadas, b: teste.bugadas }) }}</span></h3>
+        <ul v-if="teste.vereditos.length" class="vereditos">
           <li v-for="(v, i) in teste.vereditos" :key="`${v.tester}-${i}`">
             <div class="cabeca-veredito">
               <strong>{{ v.tester }}</strong>
@@ -162,13 +193,39 @@ async function abrirLink() {
           </li>
         </ul>
 
-        <footer v-if="podePublicar" class="acoes">
+        <footer v-if="emAndamento" class="acoes">
+          <small v-if="podePublicar && faltam" id="falta-decidir" class="apagado falta">{{ faltam === 1 ? t('Falta decidir 1 item para publicar.') : t('Faltam decidir {n} itens para publicar.', { n: faltam }) }}</small>
           <button type="button" class="botao-2 perigo" @click="pedir('encerrar')">{{ t('Encerrar teste') }}</button>
-          <button type="button" class="botao" @click="pedir('publicar')">{{ t('Aprovar e publicar') }}</button>
+          <button v-if="podePublicar" type="button" class="botao" :disabled="!!faltam" :aria-describedby="faltam ? 'falta-decidir' : undefined" @click="pedir('publicar')">{{ t('Publicar versão estável') }}</button>
         </footer>
       </template>
     </AdminEstado>
   </section>
+
+  <Modal :aberto="dialogo === 'aprovar'" :titulo="t('Aprovar este item?')" @fechar="dialogo = ''">
+    <div v-if="item" class="form">
+      <p><strong>{{ item.titulo }}</strong></p>
+      <p>{{ item.pr?.numero ? t('O PR #{n} entra no código principal. Não dá para desfazer por aqui.', { n: item.pr.numero }) : t('A mudança entra no código principal. Não dá para desfazer por aqui.') }}</p>
+      <p v-if="item.resumo.comBug + item.resumo.naoFunciona" class="atencao">{{ t('Atenção: {a} com bug e {b} não funciona.', { a: item.resumo.comBug, b: item.resumo.naoFunciona }) }}</p>
+      <p v-if="erroAcao" class="erro" role="alert">{{ erroAcao }}</p>
+    </div>
+    <template #botoes>
+      <button type="button" class="botao-2" @click="dialogo = ''">{{ t('Cancelar') }}</button>
+      <button type="button" class="botao" :disabled="ocupado" @click="aprovarItem">{{ ocupado ? t('Aprovando…') : erroAcao ? t('Tentar de novo') : t('Aprovar item') }}</button>
+    </template>
+  </Modal>
+
+  <Modal :aberto="dialogo === 'reprovar'" :titulo="t('Reprovar este item?')" @fechar="dialogo = ''">
+    <form v-if="item" id="form-reprovar" class="form" @submit.prevent="reprovarItem">
+      <p><strong>{{ item.titulo }}</strong></p>
+      <label class="campo-form"><span>{{ t('Motivo') }}</span><textarea v-model="motivo" rows="4" class="texto" maxlength="1000" required :placeholder="t('O que precisa mudar antes de entrar?')" /></label>
+      <p v-if="erroAcao" class="erro" role="alert">{{ erroAcao }}</p>
+    </form>
+    <template #botoes>
+      <button type="button" class="botao-2" @click="dialogo = ''">{{ t('Cancelar') }}</button>
+      <button type="submit" form="form-reprovar" class="botao-2 perigo" :disabled="ocupado || !motivo.trim()">{{ ocupado ? t('Reprovando…') : t('Reprovar item') }}</button>
+    </template>
+  </Modal>
 
   <Modal :aberto="dialogo === 'avisar'" :titulo="t('Avisar no canal')" @fechar="dialogo = ''">
     <p v-if="!jaAvisado">{{ t('Mandar o aviso deste teste no canal de testes?') }}</p>
@@ -188,7 +245,7 @@ async function abrirLink() {
     </template>
   </Modal>
 
-  <Modal :aberto="dialogo === 'publicar'" :titulo="t('Aprovar e publicar')" @fechar="dialogo = ''">
+  <Modal :aberto="dialogo === 'publicar'" :titulo="t('Publicar versão estável')" @fechar="dialogo = ''">
     <form id="form-publicar" class="form" @submit.prevent="publicar">
       <p>{{ t('A versão vai para todos os jogadores. Para confirmar, digite {versao}.', { versao: teste?.versao ?? '' }) }}</p>
       <p v-if="teste?.bugadas" class="atencao">{{ t('Atenção: {n} testers marcaram esta versão como bugada.', { n: teste.bugadas }) }}</p>
@@ -209,8 +266,9 @@ async function abrirLink() {
 .teste:hover { background: var(--superficie-2); }
 .nome { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 .conta { font-size: 14px; color: var(--apagado); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.conta.bom-texto { color: #86efac; }
-.conta.ruim-texto { color: #fca5a5; }
+.itens { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.falta { margin-right: auto; align-self: center; }
+textarea { resize: vertical; }
 .voltar { align-self: flex-start; }
 .canal { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 h3 { margin: 0; font-size: 16px; }
@@ -221,5 +279,4 @@ h3 span { font-weight: 400; font-size: 14px; margin-left: 8px; }
 .resultado { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px 16px; background: var(--superficie-2); border-left: 3px solid #4ade80; }
 code { color: var(--lilas-claro); font-size: 13px; overflow-wrap: anywhere; }
 .acoes { display: flex; justify-content: flex-end; gap: 12px; flex-wrap: wrap; padding-top: 16px; border-top: 1px solid var(--borda); }
-.atencao { color: #fcd34d; }
 </style>

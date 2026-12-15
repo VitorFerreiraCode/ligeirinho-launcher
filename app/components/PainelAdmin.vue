@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// Configurações › Administração: entra no painel com o vínculo do Discord; com sessão, abre ou sai.
-import { carregarAdmin, entrarAdmin, sairAdmin, useAdmin, useMotivoAdmin } from '~/composables/useAdmin'
+// Configurações › Administração: entra no painel com a conta Minecraft ou o vínculo do Discord; com sessão, abre ou sai.
+import { carregarAdmin, entrarAdmin, NOMES_NIVEL, sairAdmin, useAdmin, useMotivoAdmin } from '~/composables/useAdmin'
 import { noTauri } from '~/composables/useNucleo'
 
 const admin = useAdmin()
@@ -54,7 +54,7 @@ const problema = computed(() => erro.value || motivo.value)
 
     <template v-else-if="admin">
       <div class="atual">
-        <span class="selo">{{ t('Admin') }}</span>
+        <span class="selo">{{ t(NOMES_NIVEL[admin.nivel]) }}</span>
         <div class="dados">
           <strong>{{ admin.nome }}</strong>
           <span class="apagado pequeno">{{ t('O painel está em Admin, na barra lateral.') }}</span>
@@ -67,7 +67,7 @@ const problema = computed(() => erro.value || motivo.value)
     </template>
 
     <template v-else>
-      <p class="apagado">{{ t('Para a equipe do Ligeirinho: testers, quem está online, testes e avisos no Discord. A entrada usa o seu Discord vinculado.') }}</p>
+      <p class="apagado">{{ t('Para a equipe do Ligeirinho: testes, keys, quem está online e avisos no Discord. A entrada usa a conta Minecraft logada ou, se ela não tiver acesso, o seu Discord vinculado.') }}</p>
       <button type="button" class="botao entrar" :disabled="ocupado || !noTauri()" @click="entrar">
         {{ ocupado ? t('Entrando…') : t('Entrar no painel de admin') }}
       </button>
@@ -90,5 +90,5 @@ p { margin: 0; }
 .pequeno { font-size: 13px; }
 .acoes { display: flex; gap: 12px; flex-wrap: wrap; }
 .entrar { align-self: flex-start; }
-.problema { display: flex; flex-direction: column; gap: 6px; color: #fca5a5; }
+.problema { display: flex; flex-direction: column; gap: 6px; color: #fca5a5; white-space: pre-line; overflow-wrap: anywhere; }
 </style>
