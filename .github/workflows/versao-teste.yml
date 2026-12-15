@@ -1,0 +1,87 @@
+name: Versão de teste
+
+on:
+  workflow_dispatch:
+    inputs:
+      versao:
+        description: 'Versão, por exemplo 1.0.4-tester.1'
+        required: true
+        type: string
+      resumo:
+        description: 'Resumo para a versão de teste'
+        required: true
+        type: string
+      minecraft:
+        description: 'Versões do Minecraft separadas por vírgula'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: read
+  actions: write
+
+jobs:
+  montar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Validar versão e configurar git
+        env:
+          VERSAO: ${{ inputs.versao }}
+        run: |
+          [[ "$VERSAO" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*-tester\.[0-9]+$ ]] || { echo 'versão inválida'; exit 1; }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "tester/$VERSAO"
+      - name: Incorporar PRs e preparar registro
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSAO: ${{ inputs.versao }}
+          RESUMO: ${{ inputs.resumo }}
+          MINECRAFT: ${{ inputs.minecraft }}
+        run: |
+          gh pr list --state open --label teste --limit 1000 --json number,title,body,headRefName,url,labels > /tmp/prs.json
+          jq '[.[] | select(([.labels[].name] | index("precisa-corrigir")) == null)]' /tmp/prs.json > /tmp/incluir.json
+          echo '[]' > /tmp/itens.json
+          echo '[]' > /tmp/conflitos.json
+          while IFS= read -r pr; do
+            numero="$(jq -r '.number' <<< "$pr")"
+            ref="pr-$numero"
+            git fetch origin "refs/pull/$numero/head:refs/heads/$ref"
+            if git merge --no-ff --no-edit "$ref"; then
+              jq --arg repo "$GITHUB_REPOSITORY" --argjson pr "$pr" '. + [{titulo:$pr.title,descricao:($pr.body // ""),repo:$repo,pr:$pr.number,branch:$pr.headRefName,url:$pr.url}]' /tmp/itens.json > /tmp/itens-novo.json
+              mv /tmp/itens-novo.json /tmp/itens.json
+            else
+              git merge --abort
+              jq --argjson numero "$numero" '. + [$numero]' /tmp/conflitos.json > /tmp/conflitos-novo.json
+              mv /tmp/conflitos-novo.json /tmp/conflitos.json
+            fi
+          done < <(jq -c '.[]' /tmp/incluir.json)
+          jq -n --arg resumo "$RESUMO" --arg mc "$MINECRAFT" --argjson itens "$(cat /tmp/itens.json)" '{resumo:$resumo,minecraft:$mc,itens:$itens}' > itens.json
+          echo "## Itens incorporados" >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.[] | "- #\(.pr) \(.titulo)"' /tmp/itens.json >> "$GITHUB_STEP_SUMMARY"
+          echo "## PRs com conflito (ignorados)" >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.[] | "- #\(.)"' /tmp/conflitos.json >> "$GITHUB_STEP_SUMMARY"
+          versao="${VERSAO%-tester.*}"
+          jq --arg v "$VERSAO" '.version=$v' src-tauri/tauri.conf.json > /tmp/tauri.json && mv /tmp/tauri.json src-tauri/tauri.conf.json
+          jq --arg v "$VERSAO" '.version=$v' package.json > /tmp/package.json && mv /tmp/package.json package.json
+          sed -i "0,/^version = .*/s//version = \"$VERSAO\"/" src-tauri/Cargo.toml
+          sed -i "0,/^name = \"ligeirinho-launcher\"/{n;s/^version = .*/version = \"$VERSAO\"/;}" src-tauri/Cargo.lock
+          git add src-tauri/tauri.conf.json package.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+          git commit -m "chore: versão de teste $VERSAO"
+          cp itens.json /tmp/itens-tag.json
+          corpo="$(printf '%s\nMinecraft: %s\n' "$RESUMO" "$MINECRAFT")"
+          while IFS= read -r titulo; do corpo+="$(printf '\n- %s' "$titulo")"; done < <(jq -r '.[].titulo' /tmp/itens.json)
+          corpo+="$(printf '\n\nITENS_JSON_BASE64:%s' "$(base64 -w0 /tmp/itens-tag.json)")"
+          git tag -a "v$VERSAO" -m "$corpo"
+          git push origin "tester/$VERSAO" "v$VERSAO"
+      - name: Disparar release de teste
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSAO: ${{ inputs.versao }}
+        run: gh workflow run release.yml --ref main -f tag="v$VERSAO"
+

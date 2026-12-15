@@ -1,59 +1,36 @@
-name: Promover versão de teste
-
+name: Promover versão estável
 on:
   workflow_dispatch:
     inputs:
-      versao_tester:
-        description: 'Versão sem o v: 1.0.3-tester.2, ou 1.0.3 para a tag de teste mais recente'
+      versao:
+        description: 'Versão estável, sem prefixo (ex.: 1.0.4)'
         required: true
         type: string
-
 permissions:
   contents: write
   actions: write
-
 jobs:
   promover:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 0
-
-      - name: Criar tag estável e iniciar publicação
+      - name: Atualizar versão na main e iniciar publicação
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSAO_TESTER: ${{ inputs.versao_tester }}
-        shell: bash
+          GH_TOKEN: ${{ github.token }}
+          VERSAO: ${{ inputs.versao }}
         run: |
-          if [[ "$VERSAO_TESTER" =~ ^([0-9A-Za-z][0-9A-Za-z.+-]*)-tester\.([0-9]+)$ ]]; then
-            estavel="${BASH_REMATCH[1]}"
-            tester="v$VERSAO_TESTER"
-          elif [[ "$VERSAO_TESTER" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*$ ]]; then
-            # Sem o sufixo: vale a tag de teste mais recente da versão.
-            estavel="$VERSAO_TESTER"
-            tester="$(git tag -l --sort=-v:refname "v$estavel-tester.*" | sed -n '1p')"
-            if [ -z "$tester" ]; then
-              echo "::error::não há tag de teste v$estavel-tester.N para promover"
-              exit 1
-            fi
-          else
-            echo "::error::versão inválida: informe 1.0.3-tester.2 ou 1.0.3"
-            exit 1
-          fi
-          estavel_tag="v$estavel"
-          if ! git rev-parse --verify --quiet "refs/tags/$tester^{commit}" >/dev/null; then
-            echo "::error::a tag de teste $tester não existe"
-            exit 1
-          fi
-          echo "Promovendo $tester para $estavel_tag"
-          if git rev-parse "$estavel_tag^{tag}" >/dev/null 2>&1 || git rev-parse "$estavel_tag^{commit}" >/dev/null 2>&1; then
-            echo "A tag $estavel_tag já existe"
-            exit 1
-          fi
+          [[ "$VERSAO" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*$ && "$VERSAO" != *-tester.* ]] || { echo 'versão estável inválida'; exit 1; }
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git tag -a "$estavel_tag" "$tester^{commit}" -m "Ligeirinho Launcher $estavel"
-          git push origin "$estavel_tag"
-          # O workflow vem da main; o release.yml faz checkout da tag, publica e anuncia no fim.
-          gh workflow run release.yml --ref main -f tag="$estavel_tag"
+          jq --arg v "$VERSAO" '.version=$v' src-tauri/tauri.conf.json > /tmp/tauri.json && mv /tmp/tauri.json src-tauri/tauri.conf.json
+          jq --arg v "$VERSAO" '.version=$v' package.json > /tmp/package.json && mv /tmp/package.json package.json
+          sed -i "0,/^version = .*/s//version = \"$VERSAO\"/" src-tauri/Cargo.toml
+          sed -i "0,/^name = \"ligeirinho-launcher\"/{n;s/^version = .*/version = \"$VERSAO\"/;}" src-tauri/Cargo.lock
+          git add src-tauri/tauri.conf.json package.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+          git commit -m "chore: versão $VERSAO"
+          git tag -a "v$VERSAO" -m "Ligeirinho Launcher $VERSAO"
+          git push origin main "v$VERSAO"
+          gh workflow run release.yml --ref main -f tag="v$VERSAO"

@@ -1,0 +1,14 @@
+name: Preparar labels de teste
+on:
+  workflow_dispatch:
+permissions:
+  issues: write
+jobs:
+  labels:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh label create teste --color 6f42c1 --description 'Item incluído na próxima versão de teste' --force
+          gh label create precisa-corrigir --color d73a4a --description 'Item reprovado; corrigir antes de incluir' --force

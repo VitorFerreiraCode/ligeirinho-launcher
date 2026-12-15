@@ -1,58 +1,51 @@
 # Fluxo de testes
 
-## Administrar pelo launcher
+## Keys
 
-O painel de testes fica na área de administração do launcher. Acessa essa
-área quem é administrador do servidor e tem o Discord vinculado à conta.
-Pelo painel, envie uma key de teste por DM, acompanhe quem está online e
-consulte os vereditos recebidos. Quando a rodada estiver aprovada, use
-**Aprovar** e publique a versão estável pelo próprio painel.
+- **tester**: libera o cargo de tester e o checklist da rodada.
+- **dev**, **admin** e **owner**: ativam o cargo indicado para a conta.
+- **premium_beta**: libera o premium durante o beta. Até 01/01/2027, todos
+  podem usar essa key. Quem fizer login até essa data recebe premium vitalício
+  e o selo Beta.
+- **premium_vitalicio**: libera o premium vitalício.
 
-## Preparar o Discord uma vez
+O tester ativa a key no launcher, baixa a versão indicada e abre o checklist.
+Para cada item, marca **Funcionando**, **Com bug** ou **Não funciona**. Pode
+anexar um print; o launcher inclui o log automaticamente.
 
-No Discord Developer Portal, ative **Server Members Intent** para o bot.
-No servidor, dê ao bot permissão para ver e enviar mensagens no canal de
-testes, além de enviar DMs. Dê também permissão para gerenciar cargos e
-atribuir/remover o cargo **Tester** (`1581995054573162576`). Os avisos de
-versão aparecem no canal de testes (`1582409033325875310`).
+## Uma mudança por PR
 
-## Preparar o GitHub uma vez
+Cada item do checklist tem uma branch e um PR próprios. Use a branch
+`teste/<slug>` e a label `teste`. O título do PR deve ser o título do item; o
+corpo descreve o que conferir. O setup cria as labels `teste` e
+`precisa-corrigir`.
 
-Configure `GITHUB_PUBLICAR_TOKEN` no Render. O token precisa de **Actions:
-write** nos repositórios `ligeirinho-launcher` e `ligeirinho-client`, pois o
-painel inicia os workflows de promoção e publicação.
+## Criar uma versão de teste
 
-## Publicar uma versão de teste
+No repositório do produto, abra **Actions → Versão de teste → Run workflow**.
+Informe uma versão como `1.0.4-tester.1`; no mod, o input não leva prefixo.
+O workflow parte da `main`, incorpora os PRs com `teste` sem
+`precisa-corrigir`, ajusta a versão e cria `tester/<versão>`. PRs com conflito
+ficam de fora e aparecem no resumo do job. A tag anotada lista o resumo,
+Minecraft e os títulos dos itens incluídos.
 
-Crie uma tag anotada no repositório correspondente: `v1.0.3-tester.2` para o
-launcher ou `mod-v1.0.3-tester.2` para o mod. Escreva o corpo da tag neste
-formato:
+O release é publicado e o painel registra os itens, sem enviar aviso. O aviso
+sai só no canal e só quando o dono pedir pelo painel.
 
-```text
-Correções na tela de login e no carregamento do mundo.
-Minecraft: 1.21.11, 1.20.1
-- Entrar no servidor e trocar de mundo
-- Conferir se a tela de login mantém a sessão
-```
+## Aprovar e publicar
 
-A primeira linha é o resumo. A linha `Minecraft:` lista as versões atendidas.
-Cada linha iniciada por `- ` vira um item em **O que testar**. Sem corpo de
-tag anotada, o aviso usa a seção da versão no `CHANGELOG.md`.
+No painel, aprove ou reprove cada item. Reprovar aplica
+`precisa-corrigir` e registra um comentário; o PR deixa de entrar na próxima
+versão até a label ser removida. Aprovar faz merge squash na `main`.
 
-Os workflows publicam a pré-release e registram o teste, sem avisar ninguém. O
-launcher atualiza também o `latest.json` do canal de testes; o mod publica o
-`manifesto-teste.json`.
+Depois de aprovados os itens, use **Publicar versão estável** no painel e
+informe a versão sem `-tester`. O workflow ajusta os arquivos de versão na
+`main`, cria a tag estável nesse commit e publica. O anúncio acontece uma vez,
+no fim da publicação.
 
-## Avisar os testers
+## Token de publicação
 
-O aviso sai só no canal de testes e só quando o dono manda: no painel, abra o
-teste e use **Avisar no canal**. A lista mostra quais testes ainda estão com o
-aviso pendente. Se o teste já foi avisado, o painel mostra a mensagem e oferece
-**Avisar de novo**. Testes não mandam DM: a DM existe só no envio da key. Os
-testers enviam o veredito pelo launcher.
-
-## Aprovar e promover
-
-Revise os vereditos no painel. Se a rodada estiver aprovada, selecione
-**Aprovar** e publique pelo painel. A promoção cria uma tag estável no mesmo
-commit da tag de teste, executa a publicação estável e anuncia a versão.
+`GITHUB_PUBLICAR_TOKEN` precisa das permissões **Contents: read/write**,
+**Pull requests: read/write** e **Actions: write** nos repositórios
+`ligeirinho-launcher` e `ligeirinho-client`. O token também precisa poder
+acessar os PRs e disparar os workflows desses dois repositórios.
