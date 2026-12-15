@@ -304,6 +304,17 @@ pub fn renomear(p: &Pastas, id: &str, nome: &str) -> Resultado<Instancia> {
     Ok(i)
 }
 
+/// Troca o loader (a vanilla vira fabric ao ganhar o Ligeirinho). O loader é instalado ao jogar.
+pub fn trocar_loader(p: &Pastas, id: &str, loader: &str) -> Resultado<Instancia> {
+    let mut i = editavel(p, id)?;
+    if !matches!(loader, "vanilla" | "fabric" | "forge") {
+        return Err(Erro::Validacao("Loader desconhecido.".into()));
+    }
+    i.loader = loader.into();
+    gravar(p, &i)?;
+    Ok(achar(p, id).unwrap_or(i))
+}
+
 pub fn remover(p: &Pastas, id: &str) -> Resultado<()> {
     editavel(p, id)?;
     let pasta = p.instancia(id);

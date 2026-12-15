@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { invoke } from '@tauri-apps/api/core'
 import {
-  abrirPastaInstancia, carregarInstancias, criarAtalho, definirIcone, duplicarInstancia, exportarModpack, importarModpack,
+  abrirPastaInstancia, carregarInstancias, criarAtalho, definirIcone, duplicarInstancia, exportarModpack, importarModpack, instalarLigeirinho,
   nomeInstancia, removerInstancia, renomearInstancia, rotuloLoader, useInstancias, type Instancia,
 } from '~/composables/useInstancias'
 import { jogar, useJogo } from '~/composables/useJogo'
@@ -185,6 +185,17 @@ async function reparar(i: Instancia) {
   reparando.value = ''
   progresso.value = null
 }
+async function ligeirinho(i: Instancia) {
+  menuAberto.value = null
+  trabalhando.value = t('Instalando o Ligeirinho em {nome}…', { nome: nomeInstancia(i) })
+  await tentar(async () => {
+    const n = await instalarLigeirinho(i.id)
+    avisar(n.loader !== i.loader
+      ? t('Ligeirinho instalado em {nome}. A instância passou para o Fabric.', { nome: nomeInstancia(i) })
+      : t('Ligeirinho instalado em {nome}.', { nome: nomeInstancia(i) }))
+  })
+  trabalhando.value = ''
+}
 async function atalho(i: Instancia) {
   menuAberto.value = null
   await tentar(async () => {
@@ -290,6 +301,7 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
             <NuxtLink role="menuitem" :to="`/conteudo?instancia=${i.id}`">{{ t('Mods e conteúdo') }}</NuxtLink>
             <button type="button" role="menuitem" @click="abrirIcone(i)">{{ t('Trocar ícone') }}</button>
             <button v-if="!i.fixa" type="button" role="menuitem" @click="abrirRenomear(i)">{{ t('Renomear') }}</button>
+            <button v-if="!i.fixa" type="button" role="menuitem" :disabled="ocupado || !!trabalhando" @click="ligeirinho(i)">{{ t('Instalar o Ligeirinho') }}</button>
             <button type="button" role="menuitem" @click="duplicar(i)">{{ t('Duplicar') }}</button>
             <button type="button" role="menuitem" @click="exportar(i)">{{ t('Exportar .mrpack') }}</button>
             <button type="button" role="menuitem" @click="atalho(i)">{{ t('Criar atalho na área de trabalho') }}</button>

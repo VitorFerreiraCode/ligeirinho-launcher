@@ -38,6 +38,7 @@ pub mod servidores;
 pub mod sessao;
 pub mod skins;
 pub mod system;
+pub mod tester;
 pub(crate) mod texto;
 pub mod verificacao;
 

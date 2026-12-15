@@ -85,6 +85,14 @@ export async function criarInstancia(nome: string, versao: string, loader: Loade
   await carregarInstancias()
   return i
 }
+/** Loader que a instância terá com o Ligeirinho (vanilla → fabric); null = sem versão do mod para ela. */
+export const varianteLigeirinho = (versao: string, loader: Loader) => invoke<Loader | null>('ligeirinho_variante', { versao, loader })
+/** Baixa o jar certo, confere o SHA-256, instala as dependências e, se preciso, passa a vanilla para Fabric. */
+export async function instalarLigeirinho(id: string) {
+  const i = await invoke<Instancia>('instancias_instalar_ligeirinho', { id })
+  await carregarInstancias()
+  return i
+}
 export async function renomearInstancia(id: string, nome: string) {
   await invoke<Instancia>('instancias_renomear', { id, nome })
   await carregarInstancias()

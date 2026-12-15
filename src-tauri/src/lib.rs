@@ -203,24 +203,45 @@ struct Atualizacao {
     notas: Option<String>,
 }
 
+/// Updater no canal certo: com o modo tester ligado, o `latest.json` da release `canal-tester`
+/// do mesmo repositório do endpoint estável (`tauri.conf.json`); senão, o estável.
+fn atualizador(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
+    if !ligeirinho_core::tester::ativo(&pastas) {
+        return app.updater().texto();
+    }
+    let estavel = app
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|u| u.get("endpoints"))
+        .and_then(|e| e.get(0))
+        .and_then(|v| v.as_str())
+        .unwrap_or(ligeirinho_core::tester::ENDPOINT_ESTAVEL)
+        .to_string();
+    let url = ligeirinho_core::tester::endpoint_atualizacao(&estavel, true);
+    let url = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
+    app.updater_builder().endpoints(vec![url]).texto()?.build().texto()
+}
+
 #[tauri::command]
 async fn atualizacao_verificar(app: AppHandle) -> Result<Option<Atualizacao>, String> {
-    use tauri_plugin_updater::UpdaterExt;
     // Em desenvolvimento não há release para comparar.
     if cfg!(debug_assertions) {
         return Ok(None);
     }
-    let achada = app.updater().texto()?.check().await.texto()?;
+    let achada = atualizador(&app)?.check().await.texto()?;
     Ok(achada.map(|u| Atualizacao { versao: u.version, notas: u.body }))
 }
 
 #[tauri::command]
 async fn atualizacao_instalar(app: AppHandle, jogo: State<'_, Arc<Jogo>>) -> Result<(), String> {
-    use tauri_plugin_updater::UpdaterExt;
     if jogo.fechar.lock().unwrap().is_some() {
         return Err("Feche o jogo antes de atualizar o launcher.".into());
     }
-    let Some(u) = app.updater().texto()?.check().await.texto()? else {
+    let Some(u) = atualizador(&app)?.check().await.texto()? else {
         return Ok(());
     };
     let emissor = app.clone();
@@ -1434,6 +1455,103 @@ async fn instancias_criar(nome: String, versao: String, loader: String) -> Resul
     instancias::criar(&pastas()?, &nome, &versao, &loader, None).texto()
 }
 
+/// Loader que a instância terá com o Ligeirinho (vanilla → fabric); `None` = sem versão do mod para ela.
+#[tauri::command]
+async fn ligeirinho_variante(versao: String, loader: String) -> Result<Option<String>, String> {
+    client_mod::variante_para(&net::cliente(), &client_mod::url_manifesto(), client_mod::CANAL, &versao, &loader).await.texto()
+}
+
+/// Instala o Ligeirinho certo na instância: jar conferido, dependências do Modrinth e, se a
+/// instância era vanilla e a variante é fabric, troca o loader (o Fabric Loader entra ao jogar).
+#[tauri::command]
+async fn instancias_instalar_ligeirinho(id: String) -> Result<Instancia, String> {
+    instalar_ligeirinho_de(&id, &client_mod::url_manifesto()).await
+}
+
+/// Instala a variante do Ligeirinho do manifesto `url_manifesto` na instância `id`.
+async fn instalar_ligeirinho_de(id: &str, url_manifesto: &str) -> Result<Instancia, String> {
+    let p = pastas()?;
+    let i = instancias::achar(&p, id).ok_or("Instância não encontrada.")?;
+    let http = net::cliente();
+    let pasta = p.instancia(&i.id);
+    let v = client_mod::instalar_variante(&http, &p, url_manifesto, client_mod::CANAL, &i.versao, &i.loader, &pasta).await.texto()?;
+    let mut i = i;
+    if v.loader != i.loader {
+        let fabric = instancias::versoes(&http, &v.loader).await.texto()?;
+        if let Err(e) = instancias::validar(&v.loader, &i.versao, &fabric) {
+            let _ = std::fs::remove_file(pasta.join("mods").join(client_mod::NOME_NA_INSTANCIA));
+            return Err(e.to_string());
+        }
+        i = instancias::trocar_loader(&p, &i.id, &v.loader).texto()?;
+    }
+    let alvo = Alvo { pasta, loader: if v.loader == "fabric" { "fabric" } else { "forge" }, versao: i.versao.clone() };
+    for d in &v.dependencias {
+        conteudo::instalar(&http, &alvo, conteudo::Tipo::Mod, &d.modrinth)
+            .await
+            .map_err(|e| format!("O Ligeirinho foi instalado, mas faltou a dependência {}: {e}", d.id))?;
+    }
+    Ok(i)
+}
+
+// --- Modo tester ------------------------------------------------------------
+
+use ligeirinho_core::tester;
+
+/// Acesso guardado (sem rede). `None` = modo tester desligado.
+#[tauri::command]
+fn tester_estado() -> Result<Option<tester::Acesso>, String> {
+    Ok(tester::acesso(&pastas()?))
+}
+
+/// Confere o acesso na API; se foi removido, desliga o modo tester e devolve `None`.
+#[tauri::command]
+async fn tester_eu() -> Result<Option<tester::Acesso>, String> {
+    let p = pastas()?;
+    match tester::eu(&net::cliente(), client_mod::API, &p).await {
+        Ok(a) => Ok(a),
+        // Sem internet: segue com o que está guardado.
+        Err(_) if tester::ativo(&p) => Ok(tester::acesso(&p)),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Resgata a key com a conta do Minecraft ativa (e o Discord vinculado, se houver).
+#[tauri::command]
+async fn tester_resgatar(key: String, contas: State<'_, Arc<Contas>>) -> Result<tester::Acesso, String> {
+    let p = pastas()?;
+    let conta = contas.listar().await.texto()?.into_iter().find(|c| c.ativa).ok_or("Entre com uma conta do Minecraft antes de ativar o acesso de tester.")?;
+    let discord = config::ler(&p, system::memoria_total_mb()).discord_vinculo.map(|v| v.id);
+    tester::resgatar(&net::cliente(), client_mod::API, &p, &key, &conta.nome, &conta.id, discord.as_deref()).await.texto()
+}
+
+#[tauri::command]
+fn tester_sair() -> Result<(), String> {
+    tester::sair(&pastas()?);
+    Ok(())
+}
+
+#[tauri::command]
+async fn tester_testes() -> Result<Vec<tester::Teste>, String> {
+    tester::testes(&net::cliente(), client_mod::API, &pastas()?).await.texto()
+}
+
+#[tauri::command]
+async fn tester_veredito(id: String, status: String, mensagem: String) -> Result<(), String> {
+    tester::veredito(&net::cliente(), client_mod::API, &pastas()?, &id, &status, &mensagem).await.texto()
+}
+
+/// Instala a versão de teste do mod (manifesto do teste, mesmo formato com `variantes`).
+#[tauri::command]
+async fn tester_instalar_mod(instancia: String, manifesto: String) -> Result<Instancia, String> {
+    if !tester::ativo(&pastas()?) {
+        return Err("O modo tester não está ativo.".into());
+    }
+    if !tester::manifesto_permitido(&manifesto, client_mod::API) {
+        return Err("O endereço da versão de teste não é seguro.".into());
+    }
+    instalar_ligeirinho_de(&instancia, &manifesto).await
+}
+
 // --- Servidores (E12) -------------------------------------------------------
 
 use ligeirinho_core::servidores;
@@ -1756,6 +1874,8 @@ pub fn run() {
             discord_desvincular,
             client_estado,
             client_verificar,
+            ligeirinho_variante,
+            instancias_instalar_ligeirinho,
             atualizacao_verificar,
             atualizacao_instalar,
             config_ler,
@@ -1844,7 +1964,14 @@ pub fn run() {
             convites_listar,
             convites_enviar,
             convites_responder,
-            sessao_amigo_procurar
+            sessao_amigo_procurar,
+            tester_estado,
+            tester_eu,
+            tester_resgatar,
+            tester_sair,
+            tester_testes,
+            tester_veredito,
+            tester_instalar_mod
         ])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Ligeirinho Launcher")

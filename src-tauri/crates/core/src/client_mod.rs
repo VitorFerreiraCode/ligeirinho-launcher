@@ -77,6 +77,9 @@ pub struct Manifesto {
     pub formato: u32,
     #[serde(default)]
     pub canais: std::collections::HashMap<String, Canal>,
+    /// Jars por versão do jogo + loader. Ausente (formato antigo): só o forge 1.8.9 do canal.
+    #[serde(default)]
+    pub variantes: Vec<Variante>,
 }
 
 /// Versão de um canal no manifesto (campos `Option` ausentes viram `None`).
@@ -87,6 +90,106 @@ pub struct Canal {
     pub loader: String,
     pub jar: Arquivo,
     pub cosmeticos: Option<Arquivo>,
+    /// Variantes só deste canal (têm prioridade sobre as do manifesto).
+    #[serde(default)]
+    pub variantes: Vec<Variante>,
+}
+
+/// Um jar do Ligeirinho para uma versão do jogo (`1.20.1`, ou `1.21.x` para a linha toda) e um loader.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct Variante {
+    pub minecraft: String,
+    pub loader: String,
+    #[serde(default)]
+    pub arquivo: String,
+    pub url: String,
+    pub sha256: String,
+    #[serde(default)]
+    pub tamanho: Option<u64>,
+    #[serde(default)]
+    pub dependencias: Vec<Dependencia>,
+}
+
+/// Mod de que a variante precisa, instalado pelo Modrinth (`modrinth` = id do projeto).
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct Dependencia {
+    pub id: String,
+    pub modrinth: String,
+}
+
+/// Variante escolhida para uma instância, e o loader que a instância precisa ter para usá-la
+/// (vanilla vira fabric).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Escolha<'a> {
+    pub variante: &'a Variante,
+    pub loader: &'a str,
+}
+
+/// As variantes do canal: as dele, senão as do manifesto, senão (formato antigo) o jar do canal.
+pub fn variantes(m: &Manifesto, canal: Option<&Canal>) -> Vec<Variante> {
+    if let Some(c) = canal.filter(|c| !c.variantes.is_empty()) {
+        return c.variantes.clone();
+    }
+    if !m.variantes.is_empty() {
+        return m.variantes.clone();
+    }
+    canal
+        .map(|c| Variante {
+            minecraft: c.minecraft.clone(),
+            loader: c.loader.clone(),
+            arquivo: String::new(),
+            url: c.jar.url.clone(),
+            sha256: c.jar.sha256.clone(),
+            tamanho: c.jar.tamanho,
+            dependencias: vec![],
+        })
+        .into_iter()
+        .collect()
+}
+
+/// Match exato de versão + loader; instância vanilla aceita a variante fabric.
+pub fn escolher_variante<'a>(lista: &'a [Variante], minecraft: &str, loader: &str) -> Option<Escolha<'a>> {
+    let achar = |l: &str| {
+        lista.iter().find(|v| v.loader == l && !v.minecraft.ends_with(".x") && v.minecraft == minecraft)
+    };
+    if let Some(v) = achar(loader) {
+        return Some(Escolha { variante: v, loader: &v.loader });
+    }
+    (loader == "vanilla").then(|| achar("fabric")).flatten().map(|v| Escolha { variante: v, loader: &v.loader })
+}
+
+/// Loader que a instância passa a ter com o Ligeirinho (`None` = não há variante para ela).
+pub async fn variante_para(http: &reqwest::Client, url_manifesto: &str, canal: &str, minecraft: &str, loader: &str) -> Resultado<Option<String>> {
+    let m = manifesto(http, url_manifesto).await?;
+    let lista = variantes(&m, m.canais.get(canal));
+    Ok(escolher_variante(&lista, minecraft, loader).map(|e| e.loader.to_string()))
+}
+
+/// Baixa (conferindo o SHA-256) a variante da instância e põe em `mods/ligeirinho.jar`.
+/// Devolve a variante, para quem chamou instalar as dependências e trocar o loader.
+pub async fn instalar_variante(http: &reqwest::Client, pastas: &Pastas, url_manifesto: &str, canal: &str, minecraft: &str, loader: &str, pasta_instancia: &Path) -> Resultado<Variante> {
+    let m = manifesto(http, url_manifesto).await.map_err(|e| match e {
+        Erro::Validacao(_) => e,
+        e if servidor_respondeu(&e) => Erro::Validacao("Não deu para baixar o Ligeirinho: o servidor de downloads está fora do ar. Tente de novo em alguns minutos.".into()),
+        _ => Erro::Validacao("Não deu para baixar o Ligeirinho: sem internet. Confira a conexão e tente de novo.".into()),
+    })?;
+    let lista = variantes(&m, m.canais.get(canal));
+    let v = escolher_variante(&lista, minecraft, loader)
+        .ok_or_else(|| Erro::Validacao(format!("O Ligeirinho ainda não tem versão para o Minecraft {minecraft}.")))?
+        .variante
+        .clone();
+    if v.sha256.len() != 64 || !v.sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(Erro::Validacao("O manifesto do Ligeirinho veio inválido.".into()));
+    }
+    let sha = v.sha256.to_ascii_lowercase();
+    let jar = pasta(pastas).join("variantes").join(format!("{sha}.jar"));
+    if !sha256_arquivo(&jar).is_ok_and(|h| h == sha) {
+        let arq = Arquivo { url: v.url.clone(), sha256: sha.clone(), tamanho: v.tamanho };
+        baixar_com_nova_tentativa(http, &arq, &jar, None).await?;
+    }
+    let pronto = Pronto { versao: String::new(), offline: false, servidor_fora: false, atualizou: false, jar, sha256: sha };
+    instalar(&pronto, pasta_instancia)?;
+    Ok(v)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -359,6 +462,73 @@ mod testes {
         assert!(ultimo_conferido(&pastas).is_some_and(|p| p.offline && p.versao == "1.0.0"));
         std::fs::write(caminho_jar(&pastas, "1.0.0"), b"mexido").unwrap();
         assert!(ultimo_conferido(&pastas).is_none());
+    }
+
+    fn var(mc: &str, loader: &str) -> Variante {
+        Variante { minecraft: mc.into(), loader: loader.into(), arquivo: String::new(), url: format!("https://x/{mc}-{loader}.jar"), sha256: "a".repeat(64), tamanho: None, dependencias: vec![] }
+    }
+
+    #[test]
+    fn escolhe_variante_exata_e_por_linha() {
+        let l = [var("1.8.9", "forge"), var("1.20.1", "fabric"), var("1.21.x", "fabric"), var("1.21.4", "fabric")];
+        let e = escolher_variante(&l, "1.20.1", "fabric").unwrap();
+        assert_eq!((e.variante.minecraft.as_str(), e.loader), ("1.20.1", "fabric"));
+        assert_eq!(escolher_variante(&l, "1.8.9", "forge").unwrap().variante.minecraft, "1.8.9");
+        // A versão da linha `.x` é inválida e versões próximas não são substitutas.
+        assert_eq!(escolher_variante(&l, "1.21.4", "fabric").unwrap().variante.minecraft, "1.21.4");
+        assert!(escolher_variante(&l, "1.21.1", "fabric").is_none());
+        assert!(escolher_variante(&l, "1.21", "fabric").is_none());
+        assert!(escolher_variante(&l, "1.210", "fabric").is_none());
+        // Loader errado não casa.
+        assert!(escolher_variante(&l, "1.20.1", "forge").is_none());
+        assert!(escolher_variante(&l, "1.8.9", "fabric").is_none());
+    }
+
+    #[test]
+    fn vanilla_vira_fabric() {
+        let l = [var("1.8.9", "forge"), var("1.20.1", "fabric")];
+        let e = escolher_variante(&l, "1.20.1", "vanilla").unwrap();
+        assert_eq!(e.loader, "fabric");
+        // Vanilla 1.8.9 não vira forge.
+        assert!(escolher_variante(&l, "1.8.9", "vanilla").is_none());
+    }
+
+    #[test]
+    fn sem_variante_para_a_versao() {
+        let l = [var("1.8.9", "forge"), var("1.20.1", "fabric")];
+        assert!(escolher_variante(&l, "1.19.2", "fabric").is_none());
+        assert!(escolher_variante(&l, "1.12.2", "forge").is_none());
+        assert!(escolher_variante(&[], "1.20.1", "fabric").is_none());
+    }
+
+    #[test]
+    fn manifesto_antigo_e_so_forge_189() {
+        let m: Manifesto = serde_json::from_str(
+            r#"{"formato":1,"canais":{"beta":{"versao":"1.0.0","minecraft":"1.8.9","loader":"forge","jar":{"url":"https://x/j.jar","sha256":"ab","tamanho":3}}}}"#,
+        )
+        .unwrap();
+        let l = variantes(&m, m.canais.get("beta"));
+        assert_eq!(l.len(), 1);
+        let e = escolher_variante(&l, "1.8.9", "forge").unwrap();
+        assert_eq!((e.variante.url.as_str(), e.variante.tamanho), ("https://x/j.jar", Some(3)));
+        assert!(escolher_variante(&l, "1.20.1", "fabric").is_none());
+        assert!(escolher_variante(&l, "1.20.1", "vanilla").is_none());
+        // Canal que não existe: nada.
+        assert!(variantes(&m, m.canais.get("stable")).is_empty());
+    }
+
+    #[test]
+    fn manifesto_novo_le_variantes_e_dependencias() {
+        let m: Manifesto = serde_json::from_str(
+            r#"{"formato":1,"canais":{"beta":{"versao":"1.0.0","minecraft":"1.8.9","loader":"forge","jar":{"url":"https://x/j.jar","sha256":"ab"}}},
+               "variantes":[{"minecraft":"1.8.9","loader":"forge","arquivo":"a.jar","url":"https://x/a.jar","sha256":"ab","dependencias":[]},
+                            {"minecraft":"1.20.1","loader":"fabric","arquivo":"b.jar","url":"https://x/b.jar","sha256":"cd","dependencias":[{"id":"fabric-api","modrinth":"P7dR8mSH"}]}]}"#,
+        )
+        .unwrap();
+        let l = variantes(&m, m.canais.get("beta"));
+        let e = escolher_variante(&l, "1.20.1", "vanilla").unwrap();
+        assert_eq!(e.loader, "fabric");
+        assert_eq!(e.variante.dependencias, vec![Dependencia { id: "fabric-api".into(), modrinth: "P7dR8mSH".into() }]);
     }
 
     #[test]

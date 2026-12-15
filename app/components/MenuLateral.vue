@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { abrirDiscord } from '~/composables/useDiscord'
+import { carregarTester, useTester } from '~/composables/useTester'
 
 const principais = [
   { para: '/', rotulo: _t('Início'), icone: 'inicio' },
@@ -16,6 +17,8 @@ const rodape = [
   { para: '/configuracoes', rotulo: _t('Configurações'), icone: 'configuracoes' },
 ] as const
 const paleta = usePaleta()
+const tester = useTester()
+onMounted(() => void carregarTester().catch(() => {}))
 </script>
 
 <template>
@@ -29,6 +32,9 @@ const paleta = usePaleta()
     </button>
     <NuxtLink v-for="i in principais" :key="i.para" :to="i.para" class="item" exact-active-class="ativo">
       <Icone :nome="i.icone" />{{ t(i.rotulo) }}
+    </NuxtLink>
+    <NuxtLink v-if="tester" to="/testes" class="item" exact-active-class="ativo">
+      <Icone nome="testes" />{{ t('Testes') }}
     </NuxtLink>
     <div class="espaco" />
     <button type="button" class="item discord" @click="abrirDiscord().catch(() => {})">
