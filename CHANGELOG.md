@@ -11,6 +11,9 @@
 - Desvincular o Discord agora envia o token do vínculo.
 - Os anúncios de versão no Discord marcam @everyone.
 
+### Corrigido
+- Ao vincular o Discord ou entrar com a conta Microsoft, o link de autorização aparece na tela com os botões Abrir no navegador e Copiar link, e o launcher avisa quando não consegue abrir o navegador.
+
 ## 1.0.2
 
 ### Novo
