@@ -230,5 +230,7 @@ const copiar = () => agir(async () => {
 .quem > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nota { display: block; }
 .atencao { color: #fcd34d; }
+/* O detalhe técnico do erro vem na linha de baixo. */
+.erro { white-space: pre-line; overflow-wrap: anywhere; }
 .key { display: block; padding: 14px; background: var(--fundo); border: 1px solid var(--borda-forte); color: var(--lilas-claro); font-size: 16px; overflow-wrap: anywhere; user-select: all; }
 </style>

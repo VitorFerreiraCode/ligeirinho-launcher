@@ -211,6 +211,8 @@ pub struct AvisoTeste {
 #[derive(Deserialize)]
 struct ErroApi {
     erro: Option<String>,
+    /// Motivo técnico curto; a tela mostra na linha de baixo.
+    detalhe: Option<String>,
 }
 
 /// `null` vira o valor padrão.
@@ -283,7 +285,12 @@ fn sem_conexao(e: reqwest::Error) -> Erro {
 }
 
 async fn erro_da_api(resp: reqwest::Response) -> Option<String> {
-    resp.json::<ErroApi>().await.ok().and_then(|e| e.erro).filter(|e| !e.is_empty())
+    let e = resp.json::<ErroApi>().await.ok()?;
+    let erro = e.erro.filter(|t| !t.is_empty())?;
+    Some(match e.detalhe.filter(|t| !t.is_empty()) {
+        Some(detalhe) => format!("{erro}\n{detalhe}"),
+        None => erro,
+    })
 }
 
 async fn corpo<T: DeserializeOwned>(resp: reqwest::Response) -> Resultado<T> {
