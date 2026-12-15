@@ -175,9 +175,14 @@ pub async fn vincular(
         return Err(Erro::Api(msg));
     }
     let r: RespostaApi = resp.json().await.map_err(|e| Erro::Api(format!("Resposta inválida do servidor: {e}")))?;
+    // Sem o token, o painel de admin e o desvincular não funcionam: melhor avisar do que fingir sucesso.
+    let token = r
+        .token_vinculo
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| Erro::Api("O servidor não devolveu a chave do vínculo do Discord. Tente vincular de novo em instantes.".into()))?;
     let nome = r.nome_exibicao.filter(|n| !n.is_empty()).unwrap_or_else(|| r.usuario.clone());
     Ok(ResultadoVinculo {
-        token_vinculo: r.token_vinculo.filter(|t| !t.is_empty()),
+        token_vinculo: Some(token),
         vinculo: VinculoDiscord {
             id: r.id,
             usuario: r.usuario,

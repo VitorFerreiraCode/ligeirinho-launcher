@@ -1092,6 +1092,9 @@ fn config_gravar(config: Config) -> Result<Config, String> {
     let pastas = pastas()?;
     let anterior = config::ler(&pastas, system::memoria_total_mb());
     let mut c = config.normalizar(system::memoria_total_mb());
+    // O vínculo só muda por discord_vincular/discord_desvincular. A cópia da tela vem sem o token
+    // (ou velha): gravá-la apagaria o token logo depois de vincular.
+    c.discord_vinculo = anterior.discord_vinculo.clone();
     if c.online != anterior.online || c.mostrar_servidor != anterior.mostrar_servidor || c.relatorio_crash != anterior.relatorio_crash {
         c.escolha_privacidade = Some(ligeirinho_core::config::RegistroEscolhaPrivacidade::agora(
             c.online, c.mostrar_servidor, c.relatorio_crash,
@@ -1240,7 +1243,10 @@ async fn discord_vincular(app: AppHandle) -> Result<ligeirinho_core::discord::Re
         }
         match ligeirinho_core::contas::cofre::proteger(&token) {
             Ok(cifrado) => r.vinculo.token_vinculo = Some(cifrado),
-            Err(e) => eprintln!("[discord] não deu para guardar o token do vínculo: {e}"),
+            Err(e) => {
+                eprintln!("[discord] não deu para guardar o token do vínculo: {e}");
+                return Err("Não consegui guardar o vínculo do Discord com segurança neste computador. Tente vincular de novo.".into());
+            }
         }
     }
     let total = system::memoria_total_mb();
