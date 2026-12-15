@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   build:
@@ -36,6 +37,13 @@ jobs:
       LIGEIRINHO_MOD_MANIFESTO: ${{ vars.LIGEIRINHO_MOD_MANIFESTO || 'https://github.com/VitorFerreiraCode/ligeirinho-launcher/releases/download/ligeirinho-client/manifesto.json' }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Ajustar versão estável no build manual
+        if: github.event_name == 'workflow_dispatch' && !contains(github.ref_name, '-tester.')
+        run: |
+          versao="${GITHUB_REF_NAME#v}"
+          jq --arg versao "$versao" '.version = $versao' src-tauri/tauri.conf.json > src-tauri/tauri.conf.json.tmp
+          mv src-tauri/tauri.conf.json.tmp src-tauri/tauri.conf.json
 
       - name: Dependências do Linux
         if: matrix.plataforma == 'ubuntu-22.04'
@@ -115,9 +123,13 @@ jobs:
           versao="${versao%-tester.*}"
           release_url="https://github.com/$REPO/releases/tag/$TAG"
           manifesto_url="https://github.com/$REPO/releases/download/canal-tester/latest.json"
-          notas="$(git tag -n99 "$TAG" | sed '1d' | head -c 4000)"
-          [ -n "$notas" ] || notas="Versão de teste $TAG. Consulte o canal de testes para relatar o resultado."
-          jq -n --arg versao "$versao" --arg release "$release_url" --arg manifesto "$manifesto_url" --arg notas "$notas" \
-            '{produto:"launcher",versao:$versao,titulo:("Ligeirinho Launcher v"+$versao+" para teste"),notas:$notas,instrucoes:"Instale esta versão em um ambiente de teste e aprove ou reporte no canal de testers.",downloads:{releaseUrl:$release,manifestoUrl:$manifesto}}' > aviso.json
+          corpo="$(git for-each-ref --format='%(contents)' "refs/tags/$TAG")"
+          resumo="$(printf '%s\n' "$corpo" | sed -n '1p' | head -c 300)"
+          [ -n "$resumo" ] || resumo="$(sed -n "/^## \[\?$versao\]/,/^## /p" CHANGELOG.md | sed '1d;$d' | head -c 300)"
+          [ -n "$resumo" ] || resumo="Versão de teste $TAG. Consulte o canal de testes para relatar o resultado."
+          minecraft="$(printf '%s\n' "$corpo" | sed -n 's/^Minecraft:[[:space:]]*//p' | head -n1)"
+          o_que_testar="$(printf '%s\n' "$corpo" | sed -n 's/^- //p')"
+          jq -n --arg versao "$versao" --arg release "$release_url" --arg manifesto "$manifesto_url" --arg resumo "$resumo" --arg minecraft "$minecraft" --arg testar "$o_que_testar" \
+            '{produto:"launcher",versao:$versao,titulo:("Ligeirinho Launcher v"+$versao+" para teste"),resumo:$resumo,minecraft:($minecraft|split(",")|map(gsub("^ *| *$";""))|map(select(length>0))),oQueTestar:($testar|split("\n")|map(select(length>0))),notas:$resumo,instrucoes:(if ($testar|length)>0 then $testar else "Instale esta versão em um ambiente de teste e aprove ou reporte no canal de testers." end),downloads:{releaseUrl:$release,manifestoUrl:$manifesto}}' > aviso.json
           curl --fail-with-body -sS -X POST "${API_URL%/}/v1/admin/testes" \
             -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' --data-binary @aviso.json
