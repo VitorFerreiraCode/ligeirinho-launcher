@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.3
+
+### Novo
+- Opção Instalar o Ligeirinho ao criar uma instância. O launcher escolhe a versão exata do mod para o seu Minecraft e converte a instância vanilla para Fabric quando precisa.
+- Modo tester: ative a sua key em Configurações › Acesso de tester e abra a tela Testes para instalar as versões antecipadas, aprovar ou reportar um bug.
+
+### Mudou
+- Desvincular o Discord agora envia o token do vínculo.
+- Os anúncios de versão no Discord marcam @everyone.
+
 ## 1.0.2
 
 ### Novo
