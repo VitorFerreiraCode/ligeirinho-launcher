@@ -570,6 +570,194 @@ fn pagina_da_busca(r: BuscaModrinth) -> Pagina {
     Pagina { itens, total: r.total_hits }
 }
 
+// --- Detalhes completos de um projeto (tela de detalhes) -------------------------
+
+#[derive(Deserialize)]
+struct ProjetoCompletoModrinth {
+    id: String,
+    slug: String,
+    title: String,
+    #[serde(default)]
+    project_type: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    body: String,
+    icon_url: Option<String>,
+    #[serde(default)]
+    downloads: u64,
+    #[serde(default)]
+    followers: u64,
+    #[serde(default)]
+    published: String,
+    #[serde(default)]
+    updated: String,
+    license: Option<LicencaModrinth>,
+    source_url: Option<String>,
+    issues_url: Option<String>,
+    wiki_url: Option<String>,
+    discord_url: Option<String>,
+    #[serde(default)]
+    gallery: Vec<ImagemModrinth>,
+}
+
+#[derive(Deserialize)]
+struct LicencaModrinth {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct ImagemModrinth {
+    url: String,
+    title: Option<String>,
+    description: Option<String>,
+    #[serde(default)]
+    ordering: i64,
+}
+
+#[derive(Deserialize)]
+struct VersaoListaModrinth {
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    version_number: String,
+    #[serde(default)]
+    version_type: String,
+    #[serde(default)]
+    loaders: Vec<String>,
+    #[serde(default)]
+    game_versions: Vec<String>,
+    #[serde(default)]
+    date_published: String,
+    #[serde(default)]
+    downloads: u64,
+}
+
+#[derive(Serialize, Clone)]
+pub struct ImagemProjeto {
+    pub url: String,
+    pub titulo: Option<String>,
+    pub descricao: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct LinksProjeto {
+    pub site: String,
+    pub codigo: Option<String>,
+    pub issues: Option<String>,
+    pub wiki: Option<String>,
+    pub discord: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct VersaoProjeto {
+    pub id: String,
+    pub nome: String,
+    pub numero: String,
+    pub tipo: String,
+    pub loaders: Vec<String>,
+    pub jogo: Vec<String>,
+    pub data: String,
+    pub downloads: u64,
+}
+
+#[derive(Serialize, Clone)]
+pub struct ProjetoCompleto {
+    pub projeto: String,
+    pub slug: String,
+    pub titulo: String,
+    pub descricao: String,
+    pub corpo: String,
+    pub icone: Option<String>,
+    pub downloads: u64,
+    pub seguidores: u64,
+    pub publicado: String,
+    pub atualizado: String,
+    pub licenca: Option<String>,
+    pub links: LinksProjeto,
+    pub galeria: Vec<ImagemProjeto>,
+    pub versoes: Vec<VersaoProjeto>,
+}
+
+/// Cache em memória (10 min): abrir o mesmo mod de novo, ou voltar e reabrir, não refaz os pedidos.
+static CACHE_PROJETOS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, ProjetoCompleto)>>> =
+    std::sync::LazyLock::new(Default::default);
+const VALIDADE_CACHE: std::time::Duration = std::time::Duration::from_secs(600);
+
+fn so_https(u: Option<String>) -> Option<String> {
+    u.filter(|u| u.starts_with("https://"))
+}
+
+/// Projeto completo do Modrinth (descrição longa em markdown, galeria, links) com as versões.
+/// `id_ou_slug` aceita só o que o Modrinth usa em ids e slugs.
+pub async fn projeto_completo(http: &reqwest::Client, id_ou_slug: &str) -> Resultado<ProjetoCompleto> {
+    let id = id_ou_slug.trim();
+    if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(Erro::Validacao("Projeto inválido.".into()));
+    }
+    if let Some((quando, p)) = CACHE_PROJETOS.lock().expect("cache").get(id) {
+        if quando.elapsed() < VALIDADE_CACHE {
+            return Ok(p.clone());
+        }
+    }
+    let url_projeto = format!("{API}/project/{id}");
+    let url_versoes = format!("{API}/project/{id}/version");
+    let (p, versoes) = tokio::try_join!(
+        crate::net::json::<ProjetoCompletoModrinth>(http, &url_projeto),
+        crate::net::json::<Vec<VersaoListaModrinth>>(http, &url_versoes),
+    )?;
+    let tipo_site = match p.project_type.as_str() {
+        "resourcepack" | "shader" | "modpack" | "plugin" | "datapack" => p.project_type.as_str(),
+        _ => "mod",
+    };
+    let mut galeria = p.gallery;
+    galeria.sort_by_key(|g| g.ordering);
+    let completo = ProjetoCompleto {
+        projeto: p.id,
+        links: LinksProjeto {
+            site: format!("https://modrinth.com/{tipo_site}/{}", p.slug),
+            codigo: so_https(p.source_url),
+            issues: so_https(p.issues_url),
+            wiki: so_https(p.wiki_url),
+            discord: so_https(p.discord_url),
+        },
+        slug: p.slug,
+        titulo: p.title,
+        descricao: p.description,
+        corpo: p.body,
+        icone: p.icon_url.filter(|u| !u.is_empty()),
+        downloads: p.downloads,
+        seguidores: p.followers,
+        publicado: p.published,
+        atualizado: p.updated,
+        licenca: p.license.map(|l| if l.name.is_empty() { l.id } else { l.name }).filter(|l| !l.is_empty()),
+        galeria: galeria
+            .into_iter()
+            .filter(|g| g.url.starts_with("https://"))
+            .map(|g| ImagemProjeto { url: g.url, titulo: g.title.filter(|t| !t.is_empty()), descricao: g.description.filter(|t| !t.is_empty()) })
+            .collect(),
+        versoes: versoes
+            .into_iter()
+            .map(|v| VersaoProjeto {
+                nome: if v.name.is_empty() { v.version_number.clone() } else { v.name },
+                id: v.id,
+                numero: v.version_number,
+                tipo: v.version_type,
+                loaders: v.loaders,
+                jogo: v.game_versions,
+                data: v.date_published,
+                downloads: v.downloads,
+            })
+            .collect(),
+    };
+    CACHE_PROJETOS.lock().expect("cache").insert(id.to_string(), (std::time::Instant::now(), completo.clone()));
+    Ok(completo)
+}
+
 #[derive(Deserialize)]
 struct ProjetoModrinth {
     id: String,

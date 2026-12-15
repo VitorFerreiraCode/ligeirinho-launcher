@@ -119,6 +119,26 @@ export type Quantidade = (typeof QUANTIDADES)[number]
 
 export const buscar = (instancia: string, tipo: TipoConteudo, termo: string, ordem: Ordem, offset: number, quantidade: Quantidade = 25) =>
   invoke<Pagina>('conteudo_buscar', { instancia, tipo, termo, ordem, offset, quantidade })
+export interface VersaoProjeto { id: string; nome: string; numero: string; tipo: string; loaders: string[]; jogo: string[]; data: string; downloads: number }
+export interface ProjetoCompleto {
+  projeto: string
+  slug: string
+  titulo: string
+  descricao: string
+  corpo: string
+  icone: string | null
+  downloads: number
+  seguidores: number
+  publicado: string
+  atualizado: string
+  licenca: string | null
+  links: { site: string; codigo: string | null; issues: string | null; wiki: string | null; discord: string | null }
+  galeria: { url: string; titulo: string | null; descricao: string | null }[]
+  versoes: VersaoProjeto[]
+}
+export const projetoCompleto = (idOuSlug: string) => invoke<ProjetoCompleto>('conteudo_projeto', { idOuSlug })
+/** Abre um link https no navegador do sistema (pelo núcleo). */
+export const abrirLink = (url: string) => invoke<void>('conteudo_abrir_link', { url })
 export const instalar = (instancia: string, tipo: TipoConteudo, projeto: string) => invoke<string[]>('conteudo_instalar', { instancia, tipo, projeto })
 export const alternar = (instancia: string, tipo: TipoConteudo, arquivo: string, ativo: boolean) =>
   invoke<string>('conteudo_alternar', { instancia, tipo, arquivo, ativo })

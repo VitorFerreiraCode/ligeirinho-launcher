@@ -3,7 +3,9 @@ import {
   ABAS, MODS_BOOST, QUANTIDADES, type Quantidade, abrirPasta, adicionar, alternar, boost, buscar, categoria, categoriaPrincipal, downloads, estadoBoost, instalar, listar, remover,
   type EstadoBoost, type Instalado, type Ordem, type ResultadoBusca, type TipoConteudo,
   atualizacoes, atualizarTodos, verificarMods, type AtualizacaoMod, type Verificacao,
+  abrirLink, projetoCompleto, type ProjetoCompleto,
 } from '~/composables/useConteudo'
+import { markdownSeguro } from '~/composables/useMarkdown'
 import { useJogo } from '~/composables/useJogo'
 import { buscarModpacks, carregarInstancias, instalarModpack, nomeInstancia, rotuloInstancia, rotuloLoader, useInstancias, type Instancia } from '~/composables/useInstancias'
 import { noTauri } from '~/composables/useNucleo'
@@ -332,9 +334,249 @@ onBeforeUnmount(() => {
 
 const extensao = computed(() => (aba.value === 'mod' ? '.jar' : '.zip'))
 const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
+
+// --- Detalhes do item (duplo clique) -------------------------------------------
+// A lista fica montada (v-show), então busca, filtros, páginas carregadas e o que estava na tela
+// voltam como estavam; só o scrollTop do <main> precisa ser salvo e restaurado.
+interface Detalhe {
+  titulo: string
+  icone: string | null
+  descricao: string
+  autor: string | null
+  downloads: number | null
+  categorias: string[]
+  versao: string | null
+  arquivo: string | null
+  tamanho: number | null
+  ativo: boolean | null
+  slug: string | null
+  resultado: ResultadoBusca | null
+  instalado: Instalado | null
+}
+const detalhe = ref<Detalhe | null>(null)
+const voltarRef = ref<HTMLButtonElement | null>(null)
+let rolagem = 0
+let origemFoco: HTMLElement | null = null
+const painelRolavel = () => document.querySelector<HTMLElement>('main.conteudo')
+
+function abrirDetalhe(d: Detalhe, ev?: Event) {
+  const alvo = ev?.target as HTMLElement | undefined
+  if (alvo?.closest('button, a, input, label, select')) return
+  rolagem = painelRolavel()?.scrollTop ?? 0
+  origemFoco = (ev?.currentTarget as HTMLElement | null) ?? null
+  detalhe.value = d
+  void carregarCompleto(d)
+  void nextTick(() => {
+    const p = painelRolavel()
+    if (p) p.scrollTop = 0
+    voltarRef.value?.focus()
+  })
+}
+
+// Dados completos do Modrinth: descrição longa, galeria, versões e links.
+const completo = ref<ProjetoCompleto | null>(null)
+const carregandoCompleto = ref(false)
+const erroCompleto = ref('')
+const imagemAberta = ref<{ url: string; titulo: string | null } | null>(null)
+let pedidoCompleto = 0
+async function carregarCompleto(d: Detalhe) {
+  const meu = ++pedidoCompleto
+  completo.value = null
+  erroCompleto.value = ''
+  const id = d.resultado?.projeto ?? d.slug
+  if (!id || !noApp.value) return
+  carregandoCompleto.value = true
+  try {
+    const p = await projetoCompleto(id)
+    if (meu === pedidoCompleto) completo.value = p
+  } catch (e) {
+    if (meu === pedidoCompleto) erroCompleto.value = String(e)
+  } finally {
+    if (meu === pedidoCompleto) carregandoCompleto.value = false
+  }
+}
+const corpoHtml = computed(() => (completo.value ? markdownSeguro(completo.value.corpo) : ''))
+const compativel = (v: ProjetoCompleto['versoes'][number]) => {
+  if (aba.value === 'modpack' || !escolhida.value) return false
+  const loader = atual.value.loader
+  const loaderOk = aba.value === 'mod' ? v.loaders.includes(loader) : true
+  return v.jogo.includes(atual.value.versao) && loaderOk
+}
+const versoesOrdenadas = computed(() => {
+  const vs = completo.value?.versoes ?? []
+  return [...vs.filter(compativel), ...vs.filter((v) => !compativel(v))]
+})
+const versoesVisiveis = ref(20)
+watch(detalhe, () => { versoesVisiveis.value = 20; imagemAberta.value = null })
+const dataCurta = (iso: string) => {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(localidade())
+}
+const tipoVersao = (t0: string) => (t0 === 'release' ? t('Estável') : t0 === 'beta' ? 'Beta' : 'Alpha')
+const linksProjeto = computed(() => {
+  const l = completo.value?.links
+  if (!l) return []
+  return [
+    { rotulo: t('Página no Modrinth'), url: l.site },
+    { rotulo: t('Código-fonte'), url: l.codigo },
+    { rotulo: t('Problemas (issues)'), url: l.issues },
+    { rotulo: t('Wiki'), url: l.wiki },
+    { rotulo: 'Discord', url: l.discord },
+  ].filter((x): x is { rotulo: string; url: string } => !!x.url)
+})
+async function abrirExterno(url: string) {
+  try {
+    await abrirLink(url)
+  } catch (e) {
+    erroAcao.value = String(e)
+  }
+}
+/** Links do markdown (data-externo) abrem no navegador do sistema, nunca dentro do app. */
+function cliqueNoCorpo(ev: MouseEvent) {
+  const a = (ev.target as HTMLElement).closest<HTMLAnchorElement>('a')
+  if (!a) return
+  ev.preventDefault()
+  const href = a.getAttribute('href')
+  if (href && a.dataset.externo) void abrirExterno(href)
+}
+function detalheDeResultado(r: ResultadoBusca): Detalhe {
+  const inst = instalados.value.find((i) => i.origem?.projeto === r.projeto) ?? null
+  return {
+    titulo: r.titulo, icone: r.icone, descricao: r.descricao, autor: r.autor, downloads: r.downloads, categorias: r.categorias,
+    versao: inst?.versao ?? null, arquivo: inst?.arquivo ?? null, tamanho: inst?.tamanho ?? null, ativo: inst?.ativo ?? null, slug: r.slug, resultado: r, instalado: inst,
+  }
+}
+function detalheDeInstalado(i: Instalado): Detalhe {
+  const r = resultados.value.find((x) => x.projeto === i.origem?.projeto) ?? null
+  return {
+    titulo: i.origem?.titulo ?? i.nome, icone: i.origem?.icone ?? null, descricao: r?.descricao ?? '', autor: r?.autor ?? null, downloads: r?.downloads ?? null,
+    categorias: r?.categorias ?? [], versao: i.versao ?? i.origem?.versao ?? null, arquivo: i.arquivo, tamanho: i.tamanho, ativo: i.ativo, slug: i.origem?.slug ?? null, resultado: r, instalado: i,
+  }
+}
+function fecharDetalhe() {
+  if (!detalhe.value) return
+  detalhe.value = null
+  void nextTick(() => {
+    const p = painelRolavel()
+    if (p) p.scrollTop = rolagem
+    origemFoco?.focus({ preventScroll: true })
+    origemFoco = null
+  })
+}
+function teclaDetalhe(e: KeyboardEvent) {
+  if (e.key === 'Escape' && detalhe.value && !confirmar.value) {
+    e.preventDefault()
+    if (imagemAberta.value) imagemAberta.value = null
+    else fecharDetalhe()
+  }
+}
+onMounted(() => window.addEventListener('keydown', teclaDetalhe))
+onBeforeUnmount(() => window.removeEventListener('keydown', teclaDetalhe))
+const tamanhoLegivel = (b: number) => (b >= 1048576 ? `${(b / 1048576).toLocaleString(localidade(), { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(b / 1024)).toLocaleString(localidade())} KB`)
 </script>
 
 <template>
+  <section v-if="detalhe" class="detalhe" aria-labelledby="titulo-detalhe">
+    <button ref="voltarRef" type="button" class="botao-2 voltar" @click="fecharDetalhe()">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m0 0l6-6m-6 6l6 6" /></svg>
+      {{ t('Voltar') }} <span class="apagado">Esc</span>
+    </button>
+    <div class="cartao det-topo">
+      <img v-if="detalhe.icone" class="det-icone" :src="detalhe.icone" alt="" width="96" height="96">
+      <div v-else class="det-icone letra" aria-hidden="true">{{ inicial(detalhe.titulo) }}</div>
+      <div class="info">
+        <h2 id="titulo-detalhe" class="titulo det-titulo">{{ detalhe.titulo }}</h2>
+        <span v-if="detalhe.autor" class="apagado">{{ t('por {autor}', { autor: detalhe.autor }) }}</span>
+        <div class="nome-linha">
+          <span v-for="c in detalhe.categorias.filter((x) => categoriaPrincipal([x]))" :key="c" class="chip">{{ categoria(c) }}</span>
+          <span v-if="detalhe.versao" class="chip">{{ detalhe.versao }}</span>
+        </div>
+      </div>
+      <span v-if="detalhe.instalado || (tipo && detalhe.resultado && projetosInstalados.has(detalhe.resultado.projeto))" class="instalado">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10" /></svg>{{ t('Instalado') }}
+      </span>
+      <button v-else-if="detalhe.resultado" type="button" class="instalar" :disabled="instalando.has(detalhe.resultado.projeto)" @click="instalarItem(detalhe.resultado)">
+        <svg v-if="!instalando.has(detalhe.resultado.projeto)" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14" /></svg>
+        <span v-else class="girando" aria-hidden="true" />
+        {{ instalando.has(detalhe.resultado.projeto) ? t('Instalando') : aba === 'modpack' ? t('Criar instância') : t('Instalar') }}
+      </button>
+    </div>
+    <p v-if="aviso" class="nota ok" role="status">{{ aviso }}</p>
+    <p v-if="erroAcao" class="nota erro" role="alert">{{ erroAcao }}</p>
+    <div class="cartao det-corpo">
+      <h3 class="det-sub">{{ t('Sobre') }}</h3>
+      <p class="det-texto">{{ detalhe.descricao || t('Este item não tem descrição disponível.') }}</p>
+      <dl class="det-dados">
+        <div v-if="detalhe.downloads !== null"><dt>{{ t('Downloads') }}</dt><dd>{{ detalhe.downloads.toLocaleString(localidade()) }}</dd></div>
+        <div v-if="detalhe.autor"><dt>{{ t('Autor') }}</dt><dd>{{ detalhe.autor }}</dd></div>
+        <div v-if="detalhe.versao"><dt>{{ t('Versão instalada') }}</dt><dd>{{ detalhe.versao }}</dd></div>
+        <div v-if="detalhe.arquivo"><dt>{{ t('Arquivo') }}</dt><dd>{{ detalhe.arquivo }}</dd></div>
+        <div v-if="detalhe.tamanho !== null"><dt>{{ t('Tamanho') }}</dt><dd>{{ tamanhoLegivel(detalhe.tamanho) }}</dd></div>
+        <div v-if="detalhe.ativo !== null"><dt>{{ t('Estado') }}</dt><dd>{{ detalhe.ativo ? t('Ligado') : t('Desligado') }}</dd></div>
+        <div v-if="detalhe.slug"><dt>Modrinth</dt><dd>modrinth.com/{{ aba === 'modpack' ? 'modpack' : aba === 'resourcepack' ? 'resourcepack' : aba === 'shader' ? 'shader' : 'mod' }}/{{ detalhe.slug }}</dd></div>
+      </dl>
+    </div>
+
+    <p v-if="carregandoCompleto" class="cartao det-corpo apagado" role="status" aria-busy="true"><span class="girando" aria-hidden="true" /> {{ t('Carregando os detalhes do Modrinth…') }}</p>
+    <div v-else-if="erroCompleto" class="cartao det-corpo" role="alert">
+      <p class="erro det-texto">{{ t('Não deu para carregar os detalhes completos: {erro}', { erro: erroCompleto }) }}</p>
+      <button type="button" class="botao-2 det-tentar" @click="carregarCompleto(detalhe)">{{ t('Tentar de novo') }}</button>
+    </div>
+    <template v-else-if="completo">
+      <div v-if="linksProjeto.length || completo.licenca" class="cartao det-corpo">
+        <h3 class="det-sub">{{ t('Links') }}</h3>
+        <div class="det-links">
+          <button v-for="l in linksProjeto" :key="l.url" type="button" class="botao-2" @click="abrirExterno(l.url)">{{ l.rotulo }}</button>
+        </div>
+        <dl class="det-dados">
+          <div v-if="completo.licenca"><dt>{{ t('Licença') }}</dt><dd>{{ completo.licenca }}</dd></div>
+          <div><dt>{{ t('Seguidores') }}</dt><dd>{{ completo.seguidores.toLocaleString(localidade()) }}</dd></div>
+          <div v-if="dataCurta(completo.publicado)"><dt>{{ t('Publicado em') }}</dt><dd>{{ dataCurta(completo.publicado) }}</dd></div>
+          <div v-if="dataCurta(completo.atualizado)"><dt>{{ t('Atualizado em') }}</dt><dd>{{ dataCurta(completo.atualizado) }}</dd></div>
+        </dl>
+      </div>
+
+      <div v-if="completo.galeria.length" class="cartao det-corpo">
+        <h3 class="det-sub">{{ t('Galeria') }}</h3>
+        <div class="det-galeria">
+          <button v-for="g in completo.galeria" :key="g.url" type="button" class="det-miniatura" :aria-label="g.titulo ?? t('Ampliar imagem')" @click="imagemAberta = g">
+            <img :src="g.url" :alt="g.titulo ?? ''" loading="lazy">
+          </button>
+        </div>
+      </div>
+
+      <div v-if="corpoHtml" class="cartao det-corpo">
+        <h3 class="det-sub">{{ t('Descrição completa') }}</h3>
+        <!-- eslint-disable-next-line vue/no-v-html -->
+        <div class="markdown" @click="cliqueNoCorpo" v-html="corpoHtml" />
+      </div>
+
+      <div v-if="completo.versoes.length" class="cartao det-corpo">
+        <h3 class="det-sub">{{ t('Versões') }}</h3>
+        <p v-if="aba !== 'modpack' && escolhida" class="apagado det-nota">{{ t('As compatíveis com {versao} {loader} vêm primeiro.', { versao: atual.versao, loader: atual.loaderRotulo }) }}</p>
+        <ul class="det-versoes">
+          <li v-for="v in versoesOrdenadas.slice(0, versoesVisiveis)" :key="v.id" :class="{ destaque: compativel(v) }">
+            <div class="nome-linha">
+              <strong>{{ v.nome }}</strong>
+              <span v-if="compativel(v)" class="chip chip-ok">{{ t('Compatível com a instância') }}</span>
+              <span class="chip">{{ tipoVersao(v.tipo) }}</span>
+            </div>
+            <span class="apagado det-meta">{{ v.numero }} · {{ v.loaders.map((l) => l.charAt(0).toUpperCase() + l.slice(1)).join(', ') }} · {{ v.jogo.slice(0, 6).join(', ') }}<template v-if="v.jogo.length > 6"> +{{ v.jogo.length - 6 }}</template></span>
+            <span class="apagado det-meta">{{ dataCurta(v.data) }} · {{ t('{n} downloads', { n: downloads(v.downloads) }) }}</span>
+          </li>
+        </ul>
+        <button v-if="versoesOrdenadas.length > versoesVisiveis" type="button" class="botao-2 det-tentar" @click="versoesVisiveis += 20">{{ t('Mostrar mais versões') }}</button>
+      </div>
+    </template>
+  </section>
+
+  <dialog v-if="imagemAberta" class="modal imagem-modal" open aria-label="Imagem" @keydown.esc.stop.prevent="imagemAberta = null" @click.self="imagemAberta = null">
+    <img :src="imagemAberta.url" :alt="imagemAberta.titulo ?? ''">
+    <p v-if="imagemAberta.titulo" class="apagado">{{ imagemAberta.titulo }}</p>
+    <button type="button" class="botao-2" autofocus @click="imagemAberta = null">{{ t('Fechar') }}</button>
+  </dialog>
+
+  <div v-show="!detalhe" class="vista">
   <Cabecalho :titulo="t('Mods e conteúdo')" :sub="t('Mods, resource packs, shaders e modpacks do Modrinth, com as dependências.')" />
 
   <section v-if="escolhendo" class="escolher" aria-labelledby="titulo-escolher">
@@ -476,7 +718,7 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
         <div class="fonte">{{ t('Fonte: Modrinth') }} · {{ aba === 'modpack' ? t('modpacks de Fabric') : t('compatível com {versao} {loader}', { versao: atual.versao, loader: atual.loaderRotulo }) }}<template v-if="total"> · {{ t('{n} resultados', { n: total.toLocaleString(localidade()) }) }}</template></div>
         <p v-if="erroBusca" class="linha-vazia erro" role="alert">{{ t('Não deu para buscar no Modrinth: {erro}', { erro: erroBusca }) }}</p>
         <p v-else-if="!buscando && !resultados.length" class="linha-vazia apagado">{{ termo ? t('Nada encontrado para "{termo}".', { termo }) : t('Nada encontrado.') }}</p>
-        <div v-for="r in resultados" :key="r.projeto" class="item">
+        <div v-for="r in resultados" :key="r.projeto" class="item clicavel" tabindex="0" :title="t('Duplo clique para ver os detalhes')" @dblclick="abrirDetalhe(detalheDeResultado(r), $event)" @keydown.enter.self="abrirDetalhe(detalheDeResultado(r), $event)">
           <img v-if="r.icone" class="icone" :src="r.icone" alt="" width="48" height="48" loading="lazy">
           <div v-else class="icone letra" aria-hidden="true">{{ inicial(r.titulo) }}</div>
           <div class="info">
@@ -531,7 +773,7 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
         </div>
         <p v-if="erroLista" class="linha-vazia erro" role="alert">{{ erroLista }}</p>
         <p v-else-if="!instalados.length" class="linha-vazia apagado">{{ t('Nada instalado aqui ainda. Use Explorar ou arraste um arquivo {extensao}.', { extensao }) }}</p>
-        <div v-for="i in instalados" :key="i.arquivo" class="item" :class="{ desligado: !i.ativo }">
+        <div v-for="i in instalados" :key="i.arquivo" class="item clicavel" :class="{ desligado: !i.ativo }" tabindex="0" :title="t('Duplo clique para ver os detalhes')" @dblclick="abrirDetalhe(detalheDeInstalado(i), $event)" @keydown.enter.self="abrirDetalhe(detalheDeInstalado(i), $event)">
           <img v-if="i.origem?.icone" class="icone" :src="i.origem.icone" alt="" width="48" height="48" loading="lazy">
           <img v-else-if="i.protegido" class="icone gato" src="/mascote-cabeca.svg" alt="" width="48" height="48">
           <div v-else class="icone letra" aria-hidden="true">{{ inicial(i.nome) }}</div>
@@ -560,6 +802,7 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
   </div>
 
   </template>
+  </div>
 
   <CriarInstancia :aberto="criando" @fechar="criando = false" @criada="criada" />
 
@@ -583,6 +826,47 @@ const inicial = (t: string) => t.trim().charAt(0).toUpperCase() || '?'
 </template>
 
 <style scoped>
+.vista { display: contents; }
+.clicavel { cursor: default; }
+.clicavel:hover { background: var(--superficie-2); }
+.clicavel:focus-visible { outline: 2px solid var(--lilas); outline-offset: -2px; }
+.detalhe { display: flex; flex-direction: column; gap: 16px; }
+.voltar { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; }
+.det-topo { display: flex; align-items: center; gap: 20px; padding: 24px; flex-wrap: wrap; }
+.det-icone { width: 96px; height: 96px; flex: none; background: #241f36; object-fit: cover; }
+.det-icone.letra { font-size: 40px; }
+.det-titulo { margin: 0; font-size: 28px; word-break: break-word; }
+.det-corpo { padding: 24px; display: flex; flex-direction: column; gap: 12px; }
+.det-sub { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--lilas-claro); }
+.det-texto { margin: 0; line-height: 1.6; white-space: pre-line; word-break: break-word; }
+.det-dados { margin: 8px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 24px; }
+.det-dados dt { font-size: 12px; color: var(--apagado); }
+.det-dados dd { margin: 2px 0 0; font-weight: 600; word-break: break-word; }
+.det-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.det-tentar { align-self: flex-start; }
+.det-nota { margin: 0; font-size: 13px; }
+.det-galeria { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.det-miniatura { padding: 0; border: 1px solid var(--borda); background: #241f36; cursor: zoom-in; aspect-ratio: 16 / 9; overflow: hidden; }
+.det-miniatura:hover, .det-miniatura:focus-visible { border-color: var(--lilas); }
+.det-miniatura img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.det-versoes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.det-versoes li { display: flex; flex-direction: column; gap: 2px; padding: 12px 0; border-top: 1px solid #221d2e; }
+.det-versoes li.destaque { border-left: 3px solid var(--roxo); padding-left: 12px; background: var(--superficie-2); }
+.det-meta { font-size: 13px; word-break: break-word; }
+.markdown { line-height: 1.6; word-break: break-word; overflow-wrap: anywhere; }
+.markdown :deep(h3), .markdown :deep(h4), .markdown :deep(h5), .markdown :deep(h6) { margin: 20px 0 8px; font-size: 18px; }
+.markdown :deep(p) { margin: 0 0 12px; }
+.markdown :deep(ul), .markdown :deep(ol) { margin: 0 0 12px; padding-left: 24px; }
+.markdown :deep(a) { color: var(--lilas-claro); text-decoration: underline; cursor: pointer; }
+.markdown :deep(img) { max-width: 100%; height: auto; }
+.markdown :deep(code) { background: #221d2e; padding: 1px 5px; font-size: 0.9em; }
+.markdown :deep(pre) { background: #15111f; padding: 12px; overflow-x: auto; margin: 0 0 12px; }
+.markdown :deep(pre code) { background: none; padding: 0; }
+.markdown :deep(blockquote) { margin: 0 0 12px; padding-left: 12px; border-left: 3px solid var(--borda-forte); color: var(--apagado); }
+.markdown :deep(hr) { border: 0; border-top: 1px solid var(--borda); margin: 16px 0; }
+.imagem-modal { position: fixed; inset: 0; margin: auto; max-width: min(92vw, 1100px); max-height: 92vh; display: flex; flex-direction: column; align-items: center; gap: 12px; z-index: 30; overflow: auto; }
+.imagem-modal img { max-width: 100%; max-height: 70vh; object-fit: contain; }
+.imagem-modal p { margin: 0; }
 .abas { display: flex; gap: 4px; border-bottom: 1px solid var(--borda); flex-wrap: wrap; }
 .fonte-acoes { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .acoes-lista { display: flex; gap: 8px; }
