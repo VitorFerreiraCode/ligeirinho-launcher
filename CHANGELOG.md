@@ -1,15 +1,13 @@
 # Changelog
 
-## 1.0.0-beta.3
+## 1.0.1
 
-### Novo
-- Botão Modpacks na barra lateral para ver e instalar os modpacks.
-- Tela de detalhes do mod, com a lista de mods de volta ao mesmo ponto em que você estava.
-- Vínculo com o Discord: ao vincular a conta, você entra sozinho no servidor do Discord.
-- As versões novas são anunciadas no Discord, no canal de atualizações e no canal do launcher, com os links de download.
+### Corrigido
+- O aviso do Ligeirinho Client agora diz quando o servidor de downloads está fora do ar, em vez de "sem internet". O jogo continua abrindo com a última versão baixada.
+- Entrar na sessão de um amigo usa o mesmo caminho dos convites e da lista de servidores.
 
 ### Mudou
-- Ao voltar da tela de detalhes de um mod, a lista reabre na mesma posição.
+- Limpeza interna do launcher: código repetido virou funções únicas (avisos de progresso, comandos online, abrir pastas, atalhos, menu da bandeja e testes). Nada muda para o jogador.
 
 ## 1.0.0-beta.2
 

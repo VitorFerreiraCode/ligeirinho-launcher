@@ -42,9 +42,11 @@ pub enum Tipo {
     Asas,
     Cabeca,
     Aura,
+    /// Do catálogo (modelo + textura) ou um dos quatro feitos em código no mod (`pet-gato`…).
+    Pet,
 }
 
-const TIPOS: [(&str, Tipo); 4] = [("capa", Tipo::Capa), ("asas", Tipo::Asas), ("cabeca", Tipo::Cabeca), ("aura", Tipo::Aura)];
+const TIPOS: [(&str, Tipo); 5] = [("capa", Tipo::Capa), ("asas", Tipo::Asas), ("cabeca", Tipo::Cabeca), ("aura", Tipo::Aura), ("pet", Tipo::Pet)];
 
 impl Tipo {
     pub fn chave(self) -> &'static str {
@@ -96,6 +98,7 @@ pub struct Equipados {
     pub asas: Option<String>,
     pub cabeca: Option<String>,
     pub aura: Option<String>,
+    pub pet: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -583,7 +586,8 @@ mod testes {
             "itens": [
                 { "id": "capa-gato-preto", "tipo": "capa", "nome": "Gato Preto", "modelo": "modelos/capa-gato-preto.json", "textura": "texturas/capa-gato-preto.png" },
                 { "id": "aura-faiscas", "tipo": "aura", "nome": "Faíscas", "modelo": "http://127.0.0.1:8787/v1/arquivos/modelos/aura-faiscas.json", "textura": null },
-                { "id": "pet-futuro", "tipo": "pet", "nome": "Pet", "modelo": "modelos/pet.json" },
+                { "id": "emote-futuro", "tipo": "emote", "nome": "Emote", "modelo": "modelos/emote.json" },
+                { "id": "pet-boneco-de-neve", "tipo": "pet", "nome": "Boneco de Neve", "modelo": "modelos/pet-boneco-de-neve.json", "textura": "texturas/pet-boneco-de-neve.png" },
                 { "id": "Ruim", "tipo": "capa", "nome": "x", "modelo": "modelos/x.json" },
                 { "id": "fora", "tipo": "asas", "nome": "x", "modelo": "https://outro.example/x.json" },
                 { "id": "textura-fora", "tipo": "asas", "nome": "x", "modelo": "modelos/x.json", "textura": "https://outro.example/x.png" }
@@ -591,11 +595,12 @@ mod testes {
         }"#;
         let c = ler_catalogo(BASE, json.as_bytes()).unwrap();
         assert_eq!(c.versao, 1);
-        assert_eq!(c.itens.len(), 2);
+        assert_eq!(c.itens.len(), 3);
         assert_eq!(c.itens[0].tipo, Tipo::Capa);
         assert_eq!(c.itens[0].textura.as_deref(), Some("http://127.0.0.1:8787/v1/arquivos/texturas/capa-gato-preto.png"));
         assert_eq!(c.itens[1].tipo, Tipo::Aura);
         assert_eq!(c.itens[1].textura, None);
+        assert_eq!(c.itens[2].tipo, Tipo::Pet);
     }
 
     #[test]
@@ -613,7 +618,8 @@ mod testes {
     fn tipo_em_json_e_texto() {
         assert_eq!(serde_json::to_string(&Tipo::Cabeca).unwrap(), "\"cabeca\"");
         assert_eq!(Tipo::de_texto("asas"), Some(Tipo::Asas));
-        assert_eq!(Tipo::de_texto("pet"), None);
+        assert_eq!(Tipo::de_texto("pet"), Some(Tipo::Pet));
+        assert_eq!(Tipo::de_texto("emote"), None);
     }
 
     #[test]

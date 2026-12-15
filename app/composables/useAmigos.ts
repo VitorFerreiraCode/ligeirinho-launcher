@@ -121,7 +121,7 @@ export async function entrarNaSessao(instanciaId: string, endereco: string) {
   const estado = useJogo()
   estado.value = { ...estado.value, fase: 'preparando', instancia: instanciaId, etapa: 'versao', feitos: 0, total: 0, mensagem: '', log: [], crash: null }
   try {
-    await invoke('sessao_amigo_entrar', { instanciaId, endereco })
+    await invoke('servidores_entrar', { instanciaId, endereco })
   } catch (e) {
     estado.value = { ...estado.value, fase: 'falhou', mensagem: String(e) }
     throw e

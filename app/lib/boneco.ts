@@ -1,7 +1,7 @@
 // Ligeirinho Launcher — GPL-3.0-only
 // Boneco do jogador em three.js, com a skin 64x64 e os cosméticos no formato de
-// client/docs/cosmeticos.md (caixas com UV em caixa, ossos cabeca/corpo, pivô, rotação, filhos,
-// animações capa/asas/flutuar e partículas das auras).
+// client/docs/cosmeticos.md (caixas com UV em caixa, ossos cabeca/corpo/pet, pivô, rotação, filhos,
+// animações capa/asas/flutuar/nuvem/gorro/pet-boneco/pet-slime e partículas das auras e pets).
 //
 // Unidades em pixels do Minecraft. Coordenadas do jogador: origem no chão entre os pés, +y para
 // cima, +z para a frente e +x para a esquerda do jogador (as mesmas do three.js com o boneco
@@ -13,12 +13,12 @@ import * as THREE from 'three'
 import { invoke } from '@tauri-apps/api/core'
 import { noTauri } from '~/composables/useNucleo'
 import { validarModelo, type Animacao, type Modelo, type Parte, type Particulas, type Vec3 } from './boneco/modelo'
-import { ehPonta, poseParte, posePonta, quadroAtual, RAD } from './boneco/animacao'
+import { ehNomeada, ehPonta, poseNomeada, poseParte, posePonta, quadroAtual, RAD } from './boneco/animacao'
 import { imagemPeloNucleo, modeloPeloNucleo } from './boneco/origem'
 import { regioesCaixa, type NomeFace } from './boneco/uv'
 
 export { validarModelo }
-export type { Animacao, Caixa, Modelo, Parte, Particulas, Vec3 } from './boneco/modelo'
+export type { Animacao, Caixa, Modelo, Osso, Parte, Particulas, Vec3 } from './boneco/modelo'
 
 /** Arquivo do servidor de cosméticos pelo núcleo (sem CORS): data URL de PNG ou texto JSON. */
 const arquivoPeloNucleo = (url: string) => invoke<string>('cosmeticos_arquivo', { url })
@@ -338,9 +338,9 @@ interface ParteMontada {
 }
 
 export interface Cosmetico {
-  /** Grupos para pendurar nos ossos do jogador. */
-  porOsso: { cabeca: THREE.Group; corpo: THREE.Group }
-  /** Grupo das partículas, preso à raiz do jogador. */
+  /** Grupos para pendurar nos ossos do jogador; `pet` vai na raiz, ao lado dele (já com as partículas do pet). */
+  porOsso: { cabeca: THREE.Group; corpo: THREE.Group; pet: THREE.Group }
+  /** Grupo das partículas, preso à raiz do jogador (nulo nos pets: as deles vão no grupo `pet`). */
   particulas: THREE.Group | null
   /** `t` em segundos desde o começo; `dt` desde o quadro anterior. */
   animar(t: number, dt: number): void
@@ -352,15 +352,20 @@ interface Montagem {
   topo: ParteMontada[]
   /** Antebraços das asas (filhas): dobram atrasados em relação ao bater, como no mod. */
   pontas: ParteMontada[]
+  /** Partes de qualquer nível que as animações de gorro e boneco mexem, pelo nome. */
+  nomeadas: ParteMontada[]
   geos: THREE.BufferGeometry[]
 }
 
 const montada = (nome: string, ancora: THREE.Group, rotacao: Vec3): ParteMontada => ({ nome, ancora, yBase: ancora.position.y, rotacao })
 
-/** Monta as partes do modelo nos grupos de cada osso. */
-function montarPartes(modelo: Modelo, material: THREE.Material): Montagem {
+/** Monta as partes do modelo nos grupos de cada osso. `ordenar`: caixas saem na ordem do modelo (pets translúcidos). */
+function montarPartes(modelo: Modelo, material: THREE.Material, ordenar: boolean): Montagem {
   const [texW, texH] = modelo.textura
-  const m: Montagem = { porOsso: { cabeca: new THREE.Group(), corpo: new THREE.Group() }, topo: [], pontas: [], geos: [] }
+  const porOsso = { cabeca: new THREE.Group(), corpo: new THREE.Group(), pet: new THREE.Group() }
+  porOsso.pet.scale.setScalar(modelo.escala ?? 1)
+  const m: Montagem = { porOsso, topo: [], pontas: [], nomeadas: [], geos: [] }
+  let ordem = 0
   const montar = (p: Parte, pai: THREE.Object3D, pivoPai: THREE.Vector3) => {
     const ancora = new THREE.Group()
     ancora.position.set(p.pivo[0] - pivoPai.x, p.pivo[1] - pivoPai.y, p.pivo[2] - pivoPai.z)
@@ -368,17 +373,24 @@ function montarPartes(modelo: Modelo, material: THREE.Material): Montagem {
     for (const c of p.caixas) {
       const geo = geometriaCaixa(c.de, c.tamanho, c.uv, { texW, texH, inflar: c.inflar, espelhar: c.espelhar })
       m.geos.push(geo)
-      ancora.add(new THREE.Mesh(geo, material))
+      const malha = new THREE.Mesh(geo, material)
+      if (ordenar) malha.renderOrder = ordem++
+      ancora.add(malha)
     }
     // O pivô dos filhos é relativo ao da pai.
     for (const f of p.filhos ?? []) {
       const filha = montar(f, ancora, new THREE.Vector3(0, 0, 0))
       if (ehPonta(f.nome)) m.pontas.push(montada(f.nome, filha, f.rotacao))
+      if (ehNomeada(f.nome)) m.nomeadas.push(montada(f.nome, filha, f.rotacao))
     }
     pai.add(ancora)
     return ancora
   }
-  for (const p of modelo.partes) m.topo.push(montada(p.nome, montar(p, m.porOsso[p.osso], PESCOCO), p.rotacao))
+  for (const p of modelo.partes) {
+    // Os ossos do jogador têm o pivô no pescoço; o do pet fica no chão, embaixo dele.
+    const pivo = p.osso === 'pet' ? new THREE.Vector3(0, 0, 0) : PESCOCO
+    m.topo.push(montada(p.nome, montar(p, m.porOsso[p.osso], pivo), p.rotacao))
+  }
   return m
 }
 
@@ -387,7 +399,12 @@ function animarPartes(animacao: Animacao, m: Montagem, t: number) {
     const pose = poseParte(animacao, p.nome, p.rotacao, t)
     if (!pose) continue
     if (pose.deslocamentoY !== undefined) p.ancora.position.y = p.yBase + pose.deslocamentoY
+    if (pose.escala) p.ancora.scale.set(...pose.escala)
     girar(p.ancora, pose.rotacao)
+  }
+  for (const p of m.nomeadas) {
+    const rotacao = poseNomeada(animacao, p.nome, p.rotacao, t)
+    if (rotacao) girar(p.ancora, rotacao)
   }
   if (animacao !== 'asas') return
   for (const p of m.pontas) girar(p.ancora, posePonta(p.nome, p.rotacao, t))
@@ -414,19 +431,23 @@ export function montarCosmetico(modelo: Modelo, imagem: HTMLImageElement | HTMLC
   const textura = imagem ? texturaPixelada(imagem) : null
   const animarQuadros = textura && quadros > 1 ? animadorDeQuadros(textura, quadros, modelo.msPorQuadro ?? 100) : null
   if (animarQuadros) textura!.repeat.set(1, 1 / quadros)
+  const ehPet = modelo.partes.some((p) => p.osso === 'pet')
   const material = new THREE.MeshBasicMaterial({
     map: textura,
     color: textura ? 0xffffff : 0xa78bfa,
     vertexColors: true,
     alphaTest: 0.1,
     side: THREE.DoubleSide,
+    // Pets podem ter casca translúcida (slime): as caixas saem na ordem do modelo, o núcleo antes da casca.
+    transparent: ehPet,
   })
-  const montagem = montarPartes(modelo, material)
+  const montagem = montarPartes(modelo, material, ehPet)
   const particulas = modelo.particulas ? new Aura(modelo.particulas) : null
+  if (particulas && ehPet) montagem.porOsso.pet.add(particulas.grupo)
 
   return {
     porOsso: montagem.porOsso,
-    particulas: particulas?.grupo ?? null,
+    particulas: ehPet ? null : (particulas?.grupo ?? null),
     animar(t, dt) {
       animarQuadros?.(t)
       animarPartes(modelo.animacao, montagem, t)
@@ -461,6 +482,9 @@ interface Faisca {
   vel: THREE.Vector3
   angulo: number
   altura: number
+  /** Neve: raio e fase fixos de cada floco. */
+  raio?: number
+  fase?: number
 }
 
 /** Aura com partículas simples: cubinhos de 1 px que sobem e somem, ou orbitam o jogador. */
@@ -481,7 +505,17 @@ class Aura {
       this.grupo.add(malha)
       this.pool.push({ malha, material, vida: 0, duracao: 0, vel: new THREE.Vector3(), angulo: 0, altura: 0 })
     }
-    if (p.forma === 'orbita') {
+    if (p.forma === 'neve') {
+      // Flocos fixos que só dependem do tempo, como no mod.
+      this.pool.forEach((f) => {
+        f.angulo = this.aleatorio() * Math.PI * 2
+        f.raio = p.raio * (0.45 + 0.55 * this.aleatorio())
+        f.fase = this.aleatorio()
+        f.malha.visible = true
+        f.malha.scale.setScalar(0.8)
+      })
+      this.animar(0.5, 0)
+    } else if (p.forma === 'orbita') {
       this.pool.forEach((f, i) => {
         f.angulo = (i / this.pool.length) * Math.PI * 2
         f.altura = p.altura[0] + ((p.altura[1] - p.altura[0]) * (i + 0.5)) / this.pool.length
@@ -532,6 +566,20 @@ class Aura {
   }
 
   animar(t: number, dt: number) {
+    if (this.p.forma === 'neve') {
+      // Cai de altura[1] a altura[0] (~6 s com velocidade 1), balançando de lado.
+      const [h0, h1] = this.p.altura
+      this.pool.forEach((f, i) => {
+        const k = (((f.fase ?? 0) + t * this.p.velocidade * 0.16) % 1 + 1) % 1
+        f.malha.position.set(
+          Math.cos(f.angulo) * (f.raio ?? 0) + Math.sin(t * 1.3 + i * 1.7) * 1.4,
+          h1 - (h1 - h0) * k,
+          Math.sin(f.angulo) * (f.raio ?? 0) + Math.cos(t * 1.1 + i) * 0.8,
+        )
+        f.material.opacity = Math.min(1, k * 8, (1 - k) * 6)
+      })
+      return
+    }
     if (this.p.forma === 'orbita') {
       this.pool.forEach((f) => {
         const a = f.angulo + t * this.p.velocidade
@@ -630,12 +678,16 @@ export class Cena {
     if (!this.jogador) return
     this.jogador.cabeca.add(c.porOsso.cabeca)
     this.jogador.corpo.add(c.porOsso.corpo)
+    // O pet fica ao lado do jogador, à direita dele, um pouco para trás.
+    c.porOsso.pet.position.set(-13, 0, -2)
+    this.raiz.add(c.porOsso.pet)
     if (c.particulas) this.raiz.add(c.particulas)
   }
 
   private soltar(c: Cosmetico) {
     c.porOsso.cabeca.removeFromParent()
     c.porOsso.corpo.removeFromParent()
+    c.porOsso.pet.removeFromParent()
     c.particulas?.removeFromParent()
   }
 
@@ -768,7 +820,9 @@ export function miniatura(tipo: string, e: Equipado, tamanho = 192): string {
   const c = montarCosmetico(e.modelo, e.imagem)
   jogador.cabeca.add(c.porOsso.cabeca)
   jogador.corpo.add(c.porOsso.corpo)
-  raiz.add(jogador.grupo)
+  // O pet aparece sozinho no card.
+  if (tipo === 'pet') raiz.add(c.porOsso.pet)
+  else raiz.add(jogador.grupo)
   if (c.particulas) raiz.add(c.particulas)
   poseParada(c)
   if (c.particulas) for (let i = 0; i < 30; i++) c.animar(i / 30, 1 / 30)
@@ -777,7 +831,7 @@ export function miniatura(tipo: string, e: Equipado, tamanho = 192): string {
   raiz.updateMatrixWorld(true)
 
   const caixa = new THREE.Box3()
-  if (tipo === 'aura') caixa.setFromObject(raiz)
+  if (tipo === 'aura' || tipo === 'pet') caixa.setFromObject(raiz)
   else {
     caixa.expandByObject(c.porOsso.cabeca)
     caixa.expandByObject(c.porOsso.corpo)

@@ -107,8 +107,11 @@ pub struct Conferido {
 #[serde(rename_all = "camelCase")]
 pub struct Pronto {
     pub versao: String,
-    /// true = sem internet, usando o último jar conferido.
+    /// true = sem o manifesto ou o jar novo, usando o último jar conferido.
     pub offline: bool,
+    /// Com `offline`: true = o servidor de downloads respondeu com erro (404, 5xx, manifesto
+    /// inválido) ou o jar não baixou; false = nem deu para conectar (sem internet).
+    pub servidor_fora: bool,
     /// true = baixou agora.
     pub atualizou: bool,
     #[serde(skip)]
@@ -151,7 +154,16 @@ fn ultimo_conferido(pastas: &Pastas) -> Option<Pronto> {
     }
     let jar = caminho_jar(pastas, &c.versao);
     let ok = sha256_arquivo(&jar).is_ok_and(|h| h.eq_ignore_ascii_case(&c.sha256));
-    ok.then(|| Pronto { versao: c.versao, offline: true, atualizou: false, jar, sha256: c.sha256 })
+    ok.then(|| Pronto { versao: c.versao, offline: true, servidor_fora: false, atualizou: false, jar, sha256: c.sha256 })
+}
+
+/// O servidor respondeu, mas com erro ou com lixo: a internet está lá, quem falhou foi ele.
+fn servidor_respondeu(e: &Erro) -> bool {
+    match e {
+        Erro::Rede { fonte, .. } => fonte.is_status() || fonte.is_decode() || fonte.is_body(),
+        Erro::Json { .. } => true,
+        _ => false,
+    }
 }
 
 pub async fn manifesto(http: &reqwest::Client, url: &str) -> Resultado<Manifesto> {
@@ -222,21 +234,24 @@ pub async fn garantir(http: &reqwest::Client, pastas: &Pastas, url_manifesto: &s
     let sha = c.jar.sha256.to_ascii_lowercase();
     gravar_conferido(pastas, &Conferido { versao: c.versao.clone(), sha256: sha.clone() })?;
     limpar_antigos(pastas, &c.versao);
-    Ok(Pronto { versao: c.versao.clone(), offline: false, atualizou, jar, sha256: sha })
+    Ok(Pronto { versao: c.versao.clone(), offline: false, servidor_fora: false, atualizou, jar, sha256: sha })
 }
 
-/// Sem manifesto: erro de versão do launcher passa direto; falha de rede usa o último jar conferido.
+/// Sem manifesto: erro de versão do launcher passa direto; falha de rede usa o último jar conferido,
+/// dizendo se foi falta de internet ou o servidor de downloads fora do ar.
 fn offline_ou_erro(pastas: &Pastas, e: Erro) -> Resultado<Pronto> {
     if matches!(e, Erro::Validacao(_)) {
         return Err(e);
     }
-    ultimo_conferido(pastas).ok_or_else(|| {
-        eprintln!("[ligeirinho-client] sem manifesto: {e}");
-        Erro::Validacao(
-            "Não deu para baixar o Ligeirinho Client: sem internet ou o servidor de downloads não respondeu. Tente de novo em instantes."
-                .into(),
-        )
-    })
+    eprintln!("[ligeirinho-client] sem manifesto: {e}");
+    let fora = servidor_respondeu(&e);
+    match ultimo_conferido(pastas) {
+        Some(p) => Ok(Pronto { servidor_fora: fora, ..p }),
+        None if fora => Err(Erro::Validacao(
+            "Não deu para baixar o Ligeirinho Client: o servidor de downloads está fora do ar. Tente de novo em alguns minutos.".into(),
+        )),
+        None => Err(Erro::Validacao("Não deu para baixar o Ligeirinho Client: sem internet. Confira a conexão e tente de novo.".into())),
+    }
 }
 
 /// O canal pedido, com versão e SHA-256 em formato válido.
@@ -260,9 +275,10 @@ async fn baixar_com_nova_tentativa(http: &reqwest::Client, arq: &Arquivo, destin
 }
 
 /// Falhou o download, mas há um jar conferido: joga com ele em vez de travar (nunca com hash errado).
+/// O manifesto veio, então há internet: quem falhou foi o servidor do jar.
 fn conferido_apos_falha(pastas: &Pastas, e: Erro) -> Resultado<Pronto> {
     match ultimo_conferido(pastas) {
-        Some(p) if !matches!(e, Erro::HashDiferente { .. }) => Ok(p),
+        Some(p) if !matches!(e, Erro::HashDiferente { .. }) => Ok(Pronto { servidor_fora: true, ..p }),
         _ => Err(e),
     }
 }
@@ -309,7 +325,7 @@ mod testes {
     fn pronto_em(dir: &Path, conteudo: &[u8]) -> Pronto {
         let jar = dir.join("cache.jar");
         std::fs::write(&jar, conteudo).unwrap();
-        Pronto { versao: "1.0.0".into(), offline: false, atualizou: false, sha256: sha256_arquivo(&jar).unwrap(), jar }
+        Pronto { versao: "1.0.0".into(), offline: false, servidor_fora: false, atualizou: false, sha256: sha256_arquivo(&jar).unwrap(), jar }
     }
 
     #[test]
@@ -407,7 +423,21 @@ mod testes {
         // De novo: já está no cache, não baixa.
         assert!(!garantir_em(&pastas, &api, "alpha").await.unwrap().atualizou);
         // Sem a API: usa o conferido.
-        assert!(garantir_em(&pastas, &manifesto_da_api("http://127.0.0.1:9"), "alpha").await.unwrap().offline);
+        let p3 = garantir_em(&pastas, &manifesto_da_api("http://127.0.0.1:9"), "alpha").await.unwrap();
+        assert!(p3.offline && !p3.servidor_fora, "porta fechada é falta de conexão");
+        // Servidor que responde 404 (o manifesto sumiu): offline, mas com o servidor fora.
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let fora = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                use tokio::io::AsyncReadExt;
+                let mut buf = [0u8; 1024];
+                let _ = s.read(&mut buf).await;
+                let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+            }
+        });
+        let p4 = garantir_em(&pastas, &manifesto_da_api(&fora), "alpha").await.unwrap();
+        assert!(p4.offline && p4.servidor_fora);
     }
 
     #[tokio::test]
@@ -445,6 +475,6 @@ mod testes {
     async fn sem_api_e_sem_jar_pede_internet() {
         let (_d, pastas) = Pastas::temporarias();
         let r = garantir_em(&pastas, &manifesto_da_api("http://127.0.0.1:9"), "alpha").await;
-        assert!(matches!(r, Err(Erro::Validacao(m)) if m.contains("internet")));
+        assert!(matches!(r, Err(Erro::Validacao(m)) if m.contains("sem internet")));
     }
 }

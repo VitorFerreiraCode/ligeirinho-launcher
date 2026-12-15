@@ -44,12 +44,12 @@ impl Pastas {
     pub fn em(raiz: impl Into<PathBuf>) -> Self {
         Self { raiz: raiz.into() }
     }
-    /// Pastas do launcher num diretório temporário (some quando o `TempDir` sai de escopo).
+    /// Pastas numa pasta temporária, para os testes: a pasta some quando o `TempDir` sai de escopo.
     #[cfg(test)]
     pub(crate) fn temporarias() -> (tempfile::TempDir, Self) {
-        let dir = tempfile::tempdir().unwrap();
-        let p = Self::em(dir.path());
-        (dir, p)
+        let d = tempfile::tempdir().unwrap();
+        let p = Self::em(d.path());
+        (d, p)
     }
     pub fn versao(&self, id: &str) -> PathBuf {
         self.pasta("versions").join(id)

@@ -12,9 +12,12 @@ export interface Caixa {
   espelhar?: boolean
 }
 
+/** `pet`: o pet anda ao lado do jogador, em coordenadas próprias (origem no chão embaixo dele). */
+export type Osso = 'cabeca' | 'corpo' | 'pet'
+
 export interface Parte {
   nome: string
-  osso: 'cabeca' | 'corpo'
+  osso: Osso
   pivo: Vec3
   rotacao: Vec3
   caixas: Caixa[]
@@ -25,13 +28,14 @@ export interface Particulas {
   cor: string
   cor2: string
   quantidade: number
-  forma: 'faisca' | 'orbita' | 'chama'
+  forma: 'faisca' | 'orbita' | 'chama' | 'neve'
   altura: [number, number]
   raio: number
   velocidade: number
 }
 
-export type Animacao = 'nenhuma' | 'capa' | 'asas' | 'flutuar'
+const ANIMACOES = ['nenhuma', 'capa', 'asas', 'flutuar', 'nuvem', 'gorro', 'pet-boneco', 'pet-slime'] as const
+export type Animacao = (typeof ANIMACOES)[number]
 
 export interface Modelo {
   textura: [number, number]
@@ -40,15 +44,15 @@ export interface Modelo {
   particulas: Particulas | null
   quadros?: number
   msPorQuadro?: number
+  /** Escala do modelo inteiro em volta da origem (pets). */
+  escala?: number
 }
 
-type Osso = Parte['osso']
 type Objeto = Record<string, unknown>
 
 const LIMITE_CAIXAS = 256
 const LIMITE_MEDIDA = 128
 const LIMITE_PROFUNDIDADE = 8
-const ANIMACOES = ['nenhuma', 'capa', 'asas', 'flutuar'] as const
 
 function numeros(v: unknown, n: number, onde: string): number[] {
   if (!Array.isArray(v) || v.length !== n || !v.every((x) => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) <= LIMITE_MEDIDA * 4)) {
@@ -72,7 +76,7 @@ function lerCaixa(c: unknown): Caixa {
   }
 }
 
-const ossoDe = (v: unknown): Osso | null => (v === 'cabeca' || v === 'corpo' ? v : null)
+const ossoDe = (v: unknown): Osso | null => (v === 'cabeca' || v === 'corpo' || v === 'pet' ? v : null)
 
 /** Lê uma parte e as filhas; `contagem` soma as caixas de todo o modelo. */
 function lerParte(p: unknown, osso: Osso | null, profundidade: number, contagem: { caixas: number }): Parte {
@@ -103,7 +107,7 @@ function lerParticulas(v: unknown): Particulas | null {
     cor,
     cor2: typeof p.cor2 === 'string' ? p.cor2 : cor,
     quantidade: limitar(Number(p.quantidade) || 0, 0, 60),
-    forma: p.forma === 'orbita' || p.forma === 'chama' ? p.forma : 'faisca',
+    forma: p.forma === 'orbita' || p.forma === 'chama' || p.forma === 'neve' ? p.forma : 'faisca',
     altura: [altura[0]!, altura[1]!],
     raio: limitar(Number(p.raio) || 10, 0, 48),
     velocidade: limitar(Number(p.velocidade) || 1, 0, 10),
@@ -127,5 +131,6 @@ export function validarModelo(json: unknown): Modelo {
   const contagem = { caixas: 0 }
   const partes = Array.isArray(m.partes) ? m.partes.map((p) => lerParte(p, null, 0, contagem)) : []
   const { quadros, msPorQuadro } = lerQuadros(m)
-  return { textura, animacao, partes, particulas: lerParticulas(m.particulas), quadros, msPorQuadro }
+  const escala = typeof m.escala === 'number' && m.escala > 0 ? Math.min(4, m.escala) : undefined
+  return { textura, animacao, partes, particulas: lerParticulas(m.particulas), quadros, msPorQuadro, escala }
 }

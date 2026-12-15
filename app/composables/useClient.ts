@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 export type EstadoClient =
   | { fase: 'verificando' }
   | { fase: 'baixando'; feitos: number; total: number | null }
-  | { fase: 'pronto'; versao: string; offline: boolean; atualizou: boolean }
+  | { fase: 'pronto'; versao: string; offline: boolean; servidorFora?: boolean; atualizou: boolean }
   | { fase: 'erro'; mensagem: string }
 
 export const useClient = () => useState<EstadoClient | null>('client', () => null)
@@ -35,7 +35,10 @@ export function textoClient(e: EstadoClient | null): string {
     case 'baixando':
       return e.total ? t('Baixando o Ligeirinho Client… {pct}%', { pct: Math.round((e.feitos / e.total) * 100) }) : t('Baixando o Ligeirinho Client…')
     case 'pronto':
-      return e.offline ? t('Ligeirinho Client {versao} · sem internet, usando a última versão baixada', { versao: e.versao }) : t('Ligeirinho Client {versao} · atualizado', { versao: e.versao })
+      if (!e.offline) return t('Ligeirinho Client {versao} · atualizado', { versao: e.versao })
+      return e.servidorFora
+        ? t('Ligeirinho Client {versao} · servidor de downloads fora do ar, usando a última versão baixada', { versao: e.versao })
+        : t('Ligeirinho Client {versao} · sem internet, usando a última versão baixada', { versao: e.versao })
     case 'erro':
       return e.mensagem
   }

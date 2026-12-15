@@ -76,21 +76,15 @@ fn versao_e_loader_mmc(json: &serde_json::Value) -> Option<(String, &'static str
     Some((versao, loader))
 }
 
-/// Cada subpasta de `instancias` com o JSON `arquivo` legível vira o que `ler` devolver. `ler` recebe a
-/// pasta da instância, o nome dela (para quando o JSON não diz) e o JSON.
-fn varrer(instancias: &Path, arquivo: &str, ler: impl Fn(PathBuf, String, serde_json::Value) -> Option<Encontrada>) -> Vec<Encontrada> {
+/// Lê cada subpasta de `instancias` com `ler(nome da pasta, caminho)`; as que não dão, ficam de fora.
+fn cada_pasta(instancias: &Path, ler: impl Fn(String, PathBuf) -> Option<Encontrada>) -> Vec<Encontrada> {
     let Ok(d) = std::fs::read_dir(instancias) else { return Vec::new() };
-    d.flatten()
-        .filter_map(|e| {
-            let dir = e.path();
-            let json = serde_json::from_slice(&std::fs::read(dir.join(arquivo)).ok()?).ok()?;
-            ler(dir, e.file_name().to_string_lossy().into(), json)
-        })
-        .collect()
+    d.flatten().filter_map(|e| ler(e.file_name().to_string_lossy().into(), e.path())).collect()
 }
 
 fn ler_mmc(launcher: &str, instancias: &Path) -> Vec<Encontrada> {
-    varrer(instancias, "mmc-pack.json", |dir, pasta, pack| {
+    cada_pasta(instancias, |pasta, dir| {
+        let pack: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("mmc-pack.json")).ok()?).ok()?;
         let (versao, loader) = versao_e_loader_mmc(&pack)?;
         let nome = std::fs::read_to_string(dir.join("instance.cfg")).ok().and_then(|t| nome_do_cfg(&t)).unwrap_or(pasta);
         // Prism usa `minecraft/`; MultiMC antigo, `.minecraft/`.
@@ -103,7 +97,8 @@ fn ler_mmc(launcher: &str, instancias: &Path) -> Vec<Encontrada> {
 
 /// `minecraftinstance.json`: `name`, `gameVersion` e `baseModLoader.name` ("fabric-0.16.9", "forge-11.15.1.2318").
 fn ler_curseforge(instancias: &Path) -> Vec<Encontrada> {
-    varrer(instancias, "minecraftinstance.json", |dir, pasta, j| {
+    cada_pasta(instancias, |pasta, dir| {
+        let j: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("minecraftinstance.json")).ok()?).ok()?;
         let nome = j.get("name").and_then(|x| x.as_str()).map(str::to_string).unwrap_or(pasta);
         let versao = j.get("gameVersion").and_then(|x| x.as_str())?.to_string();
         let base = j.pointer("/baseModLoader/name").and_then(|x| x.as_str()).unwrap_or("");

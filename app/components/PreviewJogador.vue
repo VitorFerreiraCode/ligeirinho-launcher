@@ -64,7 +64,8 @@ async function aplicarItens() {
 
 function olhar() {
   if (!cena) return
-  cena.olharPara(props.foco === 'capa' || props.foco === 'asas' ? Math.PI - 0.5 : -0.5)
+  // Capas e asas mostram as costas; o pet (à direita do jogador) fica de frente para a câmera.
+  cena.olharPara(props.foco === 'capa' || props.foco === 'asas' ? Math.PI - 0.5 : props.foco === 'pet' ? 0.5 : -0.5)
 }
 
 onMounted(async () => {
