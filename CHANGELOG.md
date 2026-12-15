@@ -5,6 +5,7 @@
 ### Novo
 - Opção Instalar o Ligeirinho ao criar uma instância. O launcher escolhe a versão exata do mod para o seu Minecraft e converte a instância vanilla para Fabric quando precisa.
 - Modo tester: ative a sua key em Configurações › Acesso de tester e abra a tela Testes para instalar as versões antecipadas, aprovar ou reportar um bug.
+- Painel de administração para quem é administrador do servidor no Discord: enviar keys de tester por DM, revogar keys, ver quem está online, acompanhar os testes e publicar a versão aprovada.
 
 ### Mudou
 - Desvincular o Discord agora envia o token do vínculo.
