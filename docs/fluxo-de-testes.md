@@ -39,10 +39,17 @@ A primeira linha é o resumo. A linha `Minecraft:` lista as versões atendidas.
 Cada linha iniciada por `- ` vira um item em **O que testar**. Sem corpo de
 tag anotada, o aviso usa a seção da versão no `CHANGELOG.md`.
 
-Os workflows publicam a pré-release e enviam o aviso aos testers. O launcher
-atualiza também o `latest.json` do canal de testes; o mod publica o
-`manifesto-teste.json`. Testers recebem o aviso por DM e podem enviar o
-veredito pelo launcher.
+Os workflows publicam a pré-release e registram o teste, sem avisar ninguém. O
+launcher atualiza também o `latest.json` do canal de testes; o mod publica o
+`manifesto-teste.json`.
+
+## Avisar os testers
+
+O aviso sai só no canal de testes e só quando o dono manda: no painel, abra o
+teste e use **Avisar no canal**. A lista mostra quais testes ainda estão com o
+aviso pendente. Se o teste já foi avisado, o painel mostra a mensagem e oferece
+**Avisar de novo**. Testes não mandam DM: a DM existe só no envio da key. Os
+testers enviam o veredito pelo launcher.
 
 ## Aprovar e promover
 

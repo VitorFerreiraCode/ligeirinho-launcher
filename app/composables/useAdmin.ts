@@ -46,6 +46,8 @@ export interface TesteAdmin {
   criadoEm: string | null
   aprovadas: number
   bugadas: number
+  /** null = o aviso ainda não foi mandado no canal de testes. */
+  avisadoEm: string | null
   vereditos: { tester: string; status: string; mensagem: string; em: string | null }[]
 }
 

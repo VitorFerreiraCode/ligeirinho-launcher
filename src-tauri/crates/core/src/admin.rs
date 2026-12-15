@@ -158,6 +158,9 @@ pub struct Teste {
     pub aprovadas: u32,
     #[serde(default, deserialize_with = "nulo")]
     pub bugadas: u32,
+    /// Quando o aviso foi mandado no canal de testes. `None` = ainda não avisado.
+    #[serde(default, deserialize_with = "data")]
+    pub avisado_em: Option<String>,
     /// Só no detalhe.
     #[serde(default, deserialize_with = "nulo")]
     pub vereditos: Vec<Veredito>,
@@ -195,6 +198,14 @@ pub struct ItemFila {
 pub struct Publicacao {
     #[serde(default)]
     pub acompanhar_url: Option<String>,
+}
+
+/// Resultado de mandar o aviso no canal.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AvisoTeste {
+    /// Mensagem da API quando o teste já tinha sido avisado (409): nada foi mandado.
+    pub ja_avisado: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -323,8 +334,8 @@ pub async fn sair(http: &reqwest::Client, api: &str, pastas: &Pastas) {
     }
 }
 
-/// Pedido autenticado. 401/403 encerram a sessão guardada e devolvem o motivo.
-async fn pedido(http: &reqwest::Client, api: &str, pastas: &Pastas, metodo: Method, caminho: &str, dados: Option<Value>) -> Resultado<reqwest::Response> {
+/// Pedido autenticado, com a resposta ainda sem conferir (ver [`conferir`]).
+async fn enviar(http: &reqwest::Client, api: &str, pastas: &Pastas, metodo: Method, caminho: &str, dados: Option<Value>) -> Resultado<reqwest::Response> {
     let Some(s) = sessao(pastas).await else {
         apagar(pastas);
         return Err(Erro::Api("Entre no painel de admin de novo.".into()));
@@ -333,7 +344,11 @@ async fn pedido(http: &reqwest::Client, api: &str, pastas: &Pastas, metodo: Meth
     if let Some(d) = dados {
         req = req.json(&d);
     }
-    let resp = req.send().await.map_err(sem_conexao)?;
+    req.send().await.map_err(sem_conexao)
+}
+
+/// Deixa passar só o sucesso. 401/403 encerram a sessão guardada e devolvem o motivo.
+async fn conferir(pastas: &Pastas, resp: reqwest::Response) -> Resultado<reqwest::Response> {
     let status = resp.status();
     if status.is_success() {
         return Ok(resp);
@@ -374,11 +389,11 @@ pub struct Painel<'a> {
 
 impl Painel<'_> {
     async fn ler<T: DeserializeOwned>(&self, caminho: &str) -> Resultado<T> {
-        corpo(pedido(self.http, self.api, self.pastas, Method::GET, caminho, None).await?).await
+        corpo(self.mandar(Method::GET, caminho, None).await?).await
     }
 
     async fn mandar(&self, metodo: Method, caminho: &str, dados: Option<Value>) -> Resultado<reqwest::Response> {
-        pedido(self.http, self.api, self.pastas, metodo, caminho, dados).await
+        conferir(self.pastas, enviar(self.http, self.api, self.pastas, metodo, caminho, dados).await?).await
     }
 
     /// Confere a sessão na API.
@@ -445,6 +460,18 @@ impl Painel<'_> {
     pub async fn publicar_teste(&self, id: &str, versao: &str) -> Resultado<Publicacao> {
         let dados = json!({ "confirmarVersao": versao.trim() });
         corpo(self.mandar(Method::POST, &format!("/v1/admin/testes/{}/publicar", conferir_id(id)?), Some(dados)).await?).await
+    }
+
+    /// Manda o aviso do teste no canal. Se ele já foi avisado, só manda de novo com `forcar`.
+    pub async fn avisar_teste(&self, id: &str, forcar: bool) -> Resultado<AvisoTeste> {
+        let caminho = format!("/v1/admin/testes/{}/avisar", conferir_id(id)?);
+        let resp = enviar(self.http, self.api, self.pastas, Method::POST, &caminho, Some(json!({ "forcar": forcar }))).await?;
+        if resp.status() == reqwest::StatusCode::CONFLICT {
+            let motivo = erro_da_api(resp).await.unwrap_or_else(|| "Este teste já foi avisado no canal.".into());
+            return Ok(AvisoTeste { ja_avisado: Some(motivo) });
+        }
+        conferir(self.pastas, resp).await?;
+        Ok(AvisoTeste { ja_avisado: None })
     }
 
     pub async fn fila(&self, status: &str) -> Resultado<Vec<ItemFila>> {
@@ -635,6 +662,40 @@ mod testes {
         .unwrap();
         assert_eq!((o.launcher_aberto, o.jogando, o.usuarios.len()), (2, 1, 1));
         assert!(o.usuarios[0].desde.is_some() && o.usuarios[0].servidor.is_none());
+    }
+
+    #[test]
+    fn le_quando_o_teste_foi_avisado() {
+        let t: Vec<Teste> = serde_json::from_str(
+            r#"[{"id":1,"versao":"1.0.0","avisadoEm":null},{"id":2,"versao":"1.0.1"},
+                {"id":3,"versao":"1.0.2","avisadoEm":"2025-12-01T00:00:00Z"},{"id":4,"versao":"1.0.3","avisadoEm":1764547200000}]"#,
+        )
+        .unwrap();
+        assert!(t[0].avisado_em.is_none() && t[1].avisado_em.is_none());
+        assert_eq!(t[2].avisado_em.as_deref(), Some("2025-12-01T00:00:00Z"));
+        assert_eq!(t[3].avisado_em.as_deref(), Some("2025-12-01T00:00:00+00:00"));
+        assert!(serde_json::to_string(&t[2]).unwrap().contains(r#""avisadoEm":"2025-12-01T00:00:00Z""#));
+    }
+
+    #[tokio::test]
+    async fn avisar_teste_devolve_o_409_e_forca_o_reenvio() {
+        let (_d, p) = com_sessao();
+        let http = reqwest::Client::new();
+        let (api, h) = servidor("409 Conflict", r#"{"erro":"Este teste já foi avisado."}"#).await;
+        let r = Painel { http: &http, api: &api, pastas: &p }.avisar_teste("5", false).await.unwrap();
+        assert_eq!(r.ja_avisado.as_deref(), Some("Este teste já foi avisado."));
+        let req = h.await.unwrap();
+        assert!(req.starts_with("POST /v1/admin/testes/5/avisar ") && req.contains(r#""forcar":false"#), "{req}");
+        assert!(acesso(&p).is_some());
+
+        let (api, h) = servidor("200 OK", r#"{"fila":7}"#).await;
+        let r = Painel { http: &http, api: &api, pastas: &p }.avisar_teste("5", true).await.unwrap();
+        assert!(r.ja_avisado.is_none());
+        assert!(h.await.unwrap().contains(r#""forcar":true"#));
+
+        let (api, _h) = servidor("401 Unauthorized", "{}").await;
+        assert!(Painel { http: &http, api: &api, pastas: &p }.avisar_teste("5", false).await.is_err());
+        assert!(acesso(&p).is_none());
     }
 
     #[tokio::test]

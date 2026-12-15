@@ -36,15 +36,18 @@ function voltar() {
   void lista.carregar()
 }
 
-// --- Encerrar e publicar --------------------------------------------------------
-const dialogo = ref<'' | 'encerrar' | 'publicar'>('')
+// --- Avisar, encerrar e publicar ------------------------------------------------
+const dialogo = ref<'' | 'avisar' | 'encerrar' | 'publicar'>('')
+/** A API respondeu que o teste já foi avisado: o diálogo oferece mandar de novo. */
+const jaAvisado = ref(false)
 const versao = ref('')
 const ocupado = ref(false)
 const erroAcao = ref('')
 const versaoConfere = computed(() => !!teste.value && versao.value.trim() === teste.value.versao)
 
-function pedir(qual: 'encerrar' | 'publicar') {
+function pedir(qual: 'avisar' | 'encerrar' | 'publicar') {
   versao.value = ''
+  jaAvisado.value = false
   erroAcao.value = ''
   aviso.value = ''
   dialogo.value = qual
@@ -65,6 +68,16 @@ async function agir(acao: (alvo: TesteAdmin) => Promise<void>) {
     ocupado.value = false
   }
 }
+
+const avisar = () => agir(async (alvo) => {
+  const r = await chamarAdmin<{ jaAvisado: string | null }>('admin_avisar_teste', { id: alvo.id, forcar: jaAvisado.value })
+  if (r.jaAvisado) {
+    jaAvisado.value = true
+    void detalhe.carregar()
+    throw r.jaAvisado // mantém o diálogo aberto com a mensagem da API
+  }
+  aviso.value = t('Aviso a caminho do canal de testes.')
+})
 
 const encerrar = () => agir(async (alvo) => {
   await chamarAdmin('admin_encerrar_teste', { id: alvo.id })
@@ -97,7 +110,7 @@ async function abrirLink() {
       <ul class="testes">
         <li v-for="x in lista.dados.value" :key="x.id">
           <button type="button" class="teste" @click="abrir(x.id)">
-            <span class="nome"><strong>{{ x.titulo || x.versao }}</strong><small class="apagado">{{ produto(x.produto) }} {{ x.versao }} · {{ quandoAdmin(x.criadoEm) }}</small></span>
+            <span class="nome"><strong>{{ x.titulo || x.versao }}</strong><small class="apagado">{{ produto(x.produto) }} {{ x.versao }} · {{ quandoAdmin(x.criadoEm) }} · {{ x.avisadoEm ? t('Avisado no canal') : t('Aviso pendente') }}</small></span>
             <span class="conta bom-texto">{{ t('{n} aprovadas', { n: x.aprovadas }) }}</span>
             <span class="conta" :class="{ 'ruim-texto': x.bugadas }">{{ t('{n} bugadas', { n: x.bugadas }) }}</span>
             <span class="etiqueta" :class="classeStatus(x.status)">{{ rotuloStatus(x.status) }}</span>
@@ -131,7 +144,12 @@ async function abrirLink() {
         </div>
         <p v-if="erroLink" class="erro" role="alert">{{ erroLink }}</p>
 
-        <h3>{{ t('Vereditos') }} <span class="apagado">{{ t('{a} aprovadas, {b} bugadas', { a: teste.aprovadas, b: teste.bugadas }) }}</span></h3>
+        <div class="canal">
+          <p :class="{ apagado: teste.avisadoEm }">{{ teste.avisadoEm ? t('Avisado no canal de testes {quando}.', { quando: quandoAdmin(teste.avisadoEm) }) : t('Este teste ainda não foi avisado no canal.') }}</p>
+          <button v-if="podePublicar" type="button" class="botao-2" @click="pedir('avisar')">{{ t('Avisar no canal') }}</button>
+        </div>
+
+        <h3>{{ t('Vereditos') }}<span class="apagado">{{ t('{a} aprovadas, {b} bugadas', { a: teste.aprovadas, b: teste.bugadas }) }}</span></h3>
         <p v-if="!teste.vereditos.length" class="apagado">{{ t('Nenhum tester respondeu ainda.') }}</p>
         <ul v-else class="vereditos">
           <li v-for="(v, i) in teste.vereditos" :key="`${v.tester}-${i}`">
@@ -151,6 +169,15 @@ async function abrirLink() {
       </template>
     </AdminEstado>
   </section>
+
+  <Modal :aberto="dialogo === 'avisar'" :titulo="t('Avisar no canal')" @fechar="dialogo = ''">
+    <p v-if="!jaAvisado">{{ t('Mandar o aviso deste teste no canal de testes?') }}</p>
+    <p v-if="erroAcao" :class="jaAvisado ? 'atencao' : 'erro'" role="alert">{{ erroAcao }}</p>
+    <template #botoes>
+      <button type="button" class="botao-2" @click="dialogo = ''">{{ t('Cancelar') }}</button>
+      <button type="button" class="botao" :disabled="ocupado" @click="avisar">{{ ocupado ? t('Avisando…') : jaAvisado ? t('Avisar de novo') : t('Avisar no canal') }}</button>
+    </template>
+  </Modal>
 
   <Modal :aberto="dialogo === 'encerrar'" :titulo="t('Encerrar teste?')" @fechar="dialogo = ''">
     <p>{{ t('Os testers deixam de ver a versão {versao}. Nada é publicado.', { versao: teste?.versao ?? '' }) }}</p>
@@ -185,6 +212,7 @@ async function abrirLink() {
 .conta.bom-texto { color: #86efac; }
 .conta.ruim-texto { color: #fca5a5; }
 .voltar { align-self: flex-start; }
+.canal { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 h3 { margin: 0; font-size: 16px; }
 h3 span { font-weight: 400; font-size: 14px; margin-left: 8px; }
 .vereditos li { padding: 14px 0; }

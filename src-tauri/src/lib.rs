@@ -1692,6 +1692,11 @@ async fn admin_publicar_teste(id: String, versao: String) -> Result<admin::Publi
 }
 
 #[tauri::command]
+async fn admin_avisar_teste(id: String, forcar: bool) -> Result<admin::AvisoTeste, String> {
+    no_painel!(avisar_teste(&id, forcar))
+}
+
+#[tauri::command]
 async fn admin_fila(status: String) -> Result<Vec<admin::ItemFila>, String> {
     no_painel!(fila(&status))
 }
@@ -2141,6 +2146,7 @@ pub fn run() {
             admin_teste,
             admin_encerrar_teste,
             admin_publicar_teste,
+            admin_avisar_teste,
             admin_fila,
             admin_reenviar,
             admin_aviso
