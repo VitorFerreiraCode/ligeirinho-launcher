@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       versao_tester:
-        description: 'Tag de teste, sem o v (ex.: 1.0.3-tester.2)'
+        description: 'Versão sem o v: 1.0.3-tester.2, ou 1.0.3 para a tag de teste mais recente'
         required: true
         type: string
 
@@ -26,20 +26,34 @@ jobs:
           VERSAO_TESTER: ${{ inputs.versao_tester }}
         shell: bash
         run: |
-          if [[ ! "$VERSAO_TESTER" =~ ^([0-9A-Za-z][0-9A-Za-z.+-]*)-tester\.([0-9]+)$ ]]; then
-            echo "Informe uma versão no formato 1.0.3-tester.2"
+          if [[ "$VERSAO_TESTER" =~ ^([0-9A-Za-z][0-9A-Za-z.+-]*)-tester\.([0-9]+)$ ]]; then
+            estavel="${BASH_REMATCH[1]}"
+            tester="v$VERSAO_TESTER"
+          elif [[ "$VERSAO_TESTER" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*$ ]]; then
+            # Sem o sufixo: vale a tag de teste mais recente da versão.
+            estavel="$VERSAO_TESTER"
+            tester="$(git tag -l --sort=-v:refname "v$estavel-tester.*" | sed -n '1p')"
+            if [ -z "$tester" ]; then
+              echo "::error::não há tag de teste v$estavel-tester.N para promover"
+              exit 1
+            fi
+          else
+            echo "::error::versão inválida: informe 1.0.3-tester.2 ou 1.0.3"
             exit 1
           fi
-          estavel="${BASH_REMATCH[1]}"
-          tester="v$VERSAO_TESTER"
           estavel_tag="v$estavel"
-          git rev-parse "$tester^{commit}" >/dev/null
+          if ! git rev-parse --verify --quiet "refs/tags/$tester^{commit}" >/dev/null; then
+            echo "::error::a tag de teste $tester não existe"
+            exit 1
+          fi
+          echo "Promovendo $tester para $estavel_tag"
           if git rev-parse "$estavel_tag^{tag}" >/dev/null 2>&1 || git rev-parse "$estavel_tag^{commit}" >/dev/null 2>&1; then
             echo "A tag $estavel_tag já existe"
             exit 1
           fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git tag -a "$estavel_tag" "$tester^{commit}" -m "Ligeirinho Launcher $estavel"
           git push origin "$estavel_tag"
-          # O workflow vem da main; o release.yml faz checkout da tag.
+          # O workflow vem da main; o release.yml faz checkout da tag, publica e anuncia no fim.
           gh workflow run release.yml --ref main -f tag="$estavel_tag"
-          gh workflow run discord-anuncio.yml --ref main -f versao="$estavel"
