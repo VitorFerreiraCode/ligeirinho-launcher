@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0-beta.3
+
+### Novo
+- Botão Modpacks na barra lateral para ver e instalar os modpacks.
+- Tela de detalhes do mod, com a lista de mods de volta ao mesmo ponto em que você estava.
+- Vínculo com o Discord: ao vincular a conta, você entra sozinho no servidor do Discord.
+- As versões novas são anunciadas no Discord, no canal de atualizações e no canal do launcher, com os links de download.
+
+### Mudou
+- Ao voltar da tela de detalhes de um mod, a lista reabre na mesma posição.
+
 ## 1.0.0-beta.2
 
 ### Corrigido
