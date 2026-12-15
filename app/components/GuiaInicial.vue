@@ -3,7 +3,7 @@
 // Aparece uma vez (config.guiaConcluido); "Pular" também conta como visto.
 import { contaAtiva, entrar, useContas } from '~/composables/useContas'
 import { gravarConfig, lerConfig, type Config } from '~/composables/useConfig'
-import { abrirDiscord } from '~/composables/useDiscord'
+import { abrirDiscord, cancelarVinculoDiscord, textoVinculo, vincularDiscord } from '~/composables/useDiscord'
 import { useJogo } from '~/composables/useJogo'
 import { noTauri } from '~/composables/useNucleo'
 
@@ -28,6 +28,32 @@ async function entrarNoDiscord() {
   }
 }
 
+// Conectar o Discord (OAuth) conta como concluir o passo; o convite continua como alternativa.
+const vinculando = ref(false)
+const vinculoOk = ref('')
+const vinculoErro = ref('')
+
+async function conectarDiscord() {
+  vinculando.value = true
+  vinculoOk.value = ''
+  vinculoErro.value = ''
+  try {
+    const r = await vincularDiscord()
+    if (cfg.value) cfg.value = { ...cfg.value, discordVinculo: r.vinculo, discordPerguntado: true }
+    vinculoOk.value = textoVinculo(r)
+    entrouNoDiscord.value = true
+  } catch (e) {
+    if (vinculando.value) vinculoErro.value = String(e)
+  } finally {
+    vinculando.value = false
+  }
+}
+
+async function cancelarConexao() {
+  vinculando.value = false
+  await cancelarVinculoDiscord().catch(() => {})
+}
+
 // Frases com um pedaço em destaque no meio: o texto traduzido é cortado no marcador.
 const textoConta = computed(() => t('Entre com a conta Microsoft que tem o {jogo}. A senha é digitada só no site da Microsoft.').split('{jogo}'))
 const textoDica = computed(() => t('Dica: {atalho} leva a qualquer tela ou joga qualquer instância.').split('{atalho}'))
@@ -38,10 +64,35 @@ onMounted(async () => {
     const t = await lerConfig()
     cfg.value = t.config
     aberto.value = !t.config.guiaConcluido
+    // Quem já usava o app (guia feito) sem vínculo e nunca perguntado vê um convite único.
+    convite.value = t.config.guiaConcluido && !t.config.discordVinculo && !t.config.discordPerguntado
   } catch {
     // Sem config: não insiste com o guia.
   }
 })
+
+// Modal único para quem já usava o app: ambos os botões gravam discordPerguntado.
+const convite = ref(false)
+
+async function marcarPerguntado() {
+  if (!cfg.value || cfg.value.discordPerguntado) return
+  try {
+    cfg.value = await gravarConfig({ ...cfg.value, discordPerguntado: true })
+  } catch {
+    // Não gravou: pergunta de novo na próxima abertura.
+  }
+}
+
+async function agoraNao() {
+  convite.value = false
+  await marcarPerguntado()
+}
+
+async function vincularAgora() {
+  convite.value = false
+  await marcarPerguntado()
+  await navigateTo({ path: '/configuracoes', query: { secao: 'social', vincular: '1' } })
+}
 
 async function concluir() {
   aberto.value = false
@@ -64,7 +115,7 @@ async function terminar() {
 
 async function modpackPronto() {
   await concluir()
-  await navigateTo({ path: '/conteudo', query: { aba: 'modpack' } })
+  await navigateTo('/modpacks')
 }
 </script>
 
@@ -98,11 +149,23 @@ async function modpackPronto() {
     <div v-else-if="passo === 2" class="passo">
       <p><strong>{{ t('Entre no servidor do Ligeirinho no Discord.') }}</strong> {{ t('É lá que saem as novidades e as atualizações, e onde você tira dúvidas, reporta bugs e acha gente para jogar.') }}</p>
       <div class="linha">
-        <button type="button" class="botao" @click="entrarNoDiscord">
-          <Icone nome="comunidade" />{{ entrouNoDiscord ? t('Abrir o convite de novo') : t('Entrar no servidor do Discord') }}
+        <template v-if="cfg?.discordVinculo">
+          <p class="ok">{{ t('Discord conectado:') }} <strong>{{ cfg.discordVinculo.nomeExibicao }}</strong></p>
+        </template>
+        <template v-else-if="vinculando">
+          <button type="button" class="botao" disabled>{{ t('Aguardando o navegador…') }}</button>
+          <button type="button" class="botao-2" @click="cancelarConexao">{{ t('Cancelar') }}</button>
+        </template>
+        <button v-else type="button" class="botao" @click="conectarDiscord">
+          <Icone nome="comunidade" />{{ t('Conectar Discord') }}
+        </button>
+        <button v-if="!vinculando && !cfg?.discordVinculo" type="button" class="botao-2" @click="entrarNoDiscord">
+          {{ entrouNoDiscord ? t('Abrir o convite de novo') : t('Só entrar pelo convite') }}
         </button>
       </div>
-      <p v-if="entrouNoDiscord" class="ok">{{ t('Convite aberto. Aceite no Discord e volte aqui para continuar.') }}</p>
+      <p v-if="vinculoOk" class="ok" role="status">{{ vinculoOk }}</p>
+      <p v-if="vinculoErro" class="erro" role="alert">{{ vinculoErro }}</p>
+      <p v-else-if="entrouNoDiscord && !vinculoOk" class="ok">{{ t('Convite aberto. Aceite no Discord e volte aqui para continuar.') }}</p>
       <p class="apagado">{{ t('Se o convite não abrir, entre por') }} <code>discord.gg/S6rpXw4njK</code></p>
     </div>
 
@@ -141,6 +204,14 @@ async function modpackPronto() {
       <button v-if="passo > 0" type="button" class="botao-2" @click="passo--">{{ t('Voltar') }}</button>
       <button v-if="passo < PASSOS.length - 1" type="button" class="botao" :disabled="passo === 2 && !entrouNoDiscord" @click="passo++">{{ passo === 1 && !ativa ? t('Depois') : t('Próximo') }}</button>
       <button v-else type="button" class="botao" @click="terminar">{{ t('Começar') }}</button>
+    </template>
+  </Modal>
+
+  <Modal :aberto="convite" :titulo="t('Vincular o Discord?')" @fechar="agoraNao">
+    <p>{{ t('Vincule a sua conta do Discord para entrar no servidor do Ligeirinho com um clique e acompanhar as novidades.') }}</p>
+    <template #botoes>
+      <button type="button" class="botao-2" @click="agoraNao">{{ t('Agora não') }}</button>
+      <button type="button" class="botao" @click="vincularAgora">{{ t('Vincular agora') }}</button>
     </template>
   </Modal>
 </template>

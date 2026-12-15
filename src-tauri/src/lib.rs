@@ -1145,6 +1145,54 @@ fn abrir_discord() {
     abrir_no_navegador(DISCORD_CONVITE);
 }
 
+/// Cancelamento do vínculo em andamento (só um por vez).
+static VINCULO_EM_CURSO: Mutex<Option<oneshot::Sender<()>>> = Mutex::new(None);
+
+/// Vincula o Discord: abre o navegador, espera a autorização e salva o vínculo na config.
+#[tauri::command]
+async fn discord_vincular() -> Result<ligeirinho_core::discord::ResultadoVinculo, String> {
+    let id = presenca::DISCORD_ID
+        .filter(|i| !i.is_empty() && i.chars().all(|c| c.is_ascii_digit()))
+        .ok_or("Esta versão do Ligeirinho foi compilada sem o ID do Discord, então não dá para vincular.")?;
+    let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
+    let (tx, rx) = oneshot::channel();
+    {
+        let mut em_curso = VINCULO_EM_CURSO.lock().unwrap();
+        if em_curso.is_some() {
+            return Err("Já existe um vínculo esperando a autorização no navegador.".into());
+        }
+        *em_curso = Some(tx);
+    }
+    let r = ligeirinho_core::discord::vincular(&net::cliente(), client_mod::API, id, &abrir_no_navegador, rx).await;
+    VINCULO_EM_CURSO.lock().unwrap().take();
+    let r = r.map_err(|e| e.to_string())?;
+    let total = system::memoria_total_mb();
+    let mut c = config::ler(&pastas, total);
+    c.discord_vinculo = Some(r.vinculo.clone());
+    c.discord_perguntado = true;
+    config::gravar(&pastas, &c).map_err(|e| e.to_string())?;
+    Ok(r)
+}
+
+/// Cancela o vínculo que espera o navegador (sem efeito se não houver).
+#[tauri::command]
+fn discord_cancelar() {
+    if let Some(tx) = VINCULO_EM_CURSO.lock().unwrap().take() {
+        let _ = tx.send(());
+    }
+}
+
+/// Apaga o vínculo daqui e avisa a API (se ela não responder, tudo bem).
+#[tauri::command]
+async fn discord_desvincular() -> Result<(), String> {
+    let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
+    let mut c = config::ler(&pastas, system::memoria_total_mb());
+    let Some(v) = c.discord_vinculo.take() else { return Ok(()) };
+    config::gravar(&pastas, &c).map_err(|e| e.to_string())?;
+    ligeirinho_core::discord::desvincular(&net::cliente(), client_mod::API, &v.id).await;
+    Ok(())
+}
+
 #[tauri::command]
 async fn entrar_navegador(contas: State<'_, Arc<Contas>>) -> Result<Conta, String> {
     contas.entrar_navegador(&abrir_no_navegador).await.map_err(|e| e.to_string())
@@ -1244,6 +1292,23 @@ async fn conteudo_buscar(instancia: String, tipo: String, termo: String, ordem: 
     conteudo::buscar(&net::cliente(), &alvo(&instancia)?, ler_tipo(&tipo)?, &termo, &ordem, offset, quantidade.unwrap_or(25))
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Detalhes completos de um projeto do Modrinth (id ou slug) para a tela de detalhes.
+#[tauri::command]
+async fn conteudo_projeto(id_ou_slug: String) -> Result<conteudo::ProjetoCompleto, String> {
+    conteudo::projeto_completo(&net::cliente(), &id_ou_slug).await.map_err(|e| e.to_string())
+}
+
+/// Abre no navegador do sistema um link da página do projeto. Só https, e só de quem o Modrinth
+/// listou: o webview não ganha um "abrir qualquer link".
+#[tauri::command]
+fn conteudo_abrir_link(url: String) -> Result<(), String> {
+    let url = url.trim();
+    if !url.starts_with("https://") || url.len() < 12 || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("Só links https abrem no navegador.".into());
+    }
+    open::that_detached(url).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1669,6 +1734,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             info_app,
             abrir_discord,
+            discord_vincular,
+            discord_cancelar,
+            discord_desvincular,
             client_estado,
             client_verificar,
             atualizacao_verificar,
@@ -1701,6 +1769,8 @@ pub fn run() {
             cosmeticos_equipar,
             conteudo_listar,
             conteudo_buscar,
+            conteudo_projeto,
+            conteudo_abrir_link,
             conteudo_instalar,
             conteudo_alternar,
             conteudo_remover,

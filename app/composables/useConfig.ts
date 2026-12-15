@@ -1,6 +1,14 @@
 // Configurações gerais (`<dados>/config.json`, crates/core/src/config.rs).
 import { invoke } from '@tauri-apps/api/core'
 
+export interface VinculoDiscord {
+  id: string
+  usuario: string
+  nomeExibicao: string
+  avatarUrl: string | null
+  vinculadoEm: string
+}
+
 export interface Config {
   memoriaMb: number | null
   largura: number
@@ -16,6 +24,8 @@ export interface Config {
   gpuDedicada: boolean
   relatorioCrash: boolean
   online: boolean
+  discordVinculo: VinculoDiscord | null
+  discordPerguntado: boolean
   escolhaPrivacidade: { data: string; versaoPolitica: string; online: boolean; mostrarServidor: boolean; relatorioCrash: boolean } | null
 }
 

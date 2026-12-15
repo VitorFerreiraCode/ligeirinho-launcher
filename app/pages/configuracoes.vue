@@ -3,7 +3,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { infoApp, noTauri, type InfoApp } from '~/composables/useNucleo'
 import { textoClient, useClient, verificarClient } from '~/composables/useClient'
-import { abrirDiscord } from '~/composables/useDiscord'
+import { abrirDiscord, cancelarVinculoDiscord, desvincularDiscord, textoVinculo, vincularDiscord } from '~/composables/useDiscord'
 import type { Config, ConfigTela } from '~/composables/useConfig'
 import type { Idioma } from '~/composables/useIdioma'
 
@@ -105,10 +105,54 @@ onMounted(async () => {
     info.value = await infoApp()
     tela.value = await invoke<ConfigTela>('config_ler')
     cfg.value = { ...tela.value.config }
+    // "Vincular agora" do convite único chega aqui já pedindo o vínculo.
+    if (rota.query.vincular === '1' && !cfg.value.discordVinculo) {
+      await navigateTo({ query: { ...rota.query, vincular: undefined } }, { replace: true })
+      void vincular()
+    }
   } catch (e) {
     erro.value = String(e)
   }
 })
+
+const vinculando = ref(false)
+const vinculoOk = ref('')
+const vinculoErro = ref('')
+
+async function vincular() {
+  vinculando.value = true
+  vinculoOk.value = ''
+  vinculoErro.value = ''
+  try {
+    const r = await vincularDiscord()
+    if (cfg.value) {
+      cfg.value.discordVinculo = r.vinculo
+      cfg.value.discordPerguntado = true
+    }
+    vinculoOk.value = textoVinculo(r)
+  } catch (e) {
+    // Cancelar também rejeita: só mostra o que não foi cancelamento.
+    if (vinculando.value) vinculoErro.value = String(e)
+  } finally {
+    vinculando.value = false
+  }
+}
+
+async function cancelarVinculo() {
+  vinculando.value = false
+  await cancelarVinculoDiscord().catch(() => {})
+}
+
+async function desvincular() {
+  vinculoOk.value = ''
+  vinculoErro.value = ''
+  try {
+    await desvincularDiscord()
+    if (cfg.value) cfg.value.discordVinculo = null
+  } catch (e) {
+    vinculoErro.value = String(e)
+  }
+}
 
 /** Mostra o guia de novo: desmarca e recarrega o app no Início. */
 async function reverGuia() {
@@ -248,6 +292,24 @@ watch(
         <section v-if="secao === 'social'" class="cartao secao">
           <h2 class="titulo">{{ t('Discord e amigos') }}</h2>
           <div class="campo">
+            <div class="vinculo">
+              <img v-if="cfg.discordVinculo?.avatarUrl" :src="cfg.discordVinculo.avatarUrl" alt="" width="40" height="40" class="avatar" referrerpolicy="no-referrer">
+              <div class="rotulo-campo">
+                <span>{{ cfg.discordVinculo ? cfg.discordVinculo.nomeExibicao : t('Conta do Discord') }}</span>
+                <small class="apagado">
+                  <template v-if="vinculando">{{ t('Aguardando a autorização no navegador…') }}</template>
+                  <template v-else-if="cfg.discordVinculo">@{{ cfg.discordVinculo.usuario }}</template>
+                  <template v-else>{{ t('Vincule para entrar no servidor do Ligeirinho com um clique.') }}</template>
+                </small>
+              </div>
+            </div>
+            <button v-if="vinculando" type="button" class="botao-2" @click="cancelarVinculo">{{ t('Cancelar') }}</button>
+            <button v-else-if="cfg.discordVinculo" type="button" class="botao-2" @click="desvincular">{{ t('Desvincular') }}</button>
+            <button v-else type="button" class="botao" @click="vincular">{{ t('Vincular Discord') }}</button>
+          </div>
+          <p v-if="vinculoOk" class="ok" role="status">{{ vinculoOk }}</p>
+          <p v-if="vinculoErro" class="erro" role="alert">{{ vinculoErro }}</p>
+          <div class="campo">
             <div class="rotulo-campo">
               <span>{{ t('Servidor do Ligeirinho') }}</span>
               <small class="apagado">{{ t('Novidades, atualizações, suporte e gente para jogar.') }} <code>discord.gg/S6rpXw4njK</code></small>
@@ -337,6 +399,9 @@ h2 { margin: 0; font-size: 20px; font-weight: 800; }
   padding: 9px 12px; font-family: ui-monospace, monospace; font-size: 14px;
 }
 .auto { align-self: flex-start; }
+.vinculo { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.avatar { border-radius: 50%; object-fit: cover; flex: none; }
+.ok { color: #86efac; margin: 0; }
 .erro { color: #fca5a5; margin: 0 0 12px; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; margin: 0; }
 dt { color: var(--apagado); }

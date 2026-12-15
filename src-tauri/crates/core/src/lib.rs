@@ -16,6 +16,7 @@ pub mod crash;
 pub mod dispositivo;
 pub mod conteudo;
 pub mod cosmeticos;
+pub mod discord;
 pub mod download;
 pub mod error;
 pub mod gpu;

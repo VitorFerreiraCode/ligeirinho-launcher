@@ -29,6 +29,17 @@ impl RegistroEscolhaPrivacidade {
     }
 }
 
+/// Conta do Discord vinculada ao launcher (fluxo em `discord.rs`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VinculoDiscord {
+    pub id: String,
+    pub usuario: String,
+    pub nome_exibicao: String,
+    pub avatar_url: Option<String>,
+    pub vinculado_em: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
@@ -60,6 +71,10 @@ pub struct Config {
     pub online: bool,
     /// Última vez que a pessoa alterou uma escolha de privacidade.
     pub escolha_privacidade: Option<RegistroEscolhaPrivacidade>,
+    /// Conta do Discord vinculada (None = sem vínculo).
+    pub discord_vinculo: Option<VinculoDiscord>,
+    /// Já perguntamos se a pessoa quer vincular o Discord (o convite único para quem já usava o app).
+    pub discord_perguntado: bool,
 }
 
 impl Default for Config {
@@ -81,6 +96,8 @@ impl Default for Config {
             relatorio_crash: false,
             online: false,
             escolha_privacidade: None,
+            discord_vinculo: None,
+            discord_perguntado: false,
         }
     }
 }
