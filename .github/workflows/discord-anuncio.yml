@@ -1,0 +1,47 @@
+# Anuncia a release publicada no Discord (script sem dependências em scripts/discord/anunciar.mjs).
+# Dispara quando a release é publicada (não pré-release) ou manualmente, com a versão e o dry_run.
+name: Anúncio no Discord
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      versao:
+        description: 'Versão sem o v (ex.: 1.0.0-beta.3)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Só imprime os payloads, sem enviar ao Discord'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  anunciar:
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
+    runs-on: ubuntu-latest
+    env:
+      VERSAO: ${{ github.event_name == 'workflow_dispatch' && inputs.versao || github.event.release.tag_name }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || 'false' }}
+      DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+      DISCORD_CANAL_ATUALIZACOES: ${{ vars.DISCORD_CANAL_ATUALIZACOES }}
+      DISCORD_CANAL_LAUNCHER: ${{ vars.DISCORD_CANAL_LAUNCHER }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Anunciar a versão
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            node scripts/discord/anunciar.mjs --versao "$VERSAO" --dry-run
+          else
+            node scripts/discord/anunciar.mjs --versao "$VERSAO"
+          fi
