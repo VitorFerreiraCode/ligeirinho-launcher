@@ -1,7 +1,7 @@
 {
   "name": "ligeirinho-launcher",
   "private": true,
-  "version": "1.0.3-tester.3",
+  "version": "1.0.3-tester.4",
   "type": "module",
   "license": "GPL-3.0-only",
   "scripts": {

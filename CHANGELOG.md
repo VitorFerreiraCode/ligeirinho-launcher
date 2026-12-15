@@ -13,6 +13,7 @@
 
 ### Corrigido
 - Ao vincular o Discord ou entrar com a conta Microsoft, o link de autorização aparece na tela com os botões Abrir no navegador e Copiar link, e o launcher avisa quando não consegue abrir o navegador.
+- O vínculo com o Discord continua salvo depois de refeito, e o painel de administração deixa de pedir para vincular de novo.
 
 ## 1.0.2
 
