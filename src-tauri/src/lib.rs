@@ -1227,6 +1227,8 @@ async fn discord_desvincular() -> Result<(), String> {
     let mut c = config::ler(&pastas, system::memoria_total_mb());
     let Some(v) = c.discord_vinculo.take() else { return Ok(()) };
     config::gravar(&pastas, &c).map_err(|e| e.to_string())?;
+    // Sem vínculo, sem painel de admin.
+    ligeirinho_core::admin::sair(&net::cliente(), client_mod::API, &pastas).await;
     // Sem o cofre ou com o token ilegível, não há o que mandar: a API recusa e o vínculo some só daqui.
     let token = match v.token_vinculo.as_deref() {
         Some(cifrado) => {
@@ -1550,6 +1552,107 @@ async fn tester_instalar_mod(instancia: String, manifesto: String) -> Result<Ins
         return Err("O endereço da versão de teste não é seguro.".into());
     }
     instalar_ligeirinho_de(&instancia, &manifesto).await
+}
+
+// --- Painel de admin --------------------------------------------------------
+
+use ligeirinho_core::admin;
+
+/// Roda um pedido do painel com a conexão e as pastas do launcher.
+macro_rules! no_painel {
+    ($metodo:ident($($arg:expr),*)) => {
+        admin::Painel { http: &net::cliente(), api: client_mod::API, pastas: &pastas()? }.$metodo($($arg),*).await.texto()
+    };
+}
+
+/// Sessão guardada (sem rede). `None` = fora do painel.
+#[tauri::command]
+fn admin_estado() -> Result<Option<admin::Acesso>, String> {
+    Ok(admin::acesso(&pastas()?))
+}
+
+/// Entra com o vínculo do Discord salvo na config.
+#[tauri::command]
+async fn admin_entrar() -> Result<admin::Acesso, String> {
+    let p = pastas()?;
+    let vinculo = config::ler(&p, system::memoria_total_mb()).discord_vinculo;
+    admin::entrar(&net::cliente(), client_mod::API, &p, vinculo.as_ref()).await.texto()
+}
+
+#[tauri::command]
+async fn admin_sair() -> Result<(), String> {
+    admin::sair(&net::cliente(), client_mod::API, &pastas()?).await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn admin_eu() -> Result<(), String> {
+    no_painel!(eu())
+}
+
+#[tauri::command]
+async fn admin_membros(busca: String, so_testers: bool) -> Result<Vec<admin::Membro>, String> {
+    no_painel!(membros(&busca, so_testers))
+}
+
+#[tauri::command]
+async fn admin_convidar(discord_id: String, nota: String) -> Result<(), String> {
+    no_painel!(convidar(&discord_id, &nota))
+}
+
+#[tauri::command]
+async fn admin_keys() -> Result<Vec<admin::Key>, String> {
+    no_painel!(keys())
+}
+
+#[tauri::command]
+async fn admin_gerar_key(nota: String) -> Result<String, String> {
+    no_painel!(gerar_key(&nota))
+}
+
+#[tauri::command]
+async fn admin_revogar_key(id: String) -> Result<(), String> {
+    no_painel!(revogar_key(&id))
+}
+
+#[tauri::command]
+async fn admin_online() -> Result<admin::Online, String> {
+    no_painel!(online())
+}
+
+#[tauri::command]
+async fn admin_testes() -> Result<Vec<admin::Teste>, String> {
+    no_painel!(testes())
+}
+
+#[tauri::command]
+async fn admin_teste(id: String) -> Result<admin::Teste, String> {
+    no_painel!(teste(&id))
+}
+
+#[tauri::command]
+async fn admin_encerrar_teste(id: String) -> Result<(), String> {
+    no_painel!(encerrar_teste(&id))
+}
+
+#[tauri::command]
+async fn admin_publicar_teste(id: String, versao: String) -> Result<admin::Publicacao, String> {
+    no_painel!(publicar_teste(&id, &versao))
+}
+
+#[tauri::command]
+async fn admin_fila(status: String) -> Result<Vec<admin::ItemFila>, String> {
+    no_painel!(fila(&status))
+}
+
+#[tauri::command]
+async fn admin_reenviar(id: String) -> Result<(), String> {
+    no_painel!(reenviar(&id))
+}
+
+#[tauri::command]
+async fn admin_aviso(mensagem: String) -> Result<(), String> {
+    no_painel!(aviso(&mensagem))
 }
 
 // --- Servidores (E12) -------------------------------------------------------
@@ -1971,7 +2074,24 @@ pub fn run() {
             tester_sair,
             tester_testes,
             tester_veredito,
-            tester_instalar_mod
+            tester_instalar_mod,
+            admin_estado,
+            admin_entrar,
+            admin_sair,
+            admin_eu,
+            admin_membros,
+            admin_convidar,
+            admin_keys,
+            admin_gerar_key,
+            admin_revogar_key,
+            admin_online,
+            admin_testes,
+            admin_teste,
+            admin_encerrar_teste,
+            admin_publicar_teste,
+            admin_fila,
+            admin_reenviar,
+            admin_aviso
         ])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Ligeirinho Launcher")

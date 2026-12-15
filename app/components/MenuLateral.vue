@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { carregarAdmin, useAdmin } from '~/composables/useAdmin'
 import { abrirDiscord } from '~/composables/useDiscord'
 import { carregarTester, useTester } from '~/composables/useTester'
 
@@ -18,7 +19,11 @@ const rodape = [
 ] as const
 const paleta = usePaleta()
 const tester = useTester()
-onMounted(() => void carregarTester().catch(() => {}))
+const admin = useAdmin()
+onMounted(() => {
+  void carregarTester().catch(() => {})
+  void carregarAdmin().catch(() => {})
+})
 </script>
 
 <template>
@@ -35,6 +40,9 @@ onMounted(() => void carregarTester().catch(() => {}))
     </NuxtLink>
     <NuxtLink v-if="tester" to="/testes" class="item" exact-active-class="ativo">
       <Icone nome="testes" />{{ t('Testes') }}
+    </NuxtLink>
+    <NuxtLink v-if="admin" to="/admin" class="item" exact-active-class="ativo">
+      <Icone nome="admin" />{{ t('Admin') }}
     </NuxtLink>
     <div class="espaco" />
     <button type="button" class="item discord" @click="abrirDiscord().catch(() => {})">

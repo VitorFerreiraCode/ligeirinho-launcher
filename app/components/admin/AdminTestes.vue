@@ -1,0 +1,197 @@
+<script setup lang="ts">
+// Testes: lista com a contagem de vereditos; no detalhe, as mensagens, encerrar e publicar.
+import { invoke } from '@tauri-apps/api/core'
+import { chamarAdmin, quandoAdmin, useCargaAdmin, type TesteAdmin } from '~/composables/useAdmin'
+
+const lista = useCargaAdmin(() => chamarAdmin<TesteAdmin[]>('admin_testes'))
+onMounted(() => void lista.carregar())
+
+const escolhido = ref('')
+const detalhe = useCargaAdmin(() => chamarAdmin<TesteAdmin>('admin_teste', { id: escolhido.value }))
+const teste = computed(() => detalhe.dados.value)
+
+const STATUS: Record<string, string> = {
+  aberto: _t('Aberto'), aprovado: _t('Aprovado'), publicado: _t('Publicado'), reprovado: _t('Reprovado'), encerrado: _t('Encerrado'),
+}
+const rotuloStatus = (s: string) => (STATUS[s] ? t(STATUS[s]) : s)
+const classeStatus = (s: string) => (s === 'aprovado' || s === 'publicado' ? 'bom' : s === 'reprovado' ? 'ruim' : s === 'aberto' ? 'espera' : '')
+const produto = (p: string) => (p === 'mod' ? t('Mod') : p === 'launcher' ? t('Launcher') : p)
+const podePublicar = computed(() => !!teste.value && ['aberto', 'aprovado'].includes(teste.value.status))
+
+const acompanhar = ref('')
+const aviso = ref('')
+const erroLink = ref('')
+
+function abrir(id: string) {
+  detalhe.limpar()
+  acompanhar.value = ''
+  aviso.value = ''
+  erroLink.value = ''
+  escolhido.value = id
+  void detalhe.carregar()
+}
+function voltar() {
+  escolhido.value = ''
+  detalhe.limpar()
+  void lista.carregar()
+}
+
+// --- Encerrar e publicar --------------------------------------------------------
+const dialogo = ref<'' | 'encerrar' | 'publicar'>('')
+const versao = ref('')
+const ocupado = ref(false)
+const erroAcao = ref('')
+const versaoConfere = computed(() => !!teste.value && versao.value.trim() === teste.value.versao)
+
+function pedir(qual: 'encerrar' | 'publicar') {
+  versao.value = ''
+  erroAcao.value = ''
+  aviso.value = ''
+  dialogo.value = qual
+}
+
+async function agir(acao: (alvo: TesteAdmin) => Promise<void>) {
+  const alvo = teste.value
+  if (!alvo || ocupado.value) return
+  ocupado.value = true
+  erroAcao.value = ''
+  try {
+    await acao(alvo)
+    dialogo.value = ''
+    void detalhe.carregar()
+  } catch (e) {
+    erroAcao.value = String(e)
+  } finally {
+    ocupado.value = false
+  }
+}
+
+const encerrar = () => agir(async (alvo) => {
+  await chamarAdmin('admin_encerrar_teste', { id: alvo.id })
+  aviso.value = t('Teste encerrado.')
+})
+
+const publicar = () => agir(async (alvo) => {
+  if (!versaoConfere.value) return
+  const r = await chamarAdmin<{ acompanharUrl: string | null }>('admin_publicar_teste', { id: alvo.id, versao: versao.value })
+  acompanhar.value = r.acompanharUrl ?? ''
+  aviso.value = t('Publicação da {versao} iniciada.', { versao: alvo.versao })
+})
+
+async function abrirLink() {
+  erroLink.value = ''
+  await invoke('conteudo_abrir_link', { url: acompanhar.value }).catch((e) => (erroLink.value = String(e)))
+}
+</script>
+
+<template>
+  <section v-if="!escolhido" class="cartao bloco">
+    <header class="topo">
+      <h2>{{ t('Versões em teste') }}</h2>
+      <button type="button" class="botao-2" :disabled="lista.carregando.value" @click="lista.carregar">{{ lista.carregando.value ? t('Atualizando…') : t('Atualizar') }}</button>
+    </header>
+    <AdminEstado
+      :carregando="lista.carregando.value" :erro="lista.erro.value" :tem="!!lista.dados.value?.length"
+      :vazio="t('Nenhum teste criado ainda.')" @tentar="lista.carregar"
+    >
+      <ul class="testes">
+        <li v-for="x in lista.dados.value" :key="x.id">
+          <button type="button" class="teste" @click="abrir(x.id)">
+            <span class="nome"><strong>{{ x.titulo || x.versao }}</strong><small class="apagado">{{ produto(x.produto) }} {{ x.versao }} · {{ quandoAdmin(x.criadoEm) }}</small></span>
+            <span class="conta bom-texto">{{ t('{n} aprovadas', { n: x.aprovadas }) }}</span>
+            <span class="conta" :class="{ 'ruim-texto': x.bugadas }">{{ t('{n} bugadas', { n: x.bugadas }) }}</span>
+            <span class="etiqueta" :class="classeStatus(x.status)">{{ rotuloStatus(x.status) }}</span>
+          </button>
+        </li>
+      </ul>
+    </AdminEstado>
+  </section>
+
+  <section v-else class="cartao bloco">
+    <button type="button" class="botao-2 voltar" @click="voltar">{{ t('Voltar para a lista') }}</button>
+    <AdminEstado
+      :carregando="detalhe.carregando.value" :erro="detalhe.erro.value" :tem="!!teste"
+      :vazio="t('Teste não encontrado.')" @tentar="detalhe.carregar"
+    >
+      <template v-if="teste">
+        <header class="topo">
+          <div>
+            <h2>{{ teste.titulo || teste.versao }}</h2>
+            <small class="apagado">{{ produto(teste.produto) }} <code>{{ teste.versao }}</code> · {{ quandoAdmin(teste.criadoEm) }}</small>
+          </div>
+          <span class="etiqueta" :class="classeStatus(teste.status)">{{ rotuloStatus(teste.status) }}</span>
+        </header>
+
+        <div v-if="aviso" class="resultado" role="status">
+          <p class="ok">{{ aviso }}</p>
+          <template v-if="acompanhar">
+            <code>{{ acompanhar }}</code>
+            <button type="button" class="botao-2" @click="abrirLink">{{ t('Acompanhar publicação') }}</button>
+          </template>
+        </div>
+        <p v-if="erroLink" class="erro" role="alert">{{ erroLink }}</p>
+
+        <h3>{{ t('Vereditos') }} <span class="apagado">{{ t('{a} aprovadas, {b} bugadas', { a: teste.aprovadas, b: teste.bugadas }) }}</span></h3>
+        <p v-if="!teste.vereditos.length" class="apagado">{{ t('Nenhum tester respondeu ainda.') }}</p>
+        <ul v-else class="vereditos">
+          <li v-for="(v, i) in teste.vereditos" :key="`${v.tester}-${i}`">
+            <div class="cabeca-veredito">
+              <strong>{{ v.tester }}</strong>
+              <span class="etiqueta" :class="v.status === 'aprovada' ? 'bom' : 'ruim'">{{ v.status === 'aprovada' ? t('Aprovada') : t('Bugada') }}</span>
+              <small class="apagado">{{ quandoAdmin(v.em) }}</small>
+            </div>
+            <p v-if="v.mensagem" class="mensagem">{{ v.mensagem }}</p>
+          </li>
+        </ul>
+
+        <footer v-if="podePublicar" class="acoes">
+          <button type="button" class="botao-2 perigo" @click="pedir('encerrar')">{{ t('Encerrar teste') }}</button>
+          <button type="button" class="botao" @click="pedir('publicar')">{{ t('Aprovar e publicar') }}</button>
+        </footer>
+      </template>
+    </AdminEstado>
+  </section>
+
+  <Modal :aberto="dialogo === 'encerrar'" :titulo="t('Encerrar teste?')" @fechar="dialogo = ''">
+    <p>{{ t('Os testers deixam de ver a versão {versao}. Nada é publicado.', { versao: teste?.versao ?? '' }) }}</p>
+    <p v-if="erroAcao" class="erro" role="alert">{{ erroAcao }}</p>
+    <template #botoes>
+      <button type="button" class="botao-2" @click="dialogo = ''">{{ t('Cancelar') }}</button>
+      <button type="button" class="botao-2 perigo" :disabled="ocupado" @click="encerrar">{{ ocupado ? t('Encerrando…') : t('Encerrar teste') }}</button>
+    </template>
+  </Modal>
+
+  <Modal :aberto="dialogo === 'publicar'" :titulo="t('Aprovar e publicar')" @fechar="dialogo = ''">
+    <form id="form-publicar" class="form" @submit.prevent="publicar">
+      <p>{{ t('A versão vai para todos os jogadores. Para confirmar, digite {versao}.', { versao: teste?.versao ?? '' }) }}</p>
+      <p v-if="teste?.bugadas" class="atencao">{{ t('Atenção: {n} testers marcaram esta versão como bugada.', { n: teste.bugadas }) }}</p>
+      <label class="campo-form"><span>{{ t('Versão') }}</span><input v-model="versao" class="texto" autocomplete="off" spellcheck="false"></label>
+      <p v-if="erroAcao" class="erro" role="alert">{{ erroAcao }}</p>
+    </form>
+    <template #botoes>
+      <button type="button" class="botao-2" @click="dialogo = ''">{{ t('Cancelar') }}</button>
+      <button type="submit" form="form-publicar" class="botao" :disabled="ocupado || !versaoConfere">{{ ocupado ? t('Publicando…') : t('Publicar') }}</button>
+    </template>
+  </Modal>
+</template>
+
+<style scoped>
+.testes, .vereditos { list-style: none; margin: 0; padding: 0; }
+.testes li + li, .vereditos li + li { border-top: 1px solid var(--borda); }
+.teste { width: 100%; display: flex; align-items: center; gap: 20px; padding: 14px 8px; background: none; border: 0; color: var(--texto); text-align: left; }
+.teste:hover { background: var(--superficie-2); }
+.nome { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.conta { font-size: 14px; color: var(--apagado); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.conta.bom-texto { color: #86efac; }
+.conta.ruim-texto { color: #fca5a5; }
+.voltar { align-self: flex-start; }
+h3 { margin: 0; font-size: 16px; }
+h3 span { font-weight: 400; font-size: 14px; margin-left: 8px; }
+.vereditos li { padding: 14px 0; }
+.cabeca-veredito { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mensagem { margin-top: 6px; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
+.resultado { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px 16px; background: var(--superficie-2); border-left: 3px solid #4ade80; }
+code { color: var(--lilas-claro); font-size: 13px; overflow-wrap: anywhere; }
+.acoes { display: flex; justify-content: flex-end; gap: 12px; flex-wrap: wrap; padding-top: 16px; border-top: 1px solid var(--borda); }
+.atencao { color: #fcd34d; }
+</style>

@@ -3,6 +3,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { infoApp, noTauri, type InfoApp } from '~/composables/useNucleo'
 import { textoClient, useClient, verificarClient } from '~/composables/useClient'
+import { useAdmin } from '~/composables/useAdmin'
 import { abrirDiscord, cancelarVinculoDiscord, desvincularDiscord, textoVinculo, vincularDiscord } from '~/composables/useDiscord'
 import type { Config, ConfigTela } from '~/composables/useConfig'
 import type { Idioma } from '~/composables/useIdioma'
@@ -16,6 +17,7 @@ const CATEGORIAS = [
   { id: 'social', rotulo: _t('Discord e amigos'), icone: 'amigos' },
   { id: 'downloads', rotulo: _t('Downloads e client'), icone: 'conteudo' },
   { id: 'privacidade', rotulo: _t('Privacidade'), icone: 'contas' },
+  { id: 'admin', rotulo: _t('Administração'), icone: 'admin' },
   { id: 'sobre', rotulo: _t('Sobre'), icone: 'mundos' },
 ] as const
 type Categoria = (typeof CATEGORIAS)[number]['id']
@@ -149,6 +151,7 @@ async function desvincular() {
   vinculoErro.value = ''
   try {
     await desvincularDiscord()
+    useAdmin().value = null // o núcleo encerra a sessão de admin junto com o vínculo
     if (cfg.value) cfg.value.discordVinculo = null
   } catch (e) {
     vinculoErro.value = String(e)
@@ -362,6 +365,7 @@ watch(
 
       <PainelPremium v-if="secao === 'premium'" />
       <PainelTester v-if="secao === 'tester'" />
+      <PainelAdmin v-if="secao === 'admin'" />
       <section v-if="secao === 'sobre'" class="cartao secao">
         <h2 class="titulo">{{ t('Sobre') }}</h2>
         <dl v-if="info">
