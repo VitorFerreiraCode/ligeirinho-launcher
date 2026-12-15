@@ -25,6 +25,7 @@ const router = useRouter()
 const TELAS = [
   ['/', _t('Início')],
   ['/instancias', _t('Instâncias')],
+  ['/modpacks', _t('Modpacks')],
   ['/conteudo', _t('Mods e conteúdo')],
   ['/mundos', _t('Mundos e backups')],
   ['/servidores', _t('Servidores')],

@@ -4,6 +4,7 @@ import { abrirDiscord } from '~/composables/useDiscord'
 const principais = [
   { para: '/', rotulo: _t('Início'), icone: 'inicio' },
   { para: '/instancias', rotulo: _t('Instâncias'), icone: 'instancias' },
+  { para: '/modpacks', rotulo: _t('Modpacks'), icone: 'modpacks' },
   { para: '/conteudo', rotulo: _t('Mods e conteúdo'), icone: 'conteudo' },
   { para: '/mundos', rotulo: _t('Mundos'), icone: 'mundos' },
   { para: '/servidores', rotulo: _t('Servidores'), icone: 'servidores' },

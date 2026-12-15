@@ -302,6 +302,14 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
     </article>
   </div>
 
+  <section v-if="!lista.some((i) => !i.fixa)" class="cartao importar">
+    <h2 class="titulo">{{ t('Nenhuma instância sua ainda') }}</h2>
+    <p class="apagado">{{ t('Crie uma instância ou instale um modpack pronto do Modrinth.') }}</p>
+    <div class="botoes-importar">
+      <NuxtLink to="/modpacks" class="botao">{{ t('Buscar modpacks') }}</NuxtLink>
+    </div>
+  </section>
+
   <button type="button" class="criar" :disabled="!noApp" @click="abrirCriar()">
     <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14" /></svg>
     {{ t('Criar instância') }}
@@ -311,7 +319,7 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
     <h2 class="titulo">{{ t('Modpacks') }}</h2>
     <p class="apagado" v-html="t('Arraste um arquivo <strong>.mrpack</strong> para esta janela para criar uma instância com ele, ou instale um modpack do Modrinth. Para montar o seu, crie uma instância, adicione os mods e use <strong>Exportar .mrpack</strong> no menu dela.')" />
     <div class="botoes-importar">
-      <NuxtLink to="/conteudo?aba=modpack" class="botao-2">{{ t('Buscar modpacks no Modrinth') }}</NuxtLink>
+      <NuxtLink to="/modpacks" class="botao-2">{{ t('Buscar modpacks no Modrinth') }}</NuxtLink>
       <button v-if="noApp" type="button" class="botao-2" :disabled="procurando" @click="procurarOutros">
         {{ procurando ? t('Procurando…') : t('Importar de outro launcher') }}
       </button>
