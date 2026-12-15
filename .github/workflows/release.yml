@@ -40,6 +40,7 @@ jobs:
 
       - name: Ajustar versão estável no build manual
         if: github.event_name == 'workflow_dispatch' && !contains(github.ref_name, '-tester.')
+        shell: bash
         run: |
           versao="${GITHUB_REF_NAME#v}"
           jq --arg versao "$versao" '.version = $versao' src-tauri/tauri.conf.json > src-tauri/tauri.conf.json.tmp

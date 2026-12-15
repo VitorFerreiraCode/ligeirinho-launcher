@@ -24,6 +24,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSAO_TESTER: ${{ inputs.versao_tester }}
+        shell: bash
         run: |
           if [[ ! "$VERSAO_TESTER" =~ ^([0-9A-Za-z][0-9A-Za-z.+-]*)-tester\.([0-9]+)$ ]]; then
             echo "Informe uma versão no formato 1.0.3-tester.2"
