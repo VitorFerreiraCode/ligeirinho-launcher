@@ -1,21 +1,19 @@
 <script setup lang="ts">
-// Configurações › Premium: mostra a key em uso, ativa uma nova (com e-mail) e explica os níveis.
+// Configurações › Premium: mostra o Premium da conta, os computadores e os níveis. Keys são ativadas em Ativar key.
+import { textoPremium, useConta } from '~/composables/useConta'
 import { haQuanto } from '~/composables/useInstancias'
-import { ativarPremium, carregarPremium, mascaraKey, nivelDe, NIVEIS, usePremium } from '~/composables/usePremium'
+import { carregarPremium, nivelDe, NIVEIS, usePremium } from '~/composables/usePremium'
 import { desconectarComputador, listarComputadores, type Computador } from '~/composables/useSessaoApi'
 
 const premium = usePremium()
+const conta = useConta()
 const carregando = ref(true)
 const erroCarga = ref('')
-const key = ref('')
-const email = ref('')
-const enviando = ref(false)
 const erro = ref('')
-const ativada = ref(false)
 
 const atual = computed(() => NIVEIS.find((n) => n.tipo === premium.value?.tipo) ?? null)
-const melhorPossivel = computed(() => nivelDe(premium.value?.tipo ?? null) < NIVEIS.length - 1)
-const keyCompleta = computed(() => key.value.length === 24)
+/** Premium que veio da conta (pioneiro ou key nova), sem key antiga em uso. */
+const daConta = computed(() => (!atual.value && conta.value?.premium.ativo ? conta.value.premium : null))
 const computadores = ref<Computador[]>([])
 const limite = ref(2)
 const desconectando = ref('')
@@ -32,6 +30,7 @@ async function carregarComputadores() {
 
 async function desconectar(id: string) {
   desconectando.value = id
+  erro.value = ''
   try {
     await desconectarComputador(id)
     await carregarComputadores()
@@ -45,7 +44,6 @@ async function desconectar(id: string) {
 onMounted(async () => {
   try {
     await carregarPremium()
-    email.value = premium.value?.email ?? ''
     void carregarComputadores()
   } catch (e) {
     erroCarga.value = String(e)
@@ -53,21 +51,6 @@ onMounted(async () => {
     carregando.value = false
   }
 })
-
-async function ativar() {
-  enviando.value = true
-  erro.value = ''
-  ativada.value = false
-  try {
-    await ativarPremium(key.value, email.value)
-    key.value = ''
-    ativada.value = true
-  } catch (e) {
-    erro.value = String(e)
-  } finally {
-    enviando.value = false
-  }
-}
 </script>
 
 <template>
@@ -87,29 +70,14 @@ async function ativar() {
           </span>
         </div>
       </div>
-      <p v-else class="apagado">{{ t('Você ainda não tem Premium. O Premium sempre vem de uma key: cole a sua abaixo.') }}</p>
+      <div v-else-if="daConta" class="atual">
+        <span class="selo">{{ t('Premium') }}</span>
+        <div class="dados"><strong>{{ textoPremium(daConta) }}</strong></div>
+      </div>
+      <p v-else class="apagado">{{ t('Você ainda não tem Premium. Se tiver uma key, use Ativar key.') }}</p>
       <p class="apagado pequeno">{{ t('A key fica presa à sua conta do Minecraft (o personagem com que você entrou), não a este computador.') }}</p>
-
-      <form v-if="melhorPossivel" class="form" @submit.prevent="ativar">
-        <h3>{{ atual ? t('Trocar por uma key melhor') : t('Ativar uma key') }}</h3>
-        <label class="campo-form">
-          <span>{{ t('Key') }}</span>
-          <input
-            class="texto mono" :value="key" placeholder="LIGE-XXXX-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false"
-            @input="key = mascaraKey(($event.target as HTMLInputElement).value)"
-          >
-        </label>
-        <label class="campo-form">
-          <span>{{ t('E-mail (opcional)') }}</span>
-          <input v-model="email" class="texto" type="email" placeholder="voce@exemplo.com" autocomplete="email">
-          <small class="apagado">{{ t('Só para a gente falar com você se precisar de ajuda com a key.') }}</small>
-        </label>
-        <p v-if="erro" class="erro" role="alert">{{ erro }}</p>
-        <p v-if="ativada" class="ok" role="status">{{ t('Key ativada. Bom jogo!') }}</p>
-        <button type="submit" class="botao" :disabled="enviando || !keyCompleta">
-          {{ enviando ? t('Ativando…') : t('Ativar') }}
-        </button>
-      </form>
+      <NuxtLink :to="{ path: '/configuracoes', query: { secao: 'key' } }" class="botao-2 auto">{{ t('Ativar key') }}</NuxtLink>
+      <p v-if="erro" class="erro" role="alert">{{ erro }}</p>
 
       <div>
         <h3>{{ t('Computadores ({n} de {max})', { n: computadores.length, max: limite }) }}</h3>
@@ -146,13 +114,8 @@ p { margin: 0; }
 .atual { display: flex; align-items: center; gap: 16px; padding: 16px; background: var(--superficie-2); border-left: 3px solid var(--roxo); }
 .selo { padding: 6px 12px; background: var(--roxo); color: #fff; font-weight: 800; font-style: italic; white-space: nowrap; }
 .dados { display: flex; flex-direction: column; gap: 2px; }
-.form { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
-.campo-form { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 420px; }
-.texto { width: 100%; padding: 10px 12px; background: var(--superficie-2); border: 1px solid var(--borda-forte); color: var(--texto); font: inherit; }
-.texto:focus { outline: 2px solid var(--roxo); outline-offset: -1px; }
-.mono { font-family: ui-monospace, monospace; letter-spacing: 1px; }
+.auto { align-self: flex-start; }
 .erro { color: #fca5a5; }
-.ok { color: #4ade80; }
 .computadores { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .computadores li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--superficie-2); }
 .espaco { flex: 1; }

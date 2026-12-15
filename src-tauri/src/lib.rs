@@ -1568,13 +1568,50 @@ async fn tester_eu() -> Result<Option<tester::Acesso>, String> {
     }
 }
 
-/// Resgata a key com a conta do Minecraft ativa (e o Discord vinculado, se houver).
-#[tauri::command]
-async fn tester_resgatar(key: String, contas: State<'_, Arc<Contas>>) -> Result<tester::Acesso, String> {
+use ligeirinho_core::conta;
+
+/// Uma entrada na API por vez: trocar de conta no meio não deixa o token da anterior por último.
+static ENTRANDO: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn entrar_na_api(contas: &Contas) -> Result<Option<conta::Conta>, String> {
+    let _vez = ENTRANDO.lock().await;
     let p = pastas()?;
-    let conta = contas.listar().await.texto()?.into_iter().find(|c| c.ativa).ok_or("Entre com uma conta do Minecraft antes de ativar o acesso de tester.")?;
+    let Some(ativa) = contas.listar().await.texto()?.into_iter().find(|c| c.ativa) else {
+        conta::sair(&p.raiz);
+        return Ok(None);
+    };
+    conta::manter_so(&p.raiz, &ativa.id);
+    let Some(sessao) = contas.sessao_para_jogar().await.texto()? else { return Ok(None) };
+    conta::entrar(&net::cliente(), client_mod::API, &p.raiz, &sessao).await.map(Some).texto()
+}
+
+/// Última conta da API conhecida (sem rede). `None` = ninguém entrou.
+#[tauri::command]
+fn conta_estado() -> Result<Option<conta::Conta>, String> {
+    Ok(conta::atual(&pastas()?.raiz))
+}
+
+/// Entra na API com a conta do Minecraft ativa.
+#[tauri::command]
+async fn conta_entrar(contas: State<'_, Arc<Contas>>) -> Result<Option<conta::Conta>, String> {
+    entrar_na_api(&contas).await
+}
+
+/// Ativa uma key na conta ativa (com o Discord vinculado, se houver).
+#[tauri::command]
+async fn conta_ativar_key(key: String, contas: State<'_, Arc<Contas>>) -> Result<conta::Ativacao, String> {
+    let p = pastas()?;
+    let http = net::cliente();
     let discord = config::ler(&p, system::memoria_total_mb()).discord_vinculo.map(|v| v.id);
-    tester::resgatar(&net::cliente(), client_mod::API, &p, &key, &conta.nome, &conta.id, discord.as_deref()).await.texto()
+    if let Some(a) = conta::ativar(&http, client_mod::API, &p.raiz, &key, discord.as_deref()).await.texto()? {
+        return Ok(a);
+    }
+    // Sem token ou com ele vencido: entra de novo e repete uma vez.
+    entrar_na_api(&contas).await?.ok_or("Entre com uma conta do Minecraft antes de ativar a key.")?;
+    conta::ativar(&http, client_mod::API, &p.raiz, &key, discord.as_deref())
+        .await
+        .texto()?
+        .ok_or_else(|| "O servidor não confirmou a sua conta. Tente de novo daqui a pouco.".into())
 }
 
 #[tauri::command]
@@ -1588,9 +1625,28 @@ async fn tester_testes() -> Result<Vec<tester::Teste>, String> {
     tester::testes(&net::cliente(), client_mod::API, &pastas()?).await.texto()
 }
 
+/// Manda as respostas do checklist. O log e a versão do jogo saem da instância escolhida ou, sem
+/// uma, da última jogada.
 #[tauri::command]
-async fn tester_veredito(id: String, status: String, mensagem: String) -> Result<(), String> {
-    tester::veredito(&net::cliente(), client_mod::API, &pastas()?, &id, &status, &mensagem).await.texto()
+async fn tester_relatar(jogo: State<'_, Arc<Jogo>>, id: String, itens: Vec<tester::Resposta>, instancia: Option<String>) -> Result<(), String> {
+    let p = pastas()?;
+    let usada = match instancia {
+        Some(i) => instancias::achar(&p, &i),
+        None => instancias::listar(&p).into_iter().filter(|i| i.ultimo_jogo.is_some()).max_by(|a, b| a.ultimo_jogo.cmp(&b.ultimo_jogo)),
+    };
+    let log_launcher = jogo.log.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n");
+    let envio = tester::Envio {
+        teste: &id,
+        log_launcher,
+        sistema: tester::Sistema {
+            so: system::descricao(),
+            versao_launcher: env!("CARGO_PKG_VERSION").into(),
+            versao_minecraft: usada.as_ref().map(|i| i.versao.clone()),
+            loader: usada.as_ref().map(|i| i.loader.clone()),
+        },
+        instancia: usada.map(|i| i.id),
+    };
+    tester::relatar(&net::cliente(), client_mod::API, &p, envio, itens).await.texto()
 }
 
 /// Instala a versão de teste do mod (manifesto do teste, mesmo formato com `variantes`).
@@ -1622,12 +1678,13 @@ fn admin_estado() -> Result<Option<admin::Acesso>, String> {
     Ok(admin::acesso(&pastas()?))
 }
 
-/// Entra com o vínculo do Discord salvo na config.
+/// Entra com a conta Minecraft logada ou, se ela não tiver acesso, com o vínculo do Discord.
 #[tauri::command]
 async fn admin_entrar() -> Result<admin::Acesso, String> {
     let p = pastas()?;
     let vinculo = config::ler(&p, system::memoria_total_mb()).discord_vinculo;
-    admin::entrar(&net::cliente(), client_mod::API, &p, vinculo.as_ref()).await.texto()
+    let conta = ligeirinho_core::conta::token(&p.raiz);
+    admin::entrar(&net::cliente(), client_mod::API, &p, conta.as_deref(), vinculo.as_ref()).await.texto()
 }
 
 #[tauri::command]
@@ -1637,7 +1694,7 @@ async fn admin_sair() -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn admin_eu() -> Result<(), String> {
+async fn admin_eu() -> Result<admin::Acesso, String> {
     no_painel!(eu())
 }
 
@@ -1652,13 +1709,33 @@ async fn admin_convidar(discord_id: String, nota: String) -> Result<(), String> 
 }
 
 #[tauri::command]
-async fn admin_keys() -> Result<Vec<admin::Key>, String> {
-    no_painel!(keys())
+async fn admin_keys(tipo: String) -> Result<Vec<admin::Key>, String> {
+    no_painel!(keys(&tipo))
 }
 
 #[tauri::command]
-async fn admin_gerar_key(nota: String) -> Result<String, String> {
-    no_painel!(gerar_key(&nota))
+async fn admin_criar_keys(pedido: admin::PedidoKeys) -> Result<Vec<admin::KeyNova>, String> {
+    no_painel!(criar_keys(&pedido))
+}
+
+#[tauri::command]
+async fn admin_contas(busca: String) -> Result<Vec<admin::ContaAdmin>, String> {
+    no_painel!(contas(&busca))
+}
+
+#[tauri::command]
+async fn admin_cargos() -> Result<Vec<admin::CargoDiscord>, String> {
+    no_painel!(cargos())
+}
+
+#[tauri::command]
+async fn admin_cargos_discord() -> Result<admin::CargosDiscord, String> {
+    no_painel!(cargos_discord())
+}
+
+#[tauri::command]
+async fn admin_salvar_cargos_discord(cargos: admin::CargosDiscord) -> Result<(), String> {
+    no_painel!(salvar_cargos_discord(&cargos))
 }
 
 #[tauri::command]
@@ -1679,6 +1756,16 @@ async fn admin_testes() -> Result<Vec<admin::Teste>, String> {
 #[tauri::command]
 async fn admin_teste(id: String) -> Result<admin::Teste, String> {
     no_painel!(teste(&id))
+}
+
+#[tauri::command]
+async fn admin_aprovar_item(teste: String, item: String) -> Result<(), String> {
+    no_painel!(aprovar_item(&teste, &item))
+}
+
+#[tauri::command]
+async fn admin_reprovar_item(teste: String, item: String, motivo: String) -> Result<(), String> {
+    no_painel!(reprovar_item(&teste, &item, &motivo))
 }
 
 #[tauri::command]
@@ -2127,10 +2214,12 @@ pub fn run() {
             sessao_amigo_procurar,
             tester_estado,
             tester_eu,
-            tester_resgatar,
+            conta_estado,
+            conta_entrar,
+            conta_ativar_key,
             tester_sair,
             tester_testes,
-            tester_veredito,
+            tester_relatar,
             tester_instalar_mod,
             admin_estado,
             admin_entrar,
@@ -2139,7 +2228,13 @@ pub fn run() {
             admin_membros,
             admin_convidar,
             admin_keys,
-            admin_gerar_key,
+            admin_criar_keys,
+            admin_contas,
+            admin_cargos,
+            admin_cargos_discord,
+            admin_salvar_cargos_discord,
+            admin_aprovar_item,
+            admin_reprovar_item,
             admin_revogar_key,
             admin_online,
             admin_testes,

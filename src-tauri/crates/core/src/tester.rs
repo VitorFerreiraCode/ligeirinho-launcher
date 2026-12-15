@@ -1,15 +1,20 @@
-//! Modo tester: key resgatada uma vez, token guardado cifrado pelo mesmo cofre das contas
-//! (`<dados>/tester.json`, nunca em texto puro), lista de testes abertos e vereditos.
+//! Modo tester: lista de testes abertos e relato por item, com print e log.
 //!
-//! Liga em [`resgatar`] (grava o arquivo) e desliga em [`sair`] (apaga o arquivo), também
-//! quando a API responde 401/403 (acesso removido). Com o arquivo presente, o updater usa o
-//! endpoint do canal tester ([`endpoint_atualizacao`]).
+//! Liga com o cargo `tester` da conta na API ([`crate::conta`]) ou com o token antigo, de quem
+//! resgatou a key antes das contas (`<dados>/tester.json`, cifrado pelo mesmo cofre). O token antigo
+//! sai em [`sair`] e quando a API responde 401/403. Com o modo ligado, o updater usa o endpoint do
+//! canal tester ([`endpoint_atualizacao`]).
 
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use base64::Engine;
+use reqwest::{Method, RequestBuilder};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
+use crate::conta::{self, data, nulo};
 use crate::contas::cofre;
 use crate::paths::Pastas;
 use crate::{Erro, Resultado};
@@ -19,6 +24,13 @@ pub const TAG_CANAL_TESTER: &str = "canal-tester";
 /// Endpoint estável (o mesmo do `tauri.conf.json`), para quando a config não traz um.
 pub const ENDPOINT_ESTAVEL: &str = "https://github.com/VitorFerreiraCode/ligeirinho-launcher/releases/latest/download/latest.json";
 const MENSAGEM_MAX: usize = 2000;
+const PRINT_MAX: usize = 8 * 1024 * 1024;
+const LOG_MAX: usize = 2 * 1024 * 1024;
+/// Lê no máximo isto do fim do log antes de limpar e comprimir.
+const LOG_LEITURA_MAX: u64 = 16 * 1024 * 1024;
+const TEMPO_MAX: Duration = Duration::from_secs(20);
+/// Prints e log podem demorar numa conexão lenta.
+const TEMPO_ENVIO: Duration = Duration::from_secs(180);
 
 /// O que fica no disco: o token só cifrado.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -39,7 +51,7 @@ pub struct Acesso {
     pub desde: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Downloads {
     #[serde(default)]
@@ -49,51 +61,92 @@ pub struct Downloads {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Relato {
+    pub status: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub mensagem: String,
+    #[serde(default, deserialize_with = "data")]
+    pub em: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Pr {
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct Veredito {
+pub struct Item {
+    #[serde(deserialize_with = "id_texto")]
+    pub id: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub titulo: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub descricao: String,
+    #[serde(default)]
+    pub pr: Option<Pr>,
+    #[serde(default, deserialize_with = "nulo")]
     pub status: String,
     #[serde(default)]
-    pub mensagem: String,
-    #[serde(default)]
-    pub em: Option<String>,
+    pub meu_relato: Option<Relato>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Teste {
+    #[serde(deserialize_with = "id_texto")]
     pub id: String,
     pub produto: String,
     pub versao: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nulo")]
     pub titulo: String,
-    #[serde(default)]
-    pub notas: String,
-    #[serde(default)]
-    pub instrucoes: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "data")]
     pub criado_em: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nulo")]
     pub status: String,
-    #[serde(default = "sem_downloads")]
+    #[serde(default, deserialize_with = "nulo")]
     pub downloads: Downloads,
-    #[serde(default)]
-    pub meu_veredito: Option<Veredito>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub itens: Vec<Item>,
 }
 
-fn sem_downloads() -> Downloads {
-    Downloads { release_url: None, manifesto_url: None }
-}
-
-#[derive(Deserialize)]
+/// Resposta de um item, como a tela manda. `print` é a imagem em data URL.
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RespostaResgate {
-    tester_token: String,
-    nome: String,
+pub struct Resposta {
+    pub item_id: String,
+    pub status: String,
+    #[serde(default)]
+    pub mensagem: String,
+    #[serde(default)]
+    pub print: Option<String>,
+}
+
+/// Onde o teste foi feito.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sistema {
+    pub so: String,
+    pub versao_launcher: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub versao_minecraft: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loader: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct ErroApi {
     erro: Option<String>,
+}
+
+/// Id que pode vir como número (ids do banco).
+fn id_texto<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    match Value::deserialize(d)? {
+        Value::String(s) => Ok(s),
+        Value::Number(n) => Ok(n.to_string()),
+        _ => Err(serde::de::Error::custom("esperava um id")),
+    }
 }
 
 fn caminho(pastas: &Pastas) -> PathBuf {
@@ -112,28 +165,35 @@ fn ler(pastas: &Pastas) -> Option<Guardado> {
     crate::arquivos::ler_json::<Guardado>(&caminho(pastas)).filter(|g| !g.token.is_empty())
 }
 
-/// Modo tester ligado (há um token guardado).
+/// Conta da API com o cargo de tester.
+fn conta_tester(pastas: &Pastas) -> Option<conta::Conta> {
+    conta::atual(&pastas.raiz).filter(|c| c.tem_cargo("tester"))
+}
+
+/// Modo tester ligado (pelo cargo da conta ou pelo token antigo).
 pub fn ativo(pastas: &Pastas) -> bool {
-    ler(pastas).is_some()
+    conta_tester(pastas).is_some() || ler(pastas).is_some()
 }
 
-/// Nome e data do acesso guardado, sem tocar na rede.
+/// Nome e data do acesso, sem tocar na rede.
 pub fn acesso(pastas: &Pastas) -> Option<Acesso> {
-    ler(pastas).map(|g| Acesso { nome: g.nome, desde: g.desde })
+    let antigo = ler(pastas).map(|g| Acesso { nome: g.nome, desde: g.desde });
+    antigo.or_else(|| conta_tester(pastas).map(|c| Acesso { nome: c.nome, desde: None }))
 }
 
-/// Cifra o token e grava (liga o modo tester).
+/// Cifra o token antigo e grava. Só os testes criam: keys novas valem para a conta.
+#[cfg(test)]
 fn guardar(pastas: &Pastas, token: &str, acesso: &Acesso) -> Resultado<()> {
     let g = Guardado { token: cofre::proteger(token)?, nome: acesso.nome.clone(), desde: acesso.desde.clone() };
     crate::arquivos::gravar_json(&caminho(pastas), &g)
 }
 
-/// Token em claro (só para o cabeçalho Authorization). Ilegível = sem modo tester.
+/// Token antigo em claro (só para o cabeçalho Authorization).
 fn token(pastas: &Pastas) -> Option<String> {
     ler(pastas).and_then(|g| cofre::abrir(&g.token).ok())
 }
 
-/// Desliga o modo tester (apaga o token guardado).
+/// Apaga o token antigo. O cargo da conta, se houver, continua valendo.
 pub fn sair(pastas: &Pastas) {
     let _ = std::fs::remove_file(caminho(pastas));
 }
@@ -182,77 +242,45 @@ fn acesso_removido() -> Erro {
     Erro::Api("Seu acesso de tester foi removido. Se achar que é engano, fale com a equipe no Discord.".into())
 }
 
-/// Erro do resgate pelo status da API.
-fn erro_resgate(status: u16) -> Option<&'static str> {
-    match status {
-        404 => Some("Essa key não existe"),
-        409 => Some("Essa key já foi usada"),
-        403 => Some("Essa key foi revogada"),
-        _ => None,
-    }
-}
-
-/// Resgata a key e liga o modo tester. `nome`/`uuid` da conta do Minecraft ativa.
-pub async fn resgatar(http: &reqwest::Client, api: &str, pastas: &Pastas, key: &str, nome: &str, uuid: &str, discord_id: Option<&str>) -> Resultado<Acesso> {
-    let key = key.trim();
-    if key.is_empty() || key.len() > 128 {
-        return Err(Erro::Api("Essa key não existe".into()));
-    }
-    let mut corpo = serde_json::json!({ "key": key, "nome": nome, "uuid": uuid });
-    if let Some(d) = discord_id.filter(|d| !d.is_empty()) {
-        corpo["discordId"] = d.into();
-    }
-    let resp = http
-        .post(format!("{}/v1/tester/resgatar", base(api)))
-        .timeout(Duration::from_secs(20))
-        .json(&corpo)
-        .send()
-        .await
-        .map_err(sem_conexao)?;
-    if let Some(m) = erro_resgate(resp.status().as_u16()) {
-        return Err(Erro::Api(m.into()));
-    }
-    if !resp.status().is_success() {
-        return Err(Erro::Api(mensagem_de_erro(resp).await));
-    }
-    let r: RespostaResgate = resp.json().await.map_err(|e| Erro::Api(format!("Resposta inválida do servidor: {e}")))?;
-    if r.tester_token.is_empty() {
-        return Err(Erro::Api("Resposta inválida do servidor: veio sem token.".into()));
-    }
+/// Pedido autenticado: tenta o token da conta tester e depois o antigo. Num 401/403 o antigo é
+/// apagado e a conta é conferida na API (que diz se o cargo ou o token caiu).
+async fn pedido(http: &reqwest::Client, api: &str, pastas: &Pastas, metodo: Method, caminho: &str, montar: impl Fn(RequestBuilder) -> RequestBuilder + Sync) -> Resultado<reqwest::Response> {
     garantir_cofre(&pastas.raiz).await;
-    let acesso = Acesso { nome: r.nome, desde: Some(chrono::Utc::now().to_rfc3339()) };
-    guardar(pastas, &r.tester_token, &acesso)?;
-    Ok(acesso)
-}
-
-/// Pedido autenticado do tester. 401/403 desligam o modo tester.
-async fn pedido(http: &reqwest::Client, api: &str, pastas: &Pastas, metodo: reqwest::Method, caminho: &str, corpo: Option<serde_json::Value>) -> Resultado<reqwest::Response> {
-    garantir_cofre(&pastas.raiz).await;
-    let Some(token) = token(pastas) else {
+    let da_conta = conta_tester(pastas).and_then(|_| conta::token(&pastas.raiz)).map(|t| (true, t));
+    let antigo = token(pastas).map(|t| (false, t));
+    if da_conta.is_none() && antigo.is_none() {
         sair(pastas);
         return Err(Erro::Api("O modo tester não está ativo.".into()));
-    };
-    let mut req = http.request(metodo, format!("{}{caminho}", base(api))).bearer_auth(token).timeout(Duration::from_secs(20));
-    if let Some(c) = corpo {
-        req = req.json(&c);
     }
-    let resp = req.send().await.map_err(sem_conexao)?;
-    if matches!(resp.status().as_u16(), 401 | 403) {
-        sair(pastas);
-        return Err(acesso_removido());
+    for (e_conta, token) in da_conta.into_iter().chain(antigo) {
+        let req = http.request(metodo.clone(), format!("{}{caminho}", base(api))).bearer_auth(token).timeout(TEMPO_MAX);
+        let resp = montar(req).send().await.map_err(sem_conexao)?;
+        if matches!(resp.status().as_u16(), 401 | 403) {
+            if e_conta {
+                let _ = conta::eu(http, api, &pastas.raiz).await;
+            } else {
+                sair(pastas);
+            }
+            continue;
+        }
+        if !resp.status().is_success() {
+            return Err(Erro::Api(mensagem_de_erro(resp).await));
+        }
+        return Ok(resp);
     }
-    if !resp.status().is_success() {
-        return Err(Erro::Api(mensagem_de_erro(resp).await));
+    if ativo(pastas) {
+        return Err(Erro::Api("O servidor não aceitou o seu acesso de tester agora. Tente de novo daqui a pouco.".into()));
     }
-    Ok(resp)
+    Err(acesso_removido())
 }
 
 /// Confere o acesso na API. `None` = acesso removido (o modo tester já foi desligado).
 pub async fn eu(http: &reqwest::Client, api: &str, pastas: &Pastas) -> Resultado<Option<Acesso>> {
-    if !ativo(pastas) {
-        return Ok(None);
+    // O cargo já vem conferido de quando a conta entra na API.
+    if conta_tester(pastas).is_some() || !ativo(pastas) {
+        return Ok(acesso(pastas));
     }
-    match pedido(http, api, pastas, reqwest::Method::GET, "/v1/tester/eu", None).await {
+    match pedido(http, api, pastas, Method::GET, "/v1/tester/eu", |r| r).await {
         Ok(r) => {
             let a: Acesso = r.json().await.map_err(|e| Erro::Api(format!("Resposta inválida do servidor: {e}")))?;
             Ok(Some(a))
@@ -263,7 +291,7 @@ pub async fn eu(http: &reqwest::Client, api: &str, pastas: &Pastas) -> Resultado
 }
 
 pub async fn testes(http: &reqwest::Client, api: &str, pastas: &Pastas) -> Resultado<Vec<Teste>> {
-    let r = pedido(http, api, pastas, reqwest::Method::GET, "/v1/tester/testes", None).await?;
+    let r = pedido(http, api, pastas, Method::GET, "/v1/tester/testes", |r| r).await?;
     let bytes = r.bytes().await.map_err(sem_conexao)?;
     ler_testes(&bytes)
 }
@@ -272,14 +300,18 @@ fn ler_testes(bytes: &[u8]) -> Resultado<Vec<Teste>> {
     serde_json::from_slice(bytes).map_err(|e| Erro::Api(format!("Resposta inválida do servidor: {e}")))
 }
 
-/// Confere o veredito antes de mandar (mesmas regras da API).
-pub fn validar_veredito(status: &str, mensagem: &str) -> Resultado<String> {
-    let mensagem = mensagem.trim();
-    if !matches!(status, "aprovada" | "bugada") {
-        return Err(Erro::Validacao("Veredito inválido.".into()));
+fn id_valido(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+/// Confere a resposta de um item antes de mandar (mesmas regras da API).
+fn validar_resposta(r: &Resposta) -> Resultado<String> {
+    let mensagem = r.mensagem.trim();
+    if !id_valido(&r.item_id) || !matches!(r.status.as_str(), "funcionando" | "com_bug" | "nao_funciona") {
+        return Err(Erro::Validacao("Resposta inválida.".into()));
     }
-    if status == "bugada" && mensagem.is_empty() {
-        return Err(Erro::Validacao("Conte o que deu errado para reportar o bug.".into()));
+    if r.status != "funcionando" && mensagem.is_empty() {
+        return Err(Erro::Validacao("Conte o que aconteceu em cada item com problema.".into()));
     }
     if mensagem.chars().count() > MENSAGEM_MAX {
         return Err(Erro::Validacao(format!("A mensagem passou de {MENSAGEM_MAX} caracteres.")));
@@ -287,34 +319,227 @@ pub fn validar_veredito(status: &str, mensagem: &str) -> Resultado<String> {
     Ok(mensagem.to_string())
 }
 
-pub async fn veredito(http: &reqwest::Client, api: &str, pastas: &Pastas, id: &str, status: &str, mensagem: &str) -> Resultado<()> {
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) {
+/// Arquivo do multipart do relato.
+struct Arquivo {
+    campo: String,
+    nome: String,
+    mime: &'static str,
+    bytes: Vec<u8>,
+}
+
+/// Print em data URL: confere o tamanho e o formato pelos bytes, não pelo que a URL diz.
+fn ler_print(item: &str, url: &str) -> Resultado<Arquivo> {
+    let invalida = || Erro::Validacao("O print precisa ser uma imagem PNG, JPG ou WebP.".into());
+    let (_, dados) = url.split_once(";base64,").ok_or_else(invalida)?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(dados).map_err(|_| invalida())?;
+    if bytes.len() > PRINT_MAX {
+        return Err(Erro::Validacao("O print passou de 8 MB.".into()));
+    }
+    let (ext, mime) = if bytes.starts_with(b"\x89PNG") {
+        ("png", "image/png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        ("jpg", "image/jpeg")
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        ("webp", "image/webp")
+    } else {
+        return Err(invalida());
+    };
+    Ok(Arquivo { campo: format!("print_{item}"), nome: format!("print_{item}.{ext}"), mime, bytes })
+}
+
+/// Fim do arquivo, até [`LOG_LEITURA_MAX`]. `None` se não existe ou está vazio.
+fn ler_fim(arquivo: &Path) -> Option<String> {
+    let mut f = std::fs::File::open(arquivo).ok()?;
+    let tamanho = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(tamanho.saturating_sub(LOG_LEITURA_MAX))).ok()?;
+    let mut bytes = Vec::new();
+    f.take(LOG_LEITURA_MAX).read_to_end(&mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned()).filter(|t| !t.trim().is_empty())
+}
+
+/// Log que acompanha o relato: o `latest.log` da instância usada; sem ele, o do launcher.
+fn escolher_log(pastas: &Pastas, instancia: Option<&str>, launcher: &str) -> Option<String> {
+    instancia
+        .and_then(|i| ler_fim(&pastas.instancia(i).join("logs").join("latest.log")))
+        .or_else(|| Some(launcher.to_string()).filter(|t| !t.trim().is_empty()))
+}
+
+fn comprimir(texto: &str) -> Vec<u8> {
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    // Escrever num Vec não falha.
+    let _ = gz.write_all(texto.as_bytes());
+    gz.finish().unwrap_or_default()
+}
+
+/// Tira os dados sensíveis e, acima de 2 MB, comprime (cortando o início se ainda não couber).
+fn preparar_log(texto: &str) -> Arquivo {
+    let limpo = crate::logs::limpar(texto);
+    if limpo.len() <= LOG_MAX {
+        return Arquivo { campo: "log".into(), nome: "latest.log".into(), mime: "text/plain", bytes: limpo.into_bytes() };
+    }
+    let mut resto = limpo.as_str();
+    let mut bytes = comprimir(resto);
+    while bytes.len() > LOG_MAX {
+        let mut meio = resto.len() / 2;
+        while !resto.is_char_boundary(meio) {
+            meio += 1;
+        }
+        resto = &resto[meio..];
+        bytes = comprimir(resto);
+    }
+    Arquivo { campo: "log".into(), nome: "latest.log.gz".into(), mime: "application/gzip", bytes }
+}
+
+/// O campo `json` e os arquivos do relato, já conferidos.
+fn montar_relato(respostas: &[Resposta], sistema: &Sistema, log: Option<String>) -> Resultado<(String, Vec<Arquivo>)> {
+    if respostas.is_empty() {
+        return Err(Erro::Validacao("Responda pelo menos um item.".into()));
+    }
+    let mut itens = Vec::new();
+    let mut arquivos = Vec::new();
+    for r in respostas {
+        let mensagem = validar_resposta(r)?;
+        itens.push(serde_json::json!({ "itemId": r.item_id, "status": r.status, "mensagem": mensagem }));
+        if let Some(p) = r.print.as_deref().filter(|_| r.status != "funcionando") {
+            arquivos.push(ler_print(&r.item_id, p)?);
+        }
+    }
+    arquivos.extend(log.map(|t| preparar_log(&t)));
+    Ok((serde_json::json!({ "itens": itens, "sistema": sistema }).to_string(), arquivos))
+}
+
+fn formulario(json: &str, arquivos: &[Arquivo]) -> reqwest::multipart::Form {
+    arquivos.iter().fold(reqwest::multipart::Form::new().text("json", json.to_string()), |form, a| {
+        let parte = reqwest::multipart::Part::bytes(a.bytes.clone()).file_name(a.nome.clone()).mime_str(a.mime).expect("mime fixo é válido");
+        form.part(a.campo.clone(), parte)
+    })
+}
+
+/// Para onde vai o relato e de onde sai o log.
+pub struct Envio<'a> {
+    pub teste: &'a str,
+    pub instancia: Option<String>,
+    /// Log do launcher, para quando a instância não tem `latest.log`.
+    pub log_launcher: String,
+    pub sistema: Sistema,
+}
+
+/// Manda as respostas do checklist, com os prints e o log.
+pub async fn relatar(http: &reqwest::Client, api: &str, pastas: &Pastas, envio: Envio<'_>, respostas: Vec<Resposta>) -> Resultado<()> {
+    let Envio { teste, instancia, log_launcher, sistema } = envio;
+    if !id_valido(teste) {
         return Err(Erro::Validacao("Teste inválido.".into()));
     }
-    let mensagem = validar_veredito(status, mensagem)?;
-    let corpo = serde_json::json!({ "status": status, "mensagem": mensagem });
-    pedido(http, api, pastas, reqwest::Method::POST, &format!("/v1/tester/testes/{id}/veredito"), Some(corpo)).await?;
+    let p = pastas.clone();
+    // Ler, limpar e comprimir o log pode demorar: fora do runtime.
+    let (json, arquivos) = tokio::task::spawn_blocking(move || {
+        let log = escolher_log(&p, instancia.as_deref(), &log_launcher);
+        montar_relato(&respostas, &sistema, log)
+    })
+    .await
+    .map_err(|e| Erro::Validacao(format!("Não deu para montar o relato: {e}")))??;
+    pedido(http, api, pastas, Method::POST, &format!("/v1/tester/testes/{teste}/relatos"), |r| r.timeout(TEMPO_ENVIO).multipart(formulario(&json, &arquivos))).await?;
     Ok(())
 }
 
 #[cfg(test)]
 mod testes {
     use super::*;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use crate::conta::testes::servidor;
 
-    /// Servidor que responde uma vez com `status` e `corpo` e devolve a requisição recebida.
-    async fn servidor(status: &'static str, corpo: &'static str) -> (String, tokio::task::JoinHandle<String>) {
-        let l = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let base = format!("http://{}", l.local_addr().unwrap());
-        let h = tokio::spawn(async move {
-            let (mut s, _) = l.accept().await.unwrap();
-            let mut buf = vec![0u8; 8192];
-            let n = s.read(&mut buf).await.unwrap();
-            let r = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}", corpo.len());
-            let _ = s.write_all(r.as_bytes()).await;
-            String::from_utf8_lossy(&buf[..n]).into_owned()
-        });
-        (base, h)
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nimagem";
+
+    fn resposta(id: &str, status: &str, print: Option<&[u8]>) -> Resposta {
+        let print = print.map(|b| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b)));
+        Resposta { item_id: id.into(), status: status.into(), mensagem: "travou".into(), print }
+    }
+
+    fn sistema() -> Sistema {
+        Sistema { so: "Linux".into(), versao_launcher: "1.0.3".into(), versao_minecraft: Some("1.8.9".into()), loader: None }
+    }
+
+    fn abrir_gz(bytes: &[u8]) -> String {
+        let mut texto = String::new();
+        flate2::read::GzDecoder::new(bytes).read_to_string(&mut texto).unwrap();
+        texto
+    }
+
+    #[test]
+    fn relato_com_e_sem_print() {
+        let (json, arquivos) = montar_relato(&[resposta("1", "com_bug", None)], &sistema(), None).unwrap();
+        assert!(arquivos.is_empty());
+        let v: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["itens"], serde_json::json!([{ "itemId": "1", "status": "com_bug", "mensagem": "travou" }]));
+        assert_eq!(v["sistema"], serde_json::json!({ "so": "Linux", "versaoLauncher": "1.0.3", "versaoMinecraft": "1.8.9" }));
+
+        // O print de um item que está funcionando não vai.
+        let itens = [resposta("1", "nao_funciona", Some(PNG)), resposta("2", "funcionando", Some(PNG))];
+        let (_, arquivos) = montar_relato(&itens, &sistema(), Some("linha do log".into())).unwrap();
+        let nomes: Vec<_> = arquivos.iter().map(|a| (a.campo.as_str(), a.nome.as_str(), a.mime)).collect();
+        assert_eq!(nomes, [("print_1", "print_1.png", "image/png"), ("log", "latest.log", "text/plain")]);
+        assert_eq!(arquivos[0].bytes, PNG);
+
+        assert!(montar_relato(&[], &sistema(), None).is_err());
+        assert!(montar_relato(&[resposta("1", "com_bug", Some(b"<svg/>"))], &sistema(), None).is_err());
+        let grande = [PNG, &vec![0; PRINT_MAX]].concat();
+        assert!(montar_relato(&[resposta("1", "com_bug", Some(&grande))], &sistema(), None).is_err());
+    }
+
+    #[test]
+    fn log_grande_vai_comprimido() {
+        let pequeno = preparar_log("--accessToken eyJabc fim");
+        assert_eq!((pequeno.nome.as_str(), pequeno.bytes.as_slice()), ("latest.log", b"--accessToken <escondido> fim".as_slice()));
+
+        let texto = "[Client thread/INFO]: linha repetida\n".repeat(LOG_MAX / 30);
+        let grande = preparar_log(&texto);
+        assert_eq!((grande.nome.as_str(), grande.mime), ("latest.log.gz", "application/gzip"));
+        assert!(grande.bytes.len() <= LOG_MAX);
+        assert_eq!(abrir_gz(&grande.bytes), texto);
+    }
+
+    #[test]
+    fn log_que_nao_cabe_comprimido_perde_o_inicio() {
+        // Letras pseudoaleatórias quase não comprimem: 6 MB passam de 2 MB mesmo em gz.
+        let mut x = 1u64;
+        let mut texto: String = (0..6 * 1024 * 1024)
+            .map(|i| {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                if i % 80 == 79 { '\n' } else { (b'a' + ((x >> 33) % 26) as u8) as char }
+            })
+            .collect();
+        texto.push_str("\nfim do log");
+        let a = preparar_log(&texto);
+        assert!(a.bytes.len() <= LOG_MAX && a.nome == "latest.log.gz");
+        let sobrou = abrir_gz(&a.bytes);
+        assert!(sobrou.len() < texto.len() && sobrou.ends_with("fim do log"));
+    }
+
+    #[test]
+    fn escolhe_o_log_da_instancia_ou_o_do_launcher() {
+        let (_d, p, raiz) = crate::arquivos::instancia_de_teste("pvp");
+        assert_eq!(escolher_log(&p, Some("pvp"), "do launcher").as_deref(), Some("do launcher"));
+        crate::arquivos::escrever(&raiz, &[("logs/latest.log", b"do jogo")]);
+        assert_eq!(escolher_log(&p, Some("pvp"), "do launcher").as_deref(), Some("do jogo"));
+        assert_eq!(escolher_log(&p, None, "do launcher").as_deref(), Some("do launcher"));
+        // Log vazio não conta.
+        crate::arquivos::escrever(&raiz, &[("logs/latest.log", b"\n")]);
+        assert_eq!(escolher_log(&p, Some("pvp"), " "), None);
+    }
+
+    #[tokio::test]
+    async fn relatar_manda_o_multipart() {
+        cofre::chave_de_teste();
+        let (_d, p) = Pastas::temporarias();
+        guardar(&p, "tok-xyz", &Acesso { nome: "Ana".into(), desde: None }).unwrap();
+        let (api, h) = servidor("200 OK", "{}").await;
+        let envio = Envio { teste: "7", instancia: None, log_launcher: "log do launcher".into(), sistema: sistema() };
+        relatar(&reqwest::Client::new(), &api, &p, envio, vec![resposta("3", "com_bug", Some(PNG))]).await.unwrap();
+        let req = String::from_utf8_lossy(&h.await.unwrap()).into_owned();
+        assert!(req.starts_with("POST /v1/tester/testes/7/relatos "), "{req}");
+        assert!(req.contains("multipart/form-data; boundary="), "{req}");
+        for parte in [r#"name="json""#, r#"name="print_3"; filename="print_3.png""#, r#"name="log"; filename="latest.log""#, "log do launcher", r#""itemId":"3""#] {
+            assert!(req.contains(parte), "faltou {parte}: {req}");
+        }
     }
 
     #[test]
@@ -355,65 +580,45 @@ mod testes {
     #[test]
     fn le_a_lista_de_testes() {
         let l = ler_testes(
-            br#"[{"id":"t1","produto":"mod","versao":"1.2.0-beta.1","titulo":"Novo HUD","notas":"n","instrucoes":"i","criadoEm":"2026-12-01T00:00:00Z","status":"aberto","downloads":{"manifestoUrl":"https://x/m.json"},"meuVeredito":{"status":"bugada","mensagem":"caiu","em":"2026-12-02T00:00:00Z"}},
-                 {"id":"t2","produto":"launcher","versao":"1.0.3","titulo":"","notas":"","instrucoes":"","criadoEm":"2026-12-01T00:00:00Z","status":"aberto","downloads":{"releaseUrl":"https://x/r"}}]"#,
+            br#"[{"id":7,"produto":"mod","versao":"1.2.0-beta.1","titulo":"Novo HUD","criadoEm":"2026-12-01T00:00:00Z","status":"aberto","downloads":{"manifestoUrl":"https://x/m.json"},
+                  "itens":[{"id":3,"titulo":"HUD","descricao":null,"pr":{"url":"https://x/pr/1"},"status":"aberto","meuRelato":{"status":"com_bug","mensagem":"caiu","em":"2026-12-02T00:00:00Z"}}]},
+                 {"id":"t2","produto":"launcher","versao":"1.0.3","titulo":null,"status":"aberto","downloads":{"releaseUrl":"https://x/r"}}]"#,
         )
         .unwrap();
         assert_eq!(l.len(), 2);
+        assert_eq!((l[0].id.as_str(), l[0].itens[0].id.as_str()), ("7", "3"));
         assert_eq!(l[0].downloads.manifesto_url.as_deref(), Some("https://x/m.json"));
-        assert_eq!(l[0].meu_veredito.as_ref().unwrap().status, "bugada");
-        assert!(l[1].meu_veredito.is_none() && l[1].produto == "launcher");
+        assert_eq!(l[0].itens[0].meu_relato.as_ref().unwrap().status, "com_bug");
+        assert!(l[1].itens.is_empty() && l[1].produto == "launcher");
         let tela = serde_json::to_string(&l[0]).unwrap();
-        assert!(tela.contains("\"meuVeredito\"") && tela.contains("\"manifestoUrl\""));
+        assert!(tela.contains("\"meuRelato\"") && tela.contains("\"manifestoUrl\""));
         assert!(ler_testes(b"{}").is_err());
     }
 
     #[test]
-    fn regras_do_veredito() {
-        assert_eq!(validar_veredito("aprovada", "  ").unwrap(), "");
-        assert!(validar_veredito("bugada", " ").is_err());
-        assert_eq!(validar_veredito("bugada", " travou ").unwrap(), "travou");
-        assert!(validar_veredito("talvez", "x").is_err());
-        assert!(validar_veredito("bugada", &"a".repeat(2001)).is_err());
-        assert!(validar_veredito("bugada", &"ã".repeat(2000)).is_ok());
-    }
-
-    #[test]
-    fn erros_do_resgate() {
-        assert_eq!(erro_resgate(404), Some("Essa key não existe"));
-        assert_eq!(erro_resgate(409), Some("Essa key já foi usada"));
-        assert_eq!(erro_resgate(403), Some("Essa key foi revogada"));
-        assert_eq!(erro_resgate(500), None);
+    fn regras_da_resposta() {
+        let r = |status: &str, mensagem: &str| validar_resposta(&Resposta { item_id: "1".into(), status: status.into(), mensagem: mensagem.into(), print: None });
+        assert_eq!(r("funcionando", "  ").unwrap(), "");
+        assert!(r("com_bug", " ").is_err() && r("nao_funciona", "").is_err());
+        assert_eq!(r("com_bug", " travou ").unwrap(), "travou");
+        assert!(r("talvez", "x").is_err());
+        assert!(r("com_bug", &"a".repeat(2001)).is_err());
+        assert!(r("com_bug", &"ã".repeat(2000)).is_ok());
     }
 
     #[tokio::test]
-    async fn resgate_grava_e_pedidos_usam_bearer() {
+    async fn pedidos_usam_bearer_e_403_desliga() {
         cofre::chave_de_teste();
         let (_d, p) = Pastas::temporarias();
-        let (api, h) = servidor("200 OK", r#"{"testerToken":"tok-xyz","nome":"Ana"}"#).await;
-        let a = resgatar(&reqwest::Client::new(), &api, &p, "KEY-1", "Ana", "abc", Some("42")).await.unwrap();
-        assert_eq!(a.nome, "Ana");
-        let req = h.await.unwrap();
-        assert!(req.starts_with("POST /v1/tester/resgatar "), "{req}");
-        assert!(req.contains(r#""discordId":"42""#), "{req}");
-        assert_eq!(token(&p).as_deref(), Some("tok-xyz"));
+        guardar(&p, "tok-xyz", &Acesso { nome: "Ana".into(), desde: None }).unwrap();
 
         let (api, h) = servidor("200 OK", "[]").await;
-        assert!(testes(&reqwest::Client::new(), &api, &p).await.unwrap().is_empty());
-        assert!(h.await.unwrap().to_lowercase().contains("authorization: bearer tok-xyz"));
+        assert!(super::testes(&reqwest::Client::new(), &api, &p).await.unwrap().is_empty());
+        assert!(String::from_utf8_lossy(&h.await.unwrap()).to_lowercase().contains("authorization: bearer tok-xyz"));
 
         // 403 em /eu: acesso removido, o modo tester desliga.
         let (api, _h) = servidor("403 Forbidden", r#"{"erro":"revogado"}"#).await;
         assert_eq!(eu(&reqwest::Client::new(), &api, &p).await.unwrap(), None);
-        assert!(!ativo(&p));
-    }
-
-    #[tokio::test]
-    async fn resgate_com_key_usada() {
-        let (_d, p) = Pastas::temporarias();
-        let (api, _h) = servidor("409 Conflict", r#"{"erro":"usada"}"#).await;
-        let e = resgatar(&reqwest::Client::new(), &api, &p, "KEY-1", "Ana", "abc", None).await.unwrap_err();
-        assert!(e.to_string().contains("Essa key já foi usada"), "{e}");
         assert!(!ativo(&p));
     }
 }

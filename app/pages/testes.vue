@@ -1,10 +1,10 @@
 <script setup lang="ts">
-// Testes (só para testers): versões abertas para teste, instalação e veredito (Aprovada ou Bugada).
+// Testes (só para testers): versões abertas, download e checklist com relato por item.
 import { invoke } from '@tauri-apps/api/core'
 import { instalarAtualizacao, useAtualizacao, type Atualizacao } from '~/composables/useClient'
 import { carregarInstancias, haQuanto, rotuloInstancia, useInstancias } from '~/composables/useInstancias'
-import { noTauri } from '~/composables/useNucleo'
-import { carregarTester, enviarVeredito, instalarModDeTeste, listarTestes, useTester, type StatusVeredito, type Teste } from '~/composables/useTester'
+import { infoApp, noTauri } from '~/composables/useNucleo'
+import { carregarTester, enviarRelato, instalarModDeTeste, listarTestes, useTester, type ItemDoTeste, type RascunhoItem, type RespostaItem, type Teste } from '~/composables/useTester'
 
 const tester = useTester()
 const instancias = useInstancias()
@@ -13,19 +13,31 @@ const atualizacao = useAtualizacao()
 const testes = ref<Teste[]>([])
 const carregando = ref(true)
 const erro = ref('')
+const versaoAtual = ref('')
 
 /** Instância escolhida por teste de mod. */
 const escolhida = reactive<Record<string, string>>({})
+/** Respostas em andamento, por teste e por item. */
+const rascunhos = reactive<Record<string, Record<string, RascunhoItem>>>({})
+const errosItem = reactive<Record<string, Record<string, string>>>({})
 /** Mensagens por teste (ok ou erro de uma ação). */
 const avisoOk = reactive<Record<string, string>>({})
 const avisoErro = reactive<Record<string, string>>({})
 const ocupado = ref('')
+const enviando = ref('')
+
+const doRelato = (i: ItemDoTeste): RascunhoItem => ({ status: i.meuRelato?.status ?? null, mensagem: i.meuRelato?.mensagem ?? '', print: null, nomePrint: '' })
 
 async function carregar() {
   carregando.value = true
   erro.value = ''
   try {
-    testes.value = await listarTestes()
+    const lista = await listarTestes()
+    for (const teste of lista) {
+      rascunhos[teste.id] = Object.fromEntries(teste.itens.map((i) => [i.id, doRelato(i)]))
+      errosItem[teste.id] = {}
+    }
+    testes.value = lista
   } catch (e) {
     erro.value = String(e)
   } finally {
@@ -33,20 +45,23 @@ async function carregar() {
   }
 }
 
+const SEM_ACESSO = '/configuracoes?secao=key'
+
 onMounted(async () => {
   if (!noTauri()) {
     carregando.value = false
     return
   }
   await carregarTester().catch(() => {})
-  if (!tester.value) return navigateTo('/configuracoes?secao=tester', { replace: true })
+  if (!tester.value) return navigateTo(SEM_ACESSO, { replace: true })
   void carregarInstancias().catch(() => {})
+  void infoApp().then((i) => (versaoAtual.value = i.versao)).catch(() => {})
   await carregar()
 })
 
 // Acesso removido enquanto a tela está aberta: volta para Configurações.
 watch(tester, (v) => {
-  if (!v && noTauri()) void navigateTo('/configuracoes?secao=tester', { replace: true })
+  if (!v && noTauri()) void navigateTo(SEM_ACESSO, { replace: true })
 })
 
 function limparAvisos(id: string) {
@@ -71,13 +86,20 @@ async function instalarMod(teste: Teste) {
   }
 }
 
+const semV = (v: string) => v.replace(/^v/, '')
+const jaInstalada = (teste: Teste) => teste.produto === 'launcher' && semV(teste.versao) === versaoAtual.value
+
 async function atualizarLauncher(teste: Teste) {
   limparAvisos(teste.id)
   ocupado.value = teste.id
   try {
     const achada = await invoke<Atualizacao | null>('atualizacao_verificar')
     if (!achada) {
-      avisoErro[teste.id] = t('Nenhuma versão de teste nova para instalar: você já está nela ou ela ainda não foi publicada.')
+      avisoErro[teste.id] = t('O canal de testes não tem versão mais nova que a sua. Se precisar desta, baixe o instalador.')
+      return
+    }
+    if (semV(achada.versao) !== semV(teste.versao)) {
+      avisoErro[teste.id] = t('O canal de testes está na versão {versao}. Para testar esta, baixe o instalador.', { versao: achada.versao })
       return
     }
     atualizacao.value.disponivel = achada
@@ -90,70 +112,55 @@ async function atualizarLauncher(teste: Teste) {
   }
 }
 
-// --- Veredito ---------------------------------------------------------------
-const dialogo = ref<HTMLDialogElement | null>(null)
-const reportando = ref<Teste | null>(null)
-const mensagem = ref('')
-const erroBug = ref('')
-const enviandoBug = ref(false)
+// --- Relato -----------------------------------------------------------------
+const aberto = (teste: Teste) => !teste.status || teste.status === 'aberto'
 
-async function aprovar(teste: Teste) {
+/** Só o que ainda não foi enviado ou mudou: reenviar igual perderia o print que já está lá. */
+function mudancas(teste: Teste): RespostaItem[] {
+  return teste.itens.flatMap((i) => {
+    const r = rascunhos[teste.id]?.[i.id]
+    if (!r?.status) return []
+    const funciona = r.status === 'funcionando'
+    const nova = { itemId: i.id, status: r.status, mensagem: funciona ? '' : r.mensagem.trim(), print: funciona ? null : r.print }
+    const igual = !nova.print && nova.status === i.meuRelato?.status && nova.mensagem === (i.meuRelato.mensagem ?? '')
+    return igual ? [] : [nova]
+  })
+}
+
+async function enviar(teste: Teste) {
   limparAvisos(teste.id)
-  ocupado.value = teste.id
+  const itens = mudancas(teste)
+  errosItem[teste.id] = Object.fromEntries(
+    itens.filter((r) => r.status !== 'funcionando' && !r.mensagem).map((r) => [r.itemId, t('Preencha este campo para enviar.')]),
+  )
+  if (Object.keys(errosItem[teste.id]!).length) {
+    await nextTick()
+    document.querySelector<HTMLTextAreaElement>(`#teste-${teste.id} [data-invalido]`)?.focus()
+    return
+  }
+  enviando.value = teste.id
   try {
-    await enviarVeredito(teste.id, 'aprovada', '')
-    marcar(teste, 'aprovada', '')
-    avisoOk[teste.id] = t('Obrigado! Versão marcada como aprovada.')
+    await enviarRelato(teste.id, itens, escolhida[teste.id] ?? null)
+    const em = new Date().toISOString()
+    for (const r of itens) {
+      const item = teste.itens.find((i) => i.id === r.itemId)!
+      item.meuRelato = { status: r.status, mensagem: r.mensagem, em }
+      rascunhos[teste.id]![item.id] = doRelato(item)
+    }
+    avisoOk[teste.id] = t('Respostas enviadas. Valeu por ajudar!')
   } catch (e) {
     avisoErro[teste.id] = String(e)
   } finally {
-    ocupado.value = ''
+    enviando.value = ''
   }
 }
 
-function abrirBug(teste: Teste) {
-  limparAvisos(teste.id)
-  reportando.value = teste
-  mensagem.value = teste.meuVeredito?.status === 'bugada' ? teste.meuVeredito.mensagem : ''
-  erroBug.value = ''
-  dialogo.value?.showModal()
-}
-
-function fecharBug() {
-  dialogo.value?.close()
-  reportando.value = null
-}
-
-async function enviarBug() {
-  const teste = reportando.value
-  if (!teste) return
-  if (!mensagem.value.trim()) {
-    erroBug.value = t('Conte o que deu errado para reportar o bug.')
-    return
-  }
-  enviandoBug.value = true
-  erroBug.value = ''
-  try {
-    await enviarVeredito(teste.id, 'bugada', mensagem.value)
-    marcar(teste, 'bugada', mensagem.value.trim())
-    avisoOk[teste.id] = t('Bug reportado. Valeu por ajudar!')
-    fecharBug()
-  } catch (e) {
-    erroBug.value = String(e)
-  } finally {
-    enviandoBug.value = false
-  }
-}
-
-function marcar(teste: Teste, status: StatusVeredito, msg: string) {
-  teste.meuVeredito = { status, mensagem: msg, em: new Date().toISOString() }
-}
-
+const respondidos = (teste: Teste) => teste.itens.filter((i) => i.meuRelato).length
 const opcoesInstancia = computed(() => instancias.value.map((i) => ({ valor: i.id, rotulo: rotuloInstancia(i) })))
 </script>
 
 <template>
-  <Cabecalho :titulo="t('Testes')" :sub="t('Versões novas para você testar antes de todo mundo. Depois de testar, diga se está aprovada ou bugada.')" />
+  <Cabecalho :titulo="t('Testes')" :sub="t('Versões novas para você testar antes de todo mundo. Teste cada item e conte como foi.')" />
   <p v-if="!noTauri()" class="apagado">{{ t('Abra pelo app (pnpm app:dev) para ver os testes.') }}</p>
 
   <div v-else-if="carregando" class="estado" role="status" aria-live="polite">
@@ -167,11 +174,11 @@ const opcoesInstancia = computed(() => instancias.value.map((i) => ({ valor: i.i
 
   <div v-else-if="!testes.length" class="cartao estado vazio">
     <Icone nome="testes" :tamanho="32" />
-    <p>{{ t('Nenhum teste aberto agora. Você recebe uma DM no Discord quando sair um novo.') }}</p>
+    <p>{{ t('Nenhum teste aberto agora. O aviso sai no Discord quando tiver um novo.') }}</p>
   </div>
 
   <ul v-else class="lista">
-    <li v-for="teste in testes" :key="teste.id" class="cartao teste">
+    <li v-for="teste in testes" :id="`teste-${teste.id}`" :key="teste.id" class="cartao teste">
       <header class="topo">
         <span class="produto" :class="teste.produto">{{ teste.produto === 'mod' ? t('Mod') : t('Launcher') }}</span>
         <h2>{{ teste.titulo || teste.versao }}</h2>
@@ -179,16 +186,7 @@ const opcoesInstancia = computed(() => instancias.value.map((i) => ({ valor: i.i
         <span v-if="teste.criadoEm" class="apagado pequeno quando">{{ t('aberto {quando}', { quando: haQuanto(teste.criadoEm) }) }}</span>
       </header>
 
-      <div v-if="teste.notas" class="bloco">
-        <h3>{{ t('O que mudou') }}</h3>
-        <p class="texto-longo">{{ teste.notas }}</p>
-      </div>
-      <div v-if="teste.instrucoes" class="bloco">
-        <h3>{{ t('Como testar') }}</h3>
-        <p class="texto-longo">{{ teste.instrucoes }}</p>
-      </div>
-
-      <div class="instalar">
+      <div v-if="aberto(teste)" class="instalar">
         <template v-if="teste.produto === 'mod'">
           <template v-if="teste.downloads.manifestoUrl">
             <Seletor v-model="escolhida[teste.id]" :rotulo="t('Instância')" :vazio="t('Escolha a instância')" :opcoes="opcoesInstancia" />
@@ -198,53 +196,41 @@ const opcoesInstancia = computed(() => instancias.value.map((i) => ({ valor: i.i
           </template>
           <p v-else class="apagado pequeno">{{ t('Este teste ainda não tem arquivo para instalar.') }}</p>
         </template>
-        <button v-else type="button" class="botao" :disabled="ocupado === teste.id || atualizacao.baixando" @click="atualizarLauncher(teste)">
-          {{ atualizacao.baixando ? t('Atualizando…') : t('Atualizar para a versão de teste') }}
-        </button>
+        <template v-else>
+          <p v-if="jaInstalada(teste)" class="ok">{{ t('Você já está nesta versão.') }}</p>
+          <button v-else type="button" class="botao" :disabled="ocupado === teste.id || atualizacao.baixando" @click="atualizarLauncher(teste)">
+            {{ atualizacao.baixando ? t('Atualizando…') : t('Atualizar para esta versão') }}
+          </button>
+          <a v-if="teste.downloads.releaseUrl" :href="teste.downloads.releaseUrl" target="_blank" rel="noopener">{{ t('Baixar o instalador') }}</a>
+        </template>
       </div>
+      <p v-else class="apagado pequeno">{{ t('Este teste já foi encerrado.') }}</p>
+
+      <form v-if="teste.itens.length" class="checklist" novalidate @submit.prevent="enviar(teste)">
+        <div class="cabeca-checklist">
+          <h3>{{ t('O que testar') }}</h3>
+          <span class="apagado pequeno">{{ t('{n} de {total} respondidos', { n: respondidos(teste), total: teste.itens.length }) }}</span>
+        </div>
+        <ItemChecklist
+          v-for="item in teste.itens" :key="item.id" v-model="rascunhos[teste.id]![item.id]!" :item="item"
+          :desativado="!aberto(teste) || enviando === teste.id" :erro="errosItem[teste.id]?.[item.id]"
+        />
+        <template v-if="aberto(teste)">
+          <p class="apagado pequeno">{{ t('Vão junto o log do último jogo (sem tokens, IPs nem a sua pasta de usuário), o seu sistema e as versões do launcher e do Minecraft.') }}</p>
+          <div class="enviar">
+            <button type="submit" class="botao" :disabled="enviando === teste.id || !mudancas(teste).length">
+              {{ enviando === teste.id ? t('Enviando…') : t('Enviar respostas') }}
+            </button>
+            <small v-if="respondidos(teste)" class="apagado">{{ t('Dá para mudar uma resposta e enviar de novo; vale a última.') }}</small>
+          </div>
+        </template>
+      </form>
+      <p v-else class="apagado pequeno">{{ t('Este teste ainda não tem itens para conferir.') }}</p>
 
       <p v-if="avisoOk[teste.id]" class="ok" role="status">{{ avisoOk[teste.id] }}</p>
       <p v-if="avisoErro[teste.id]" class="erro" role="alert">{{ avisoErro[teste.id] }}</p>
-
-      <footer class="veredito">
-        <div v-if="teste.meuVeredito" class="meu" :class="teste.meuVeredito.status">
-          <strong>{{ teste.meuVeredito.status === 'aprovada' ? t('Você aprovou esta versão') : t('Você reportou um bug') }}</strong>
-          <span v-if="teste.meuVeredito.em" class="apagado pequeno"> · {{ haQuanto(teste.meuVeredito.em) }}</span>
-          <p v-if="teste.meuVeredito.mensagem" class="texto-longo pequeno">{{ teste.meuVeredito.mensagem }}</p>
-        </div>
-        <p v-else class="apagado pequeno">{{ t('Ainda sem o seu veredito.') }}</p>
-        <div class="acoes">
-          <button type="button" class="botao-2 aprovar" :disabled="ocupado === teste.id || teste.meuVeredito?.status === 'aprovada'" @click="aprovar(teste)">
-            {{ t('Aprovar versão') }}
-          </button>
-          <button type="button" class="botao-2 bug" :disabled="ocupado === teste.id" @click="abrirBug(teste)">
-            {{ teste.meuVeredito?.status === 'bugada' ? t('Editar bug') : t('Reportar bug') }}
-          </button>
-        </div>
-        <small v-if="teste.meuVeredito" class="apagado">{{ t('Pode mudar o veredito quando quiser; vale o último.') }}</small>
-      </footer>
     </li>
   </ul>
-
-  <dialog ref="dialogo" class="cartao dialogo" aria-labelledby="titulo-bug" @close="reportando = null" @cancel="reportando = null">
-    <form class="form-bug" @submit.prevent="enviarBug">
-      <h2 id="titulo-bug">{{ t('Reportar bug') }}</h2>
-      <p v-if="reportando" class="apagado pequeno">{{ reportando.titulo || reportando.versao }} · {{ reportando.versao }}</p>
-      <label class="campo-form">
-        <span>{{ t('O que deu errado?') }}</span>
-        <textarea
-          v-model="mensagem" rows="6" maxlength="2000" required class="texto"
-          :placeholder="t('O que você fez, o que esperava e o que aconteceu.')" :aria-invalid="!!erroBug"
-        />
-        <small class="apagado contador">{{ mensagem.length }}/2000</small>
-      </label>
-      <p v-if="erroBug" class="erro" role="alert">{{ erroBug }}</p>
-      <div class="acoes fim">
-        <button type="button" class="botao-2" @click="fecharBug">{{ t('Cancelar') }}</button>
-        <button type="submit" class="botao" :disabled="enviandoBug || !mensagem.trim()">{{ enviandoBug ? t('Enviando…') : t('Enviar bug') }}</button>
-      </div>
-    </form>
-  </dialog>
 </template>
 
 <style scoped>
@@ -264,26 +250,12 @@ p { margin: 0; }
 .produto.launcher { background: var(--roxo); color: #fff; }
 .versao { font-size: 13px; color: var(--lilas-claro); }
 .quando { margin-left: auto; }
-.bloco h3 { margin: 0 0 4px; font-size: 14px; color: var(--apagado); font-weight: 600; }
-.texto-longo { white-space: pre-line; overflow-wrap: anywhere; }
-.instalar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.veredito { display: flex; flex-direction: column; gap: 10px; padding-top: 16px; border-top: 1px solid var(--borda); }
-.meu { padding: 10px 12px; background: var(--superficie-2); border-left: 3px solid var(--borda-forte); }
-.meu.aprovada { border-left-color: #4ade80; }
-.meu.bugada { border-left-color: #f87171; }
-.meu p { margin-top: 4px; }
-.acoes { display: flex; gap: 12px; flex-wrap: wrap; }
-.acoes.fim { justify-content: flex-end; }
-.aprovar:not(:disabled):hover { border-color: #4ade80; color: #86efac; }
-.bug:not(:disabled):hover { border-color: #f87171; color: #fca5a5; }
+.instalar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.instalar a { color: var(--lilas-claro); font-size: 14px; }
+.checklist { display: flex; flex-direction: column; gap: 12px; padding-top: 16px; border-top: 1px solid var(--borda); }
+.cabeca-checklist { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.cabeca-checklist h3 { margin: 0; font-size: 15px; }
+.enviar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .ok { color: #4ade80; }
 .erro { color: #fca5a5; }
-.dialogo { width: min(520px, calc(100vw - 32px)); padding: 24px; color: var(--texto); border: 1px solid var(--borda-forte); }
-.dialogo::backdrop { background: rgba(0, 0, 0, 0.6); }
-.form-bug { display: flex; flex-direction: column; gap: 14px; }
-.form-bug h2 { margin: 0; font-size: 18px; }
-.campo-form { display: flex; flex-direction: column; gap: 6px; }
-.texto { width: 100%; padding: 10px 12px; background: var(--superficie-2); border: 1px solid var(--borda-forte); color: var(--texto); font: inherit; resize: vertical; }
-.texto:focus { outline: 2px solid var(--roxo); outline-offset: -1px; }
-.contador { align-self: flex-end; }
 </style>

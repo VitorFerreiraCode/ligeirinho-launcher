@@ -12,6 +12,7 @@ pub mod assets;
 pub mod backup;
 pub mod client_mod;
 pub mod config;
+pub mod conta;
 pub mod contas;
 pub mod crash;
 pub mod dispositivo;
