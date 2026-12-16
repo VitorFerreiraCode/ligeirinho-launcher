@@ -34,3 +34,48 @@ jobs:
           git tag -a "v$VERSAO" -m "Ligeirinho Launcher $VERSAO"
           git push origin main "v$VERSAO"
           gh workflow run release.yml --ref main -f tag="v$VERSAO"
+
+  # Com a estável no ar, as versões de teste dela saem do GitHub. Se a publicação falhar, nada é apagado.
+  limpar-testes:
+    needs: promover
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSAO: ${{ inputs.versao }}
+      TAG: v${{ inputs.versao }}
+    steps:
+      - name: Esperar a estável ser publicada
+        run: |
+          for _ in $(seq 1 120); do
+            rascunho="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || true)"
+            if [ "$rascunho" = false ]; then echo "$TAG publicada"; exit 0; fi
+            sleep 60
+          done
+          echo "::error::$TAG não foi publicada em 120 min; as releases de teste continuam no ar"
+          exit 1
+      # O canal de testes aponta para os arquivos da release de teste: passa a apontar para os da estável.
+      - name: Levar os testers para a estável
+        run: |
+          mkdir -p canal estavel
+          gh release download canal-tester --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir canal
+          # Se o canal já tem o teste de outra versão, ele fica.
+          if [[ "$(jq -r .version canal/latest.json)" == "$VERSAO-tester."* ]]; then
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir estavel
+            gh release upload canal-tester estavel/latest.json --repo "$GITHUB_REPOSITORY" --clobber
+          fi
+      - name: Apagar as releases de teste desta versão
+        run: |
+          tags="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName')"
+          for teste in $tags; do
+            [[ "$teste" == "$TAG-tester."* ]] || continue
+            gh release delete "$teste" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+            echo "Apagada: $teste"
+          done
+      - name: Apagar as branches de teste desta versão
+        run: |
+          refs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/tester/$VERSAO-tester." --jq '.[].ref')"
+          for ref in $refs; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/$ref"
+            echo "Apagada: $ref"
+          done

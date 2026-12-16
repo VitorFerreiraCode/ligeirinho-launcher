@@ -19,7 +19,28 @@ permissions:
   actions: write
 
 jobs:
+  # Descrição da release: a de teste sai da tag anotada; a estável aponta para as novidades.
+  notas:
+    runs-on: ubuntu-latest
+    outputs:
+      corpo: ${{ steps.notas.outputs.corpo }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: notas
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [[ "$TAG" == *-tester.* ]]; then
+            git fetch --force --depth 1 origin "refs/tags/$TAG:refs/tags/$TAG"
+            node .github/scripts/notas-teste.mjs "$TAG" > notas.md
+          else
+            echo 'Novidades em https://github.com/VitorFerreiraCode/ligeirinho-site (página Novidades).' > notas.md
+          fi
+          fim="FIM_$(openssl rand -hex 16)"
+          { echo "corpo<<$fim"; cat notas.md; echo "$fim"; } >> "$GITHUB_OUTPUT"
+
   build:
+    needs: notas
     strategy:
       fail-fast: false
       matrix:
@@ -99,7 +120,7 @@ jobs:
         with:
           tagName: ${{ inputs.tag || github.ref_name }}
           releaseName: 'Ligeirinho Launcher ${{ inputs.tag || github.ref_name }}'
-          releaseBody: 'Novidades em https://github.com/VitorFerreiraCode/ligeirinho-site (página Novidades).'
+          releaseBody: ${{ needs.notas.outputs.corpo }}
           releaseDraft: ${{ !contains(inputs.tag || github.ref_name, '-tester.') }}
           # Sem pré-release: o updater lê /releases/latest, que ignora pré-releases.
           prerelease: ${{ contains(inputs.tag || github.ref_name, '-tester.') }}
@@ -148,6 +169,11 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir .
+          # O launcher mostra estas notas na atualização: vai só o resumo, não a página inteira.
+          git fetch --force --depth 1 origin "refs/tags/$TAG:refs/tags/$TAG"
+          resumo="$(git for-each-ref --format='%(contents)' "refs/tags/$TAG" | sed -n '1p')"
+          jq --arg notas "${resumo:-Versão de teste $TAG.}" '.notes = $notas' latest.json > latest-teste.json
+          mv latest-teste.json latest.json
           if ! gh release view canal-tester --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create canal-tester --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --title 'Canal de testes do launcher' --notes 'latest.json para os testers.' --prerelease
@@ -171,10 +197,27 @@ jobs:
           [ -n "$resumo" ] || resumo="Versão de teste $TAG. Consulte o canal de testes para relatar o resultado."
           minecraft="$(printf '%s\n' "$corpo" | sed -n 's/^Minecraft:[[:space:]]*//p' | head -n1)"
           o_que_testar="$(printf '%s\n' "$corpo" | sed -n 's/^- //p')"
-          itens="$(printf '%s\n' "$corpo" | sed -n 's/^ITENS_JSON_BASE64://p' | base64 -d 2>/dev/null || printf '{"itens":[]}')"
-          itens_json="$(jq -c '.itens // []' <<< "$itens")"
+          itens="$(printf '%s\n' "$corpo" | sed -n 's/^ITENS_JSON_BASE64://p' | base64 -d 2>/dev/null || true)"
+          # Sem a linha na tag, o base64 termina bem com a saída vazia.
+          [ -n "$itens" ] || itens='{"itens":[]}'
+          itens_json="$(jq -c '.itens // []' <<< "$itens" || true)"
+          [ -n "$itens_json" ] || itens_json='[]'
           jq -n --arg versao "$versao" --arg release "$release_url" --arg manifesto "$manifesto_url" --arg resumo "$resumo" --arg minecraft "$minecraft" --arg testar "$o_que_testar" --argjson itens "$itens_json" \
             '{produto:"launcher",avisar:false,versao:$versao,titulo:("Ligeirinho Launcher v"+$versao+" para teste"),resumo:$resumo,minecraft:($minecraft|split(",")|map(gsub("^ *| *$";""))|map(select(length>0))),oQueTestar:($testar|split("\n")|map(select(length>0))),notas:$resumo,instrucoes:(if ($testar|length)>0 then $testar else "Instale esta versão em um ambiente de teste e aprove ou reporte no canal de testers." end),downloads:{releaseUrl:$release,manifestoUrl:$manifesto},itens:$itens}' > aviso.json
           curl --fail-with-body -sS -X POST "${API_URL%/}/v1/admin/testes" \
             -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' --data-binary @aviso.json
           echo 'Teste registrado; aviso no canal pendente'
+      # Só a versão de teste atual fica pública. canal-tester, ligeirinho-client e estáveis não casam com o filtro.
+      - name: Apagar as releases de teste anteriores
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          tags="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName | select(test("^v[0-9A-Za-z.+-]+-tester[.][0-9]+$"))')"
+          for antiga in $tags; do
+            [ "$antiga" != "$TAG" ] || continue
+            # Republicar uma versão antiga não apaga a mais nova.
+            [ "$(printf '%s\n' "$antiga" "$TAG" | sort -V | tail -n1)" = "$TAG" ] || continue
+            gh release delete "$antiga" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+            echo "Apagada: $antiga"
+          done
