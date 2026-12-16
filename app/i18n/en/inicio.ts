@@ -71,7 +71,6 @@ export default {
   'Comunidade': 'Community',
   'Entre no servidor do Ligeirinho no Discord.': 'Join the Ligeirinho server on Discord.',
   'É lá que saem as novidades e as atualizações, e onde você tira dúvidas, reporta bugs e acha gente para jogar.': "That's where news and updates come out, and where you ask questions, report bugs and find people to play with.",
-  'Entrar no servidor do Discord': 'Join the Discord server',
   'Abrir o convite de novo': 'Open the invite again',
   'Convite aberto. Aceite no Discord e volte aqui para continuar.': 'Invite opened. Accept it on Discord and come back here to continue.',
   'Se o convite não abrir, entre por': "If the invite doesn't open, join at",
