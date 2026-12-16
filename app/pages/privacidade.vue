@@ -74,7 +74,7 @@ const SERVICOS = [
   ['GitHub', _t('Conferir e baixar atualizações do launcher.')],
   [_t('Discord (no seu PC)'), _t('Se ligado, o Discord aberto no seu computador mostra o que você joga. Nada passa por servidores nossos.')],
   ['mclo.gs', _t('Só quando você clica em "Gerar link" num log, depois de confirmar. Token, pasta pessoal e IPs saem antes.')],
-  [_t('Relatórios de crash'), _t('Só quando você clica em "Enviar ao suporte". Vai sem nick e sem UUID: versões, sistema, memória, o relatório do crash e o log do jogo (já limpos). Ficam 90 dias.')],
+  [_t('Relatórios de crash'), _t('Só quando você clica em "Enviar ao suporte". Vai sem a sua conta: versões, sistema, memória, o relatório do crash e o log do jogo, sem tokens, UUIDs, IPs e a sua pasta de usuário. O chat que estiver no log vai junto. Ficam 90 dias.')],
 ] as const
 </script>
 

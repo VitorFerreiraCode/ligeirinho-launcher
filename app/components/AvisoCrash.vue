@@ -37,7 +37,7 @@ function verLog() {
   <Modal :aberto="!!aviso" :titulo="t('O jogo fechou com erro')" largo @fechar="fecharCrash()">
     <p v-if="aviso?.crash.resumo" class="causa"><code>{{ aviso.crash.resumo }}</code></p>
     <p>{{ t('Mods incompatíveis e pouca memória são as causas mais comuns.') }} <button type="button" class="link" @click="verLog">{{ t('Ver o que aconteceu') }}</button></p>
-    <p class="apagado pequeno">{{ t('Ao enviar, vão o log do jogo, o relatório do crash, o seu sistema e as versões. O seu nick, tokens e a sua pasta de usuário saem antes. Nada é enviado sem o seu clique.') }}</p>
+    <p class="apagado pequeno">{{ t('Ao enviar, vão o log do jogo, o relatório do crash, o seu sistema e as versões. Tokens, UUIDs, IPs e a sua pasta de usuário saem antes; o chat que estiver no log vai junto. Nada é enviado sem o seu clique.') }}</p>
     <p v-if="envio === 'enviado'" class="ok" role="status">{{ t('Enviado. Obrigado por ajudar a corrigir!') }}</p>
     <p v-if="erro" class="erro" role="alert">{{ erro }}</p>
     <template #botoes>

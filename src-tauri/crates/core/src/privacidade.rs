@@ -23,7 +23,19 @@ fn esconder_nicks(texto: &str) -> String {
         }
     }
     saida.push_str(resto);
-    saida
+    esconder_usuario(&saida)
+}
+
+/// `Setting user: <nick>`, que o jogo escreve ao abrir.
+fn esconder_usuario(texto: &str) -> String {
+    let marcador = "Setting user: ";
+    texto
+        .split_inclusive('\n')
+        .map(|l| match l.find(marcador) {
+            Some(i) => format!("{}<nick>{}", &l[..i + marcador.len()], if l.ends_with('\n') { "\n" } else { "" }),
+            None => l.to_string(),
+        })
+        .collect()
 }
 
 fn esconder_uuids(texto: &str) -> String {
@@ -76,5 +88,6 @@ mod testes {
         assert!(!limpo.contains("2001:db8"));
         assert!(limpo.contains("<nick> is <uuid>"));
         assert!(limpo.contains("<ipv6>"));
+        assert_eq!(limpar("[main/INFO]: Setting user: Steve\n[main/INFO]: ok"), "[main/INFO]: Setting user: <nick>\n[main/INFO]: ok");
     }
 }
