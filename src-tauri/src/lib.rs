@@ -1739,6 +1739,16 @@ async fn admin_salvar_cargos_discord(cargos: admin::CargosDiscord) -> Result<(),
 }
 
 #[tauri::command]
+async fn admin_versao_minima() -> Result<admin::VersaoMinima, String> {
+    no_painel!(versao_minima())
+}
+
+#[tauri::command]
+async fn admin_salvar_versao_minima(minima: String, mensagem: String) -> Result<(), String> {
+    no_painel!(salvar_versao_minima(&minima, &mensagem))
+}
+
+#[tauri::command]
 async fn admin_revogar_key(id: String) -> Result<(), String> {
     no_painel!(revogar_key(&id))
 }
@@ -2233,6 +2243,8 @@ pub fn run() {
             admin_cargos,
             admin_cargos_discord,
             admin_salvar_cargos_discord,
+            admin_versao_minima,
+            admin_salvar_versao_minima,
             admin_aprovar_item,
             admin_reprovar_item,
             admin_revogar_key,

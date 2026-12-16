@@ -21,6 +21,7 @@ use crate::{Erro, Resultado};
 const AVISO_MAX: usize = 1800;
 const NOTA_MAX: usize = 200;
 const MOTIVO_MAX: usize = 1000;
+const MENSAGEM_MINIMA_MAX: usize = 300;
 const KEYS_MAX: u32 = 50;
 const TIPOS_KEY: [&str; 6] = ["tester", "dev", "admin", "owner", "premium_beta", "premium_vitalicio"];
 const TEMPO_MAX: Duration = Duration::from_secs(30);
@@ -179,6 +180,15 @@ pub struct CargosDiscord {
     pub beta: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tester: Option<String>,
+}
+
+/// Versão mínima do launcher e o que aparece para quem está abaixo dela.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VersaoMinima {
+    #[serde(default, deserialize_with = "nulo")]
+    pub minima: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub mensagem: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -581,6 +591,19 @@ fn na_url(texto: &str) -> String {
     url::form_urlencoded::byte_serialize(texto.trim().as_bytes()).collect()
 }
 
+/// Versão no formato `1.2.3` ou `1.2.3-tester.4`.
+fn conferir_versao(versao: &str) -> Resultado<&str> {
+    let versao = versao.trim();
+    let (base, extra) = versao.split_once('-').map_or((versao, None), |(b, e)| (b, Some(e)));
+    let numeros: Vec<&str> = base.split('.').collect();
+    let base_ok = numeros.len() == 3 && numeros.iter().all(|n| n.parse::<u32>().is_ok());
+    let extra_ok = extra.is_none_or(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_alphanumeric() || c == '.'));
+    if !base_ok || !extra_ok {
+        return Err(Erro::Validacao("Escreva a versão no formato 1.2.3.".into()));
+    }
+    Ok(versao)
+}
+
 fn conferir_nota(nota: &str) -> Resultado<&str> {
     let nota = nota.trim();
     if nota.chars().count() > NOTA_MAX {
@@ -701,6 +724,19 @@ impl Painel<'_> {
             return Err(Erro::Validacao("Escolha o cargo de tester.".into()));
         }
         self.mandar(Method::PUT, "/v1/admin/cargos-discord", Some(json!(cargos))).await.map(drop)
+    }
+
+    pub async fn versao_minima(&self) -> Resultado<VersaoMinima> {
+        self.ler("/v1/launcher/minima").await
+    }
+
+    pub async fn salvar_versao_minima(&self, minima: &str, mensagem: &str) -> Resultado<()> {
+        let mensagem = mensagem.trim();
+        if mensagem.chars().count() > MENSAGEM_MINIMA_MAX {
+            return Err(Erro::Validacao(format!("A mensagem passou de {MENSAGEM_MINIMA_MAX} caracteres.")));
+        }
+        let dados = json!({ "minima": conferir_versao(minima)?, "mensagem": mensagem });
+        self.mandar(Method::PUT, "/v1/admin/launcher/minima", Some(dados)).await.map(drop)
     }
 
     pub async fn online(&self) -> Resultado<Online> {
