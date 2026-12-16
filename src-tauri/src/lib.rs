@@ -13,6 +13,7 @@ use ligeirinho_core::client_mod;
 use ligeirinho_core::config::{self, Config};
 use ligeirinho_core::contas::{CodigoDispositivo, Conta, Contas};
 use ligeirinho_core::conteudo::{self, Alvo, Instalado, Pagina};
+use ligeirinho_core::desempenho::{self, Computador, Perfil};
 use ligeirinho_core::instancias::{self, Instancia};
 use ligeirinho_core::modpack;
 use ligeirinho_core::cosmeticos::{self, Catalogo, Cosmeticos, Equipados, Eu, Tipo};
@@ -426,15 +427,22 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
     let preparada = iniciar::preparar(&http, &pastas, &id, progresso.clone()).await.texto()?;
     progresso(Etapa::Iniciando);
 
-    // Memória pelo tamanho do modpack (mais mods, mais memória), sem passar da metade da RAM,
-    // a menos que o jogador tenha escolhido um valor nas Configurações.
-    let total = system::memoria_total_mb();
-    let cfg = config::ler(&pastas, total);
+    // Memória e Java pelo computador, pela versão, pelos mods e pelo perfil. O perfil da própria
+    // instância vale sobre as Configurações, inclusive sobre a memória escolhida lá.
+    let pc = Computador::este();
+    let cfg = config::ler(&pastas, pc.memoria_mb);
     let instancia = alvo(pasta).ok();
-    let memoria = cfg
-        .memoria_mb
-        .unwrap_or_else(|| conteudo::memoria_recomendada(total, instancia.as_ref().map(conteudo::quantos_mods_ligados).unwrap_or(0)));
+    let so_dela = instancias::achar(&pastas, pasta).and_then(|i| i.perfil).and_then(|t| Perfil::de_texto(&t));
+    let perfil = so_dela.or_else(|| Perfil::de_texto(&cfg.perfil)).unwrap_or_default();
+    let java = preparada.versao_java();
+    let memoria = cfg.memoria_mb.filter(|_| so_dela.is_none()).unwrap_or_else(|| {
+        let mods = instancia.as_ref().map(conteudo::quantos_mods_ligados).unwrap_or(0);
+        desempenho::memoria_mb(perfil, pc.memoria_mb, java, mods)
+    });
     let mut jvm_extra = cfg.argumentos_jvm();
+    let boost = instancia.as_ref().is_some_and(conteudo::boost_ativo);
+    let do_perfil = desempenho::argumentos(perfil, pc, java, memoria, boost, &jvm_extra);
+    jvm_extra.extend(do_perfil);
     // Backup dos mundos antes de abrir (é no JOGAR que o client e os mods se atualizam).
     if cfg.backup_automatico {
         let (p, inst) = (pastas.clone(), pasta.to_string());
@@ -442,17 +450,6 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
             Ok(Ok(n)) if n > 0 => drop(log_jogo(&app, format!("[Ligeirinho] backup automático de {n} mundo(s) feito"))),
             Ok(Err(e)) => drop(log_jogo(&app, format!("[Ligeirinho] não deu para fazer o backup dos mundos: {e}"))),
             _ => {}
-        }
-    }
-    // Boost ligado: G1 ajustado para cliente (menos travadinhas de coleta de lixo).
-    if let Some(a) = &instancia
-        && conteudo::boost_ativo(a)
-    {
-        jvm_extra.extend(conteudo::JVM_BOOST.iter().map(|f| f.to_string()));
-        // Memória inicial = máxima: o Java não perde tempo crescendo a memória durante o jogo.
-        // Só em PC com 8 GB ou mais: com pouca RAM, separar tudo de uma vez tira memória do sistema.
-        if total >= 8192 {
-            jvm_extra.push(format!("-Xms{memoria}M"));
         }
     }
     if pasta == INSTANCIA_PVP {
@@ -490,9 +487,6 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
             jvm_extra.push("-Dligeirinho.loginDev=true".into());
         }
     }
-    // Java 8 sem Boost: G1 ajustado no lugar do coletor padrão (o Boost já traz o dele).
-    let por_versao = iniciar::flags_por_versao(preparada.componente_java(), &jvm_extra);
-    jvm_extra.extend(por_versao);
     // Notebook com duas placas: o jogo abre na dedicada, sempre e sem perguntar (sem efeito
     // com uma placa só).
     let gpus = ligeirinho_core::gpu::detectar();
@@ -1111,14 +1105,18 @@ fn backup_abrir_pasta(instancia: String) -> Result<(), String> {
 struct ConfigTela {
     config: Config,
     memoria_total_mb: u64,
-    memoria_automatica_mb: u32,
+    /// Memória automática de cada perfil numa versão nova sem mods, para a tela mostrar.
+    memoria_por_perfil: std::collections::BTreeMap<&'static str, u32>,
 }
 
 #[tauri::command]
 fn config_ler() -> Result<ConfigTela, String> {
     let pastas = pastas()?;
     let total = system::memoria_total_mb();
-    Ok(ConfigTela { config: config::ler(&pastas, total), memoria_total_mb: total, memoria_automatica_mb: conteudo::memoria_recomendada(total, 0) })
+    let memoria_por_perfil = [("leve", Perfil::Leve), ("equilibrado", Perfil::Equilibrado), ("maximo", Perfil::Maximo)]
+        .map(|(id, p)| (id, desempenho::memoria_mb(p, total, 21, 0)))
+        .into();
+    Ok(ConfigTela { config: config::ler(&pastas, total), memoria_total_mb: total, memoria_por_perfil })
 }
 
 #[tauri::command]
@@ -1954,6 +1952,12 @@ fn instancias_icone(id: String, icone: String, imagem: Option<String>) -> Result
     instancias::definir_icone(&pastas()?, &id, &icone, imagem.as_deref()).texto()
 }
 
+/// Perfil de desempenho só desta instância; sem `perfil`, ela segue as Configurações.
+#[tauri::command]
+fn instancias_perfil(id: String, perfil: Option<String>) -> Result<Instancia, String> {
+    instancias::definir_perfil(&pastas()?, &id, perfil.as_deref()).texto()
+}
+
 #[tauri::command]
 fn instancias_abrir_pasta(id: String) -> Result<(), String> {
     let i = instancias::achar(&pastas()?, &id).ok_or("Instância não encontrada.")?;
@@ -2237,6 +2241,7 @@ pub fn run() {
             instancias_remover,
             instancias_abrir_pasta,
             instancias_icone,
+            instancias_perfil,
             instancias_atalho,
             instancias_reparar,
             logs_listar,

@@ -56,20 +56,6 @@ pub struct Opcoes {
     pub servidor: Option<String>,
 }
 
-/// Flags do Java por versão, quando o jogador e o Boost não escolheram outras.
-/// Java 8 (até a 1.16) usa o coletor Parallel por padrão, que trava o jogo a cada coleta;
-/// o G1 ajustado para cliente deixa os quadros mais constantes. Do Java 17 em diante o G1 já é o padrão.
-pub fn flags_por_versao(componente_java: &str, ja_tem: &[String]) -> Vec<String> {
-    let escolheu_gc = ja_tem.iter().any(|a| a.starts_with("-XX:+Use") && a.ends_with("GC"));
-    if escolheu_gc || componente_java != java::COMPONENTE_LEGADO {
-        return Vec::new();
-    }
-    ["-XX:+UseG1GC", "-XX:+UnlockExperimentalVMOptions", "-XX:G1NewSizePercent=20", "-XX:G1ReservePercent=20", "-XX:MaxGCPauseMillis=50", "-XX:G1HeapRegionSize=16M"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect()
-}
-
 fn lote(f: &AoAvancar, etapa: fn(ProgressoLote) -> Etapa) -> AoProgredir {
     let f = f.clone();
     Arc::new(move |p| f(etapa(p)))
@@ -202,9 +188,9 @@ pub async fn reparar(http: &reqwest::Client, pastas: &Pastas, id: &str, ao_avanc
 }
 
 impl Preparada {
-    /// Componente do Java da Mojang que esta versão usa (`jre-legacy` é o Java 8).
-    pub fn componente_java(&self) -> &str {
-        componente_de(&self.versao)
+    /// Versão do Java que esta versão do jogo usa (8 nas antigas, que não dizem).
+    pub fn versao_java(&self) -> u32 {
+        self.versao.java_version.as_ref().map_or(8, |j| j.major_version)
     }
 }
 
@@ -393,14 +379,6 @@ pub fn iniciar(p: &Preparada, pastas: &Pastas, sessao: &Sessao, op: &Opcoes, ao_
 #[cfg(test)]
 mod testes {
     use super::*;
-
-    #[test]
-    fn g1_so_no_java_8_e_sem_escolha_do_jogador() {
-        assert!(flags_por_versao("jre-legacy", &[]).contains(&"-XX:+UseG1GC".to_string()));
-        assert!(flags_por_versao("java-runtime-epsilon", &[]).is_empty());
-        assert!(flags_por_versao("jre-legacy", &["-XX:+UseZGC".into()]).is_empty());
-        assert!(!flags_por_versao("jre-legacy", &["-XX:+UseStringDeduplication".into()]).is_empty());
-    }
 
     fn args_com_servidor(json: serde_json::Value, servidor: &str) -> Vec<String> {
         let p = Preparada {

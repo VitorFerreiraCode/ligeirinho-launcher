@@ -90,7 +90,9 @@ mod testes {
     async fn manda_a_versao_e_avisa_no_426() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static AVISOS: AtomicUsize = AtomicUsize::new(0);
-        ao_recusar(|| drop(AVISOS.fetch_add(1, Ordering::SeqCst)));
+        ao_recusar(|| {
+            AVISOS.fetch_add(1, Ordering::SeqCst);
+        });
         let (api, h) = crate::conta::testes::servidor("426 Upgrade Required", r#"{"erro":"desatualizado","minima":"9.0.0"}"#).await;
         let r = reqwest::Client::new().get(&api).enviar_api().await.unwrap();
         assert_eq!(r.status(), 426);

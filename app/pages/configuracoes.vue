@@ -5,7 +5,7 @@ import { infoApp, noTauri, type InfoApp } from '~/composables/useNucleo'
 import { textoClient, useClient, verificarClient } from '~/composables/useClient'
 import { useAdmin } from '~/composables/useAdmin'
 import { abrirDiscord, cancelarVinculoDiscord, desvincularDiscord, textoVinculo, vincularDiscord } from '~/composables/useDiscord'
-import type { Config, ConfigTela } from '~/composables/useConfig'
+import { PERFIS, type Config, type ConfigTela } from '~/composables/useConfig'
 import type { Idioma } from '~/composables/useIdioma'
 
 const CATEGORIAS = [
@@ -83,21 +83,14 @@ const resolucao = computed({
   },
 })
 
-// Perfil do Java: o jogador escolhe em vez de digitar flags. O texto só aparece no personalizado.
-const FLAGS_DESEMPENHO = '-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=50 -XX:G1HeapRegionSize=16M'
+// Argumentos do Java: automáticos (pelo perfil) ou do jogador. O texto só aparece no personalizado.
 const personalizado = ref(false)
-const perfilJava = computed({
-  get: () => {
-    const a = cfg.value?.jvmExtra.trim() ?? ''
-    if (personalizado.value) return 'personalizado'
-    if (!a) return 'padrao'
-    return a === FLAGS_DESEMPENHO ? 'desempenho' : 'personalizado'
-  },
+const argumentosJava = computed({
+  get: () => (personalizado.value || cfg.value?.jvmExtra.trim() ? 'personalizado' : 'automatico'),
   set: (v: string) => {
     if (!cfg.value) return
     personalizado.value = v === 'personalizado'
-    if (v === 'padrao') cfg.value.jvmExtra = ''
-    else if (v === 'desempenho') cfg.value.jvmExtra = FLAGS_DESEMPENHO
+    if (v === 'automatico') cfg.value.jvmExtra = ''
   },
 })
 
@@ -275,23 +268,28 @@ watch(
 
         <section v-if="secao === 'java'" class="cartao secao">
           <h2 class="titulo">{{ t('Java e memória') }}</h2>
+          <div class="campo">
+            <div class="rotulo-campo">
+              <span>{{ t('Perfil de desempenho') }}</span>
+              <small class="apagado">{{ t('O Ligeirinho escolhe a memória e o Java pelo seu PC, pela versão do jogo e pelos mods.') }} {{ t('Dá para escolher outro só para uma instância, no menu dela em Instâncias.') }}</small>
+            </div>
+            <Seletor v-model="cfg.perfil" :rotulo="t('Perfil de desempenho')" :opcoes="PERFIS.map((p) => ({ valor: p.id, rotulo: t(p.rotulo) }))" />
+          </div>
+          <p class="apagado">{{ t(PERFIS.find((p) => p.id === cfg!.perfil)?.detalhe ?? '') }}</p>
           <div class="rotulo-campo">
             <span>{{ t('Memória do jogo') }}</span>
             <small class="apagado">{{ t('Arraste para escolher. O PC tem {total}; a linha verde é o recomendado para os seus mods.', { total: `${(tela.memoriaTotalMb / 1024).toLocaleString(localidade(), { maximumFractionDigits: 1 })} GB` }) }}</small>
           </div>
-          <BarraMemoria v-model="cfg.memoriaMb" :total-mb="tela.memoriaTotalMb" :recomendado-mb="tela.memoriaAutomaticaMb" />
+          <BarraMemoria v-model="cfg.memoriaMb" :total-mb="tela.memoriaTotalMb" :recomendado-mb="tela.memoriaPorPerfil[cfg.perfil]" />
 
           <div class="campo">
             <div class="rotulo-campo">
-              <span>{{ t('Perfil do Java') }}</span>
-              <small class="apagado">{{ t('O padrão já escolhe o melhor para cada versão. O de desempenho deixa os quadros mais constantes em PCs com pouca memória.') }}</small>
+              <span>{{ t('Argumentos do Java') }}</span>
+              <small class="apagado">{{ t('Escolhidos pelo perfil acima. Mude só se souber o que está fazendo.') }}</small>
             </div>
-            <Seletor
-              v-model="perfilJava"
-              :opcoes="[{ valor: 'padrao', rotulo: t('Padrão do Ligeirinho') }, { valor: 'desempenho', rotulo: t('Desempenho') }, { valor: 'personalizado', rotulo: t('Personalizado') }]"
-            />
+            <Seletor v-model="argumentosJava" :rotulo="t('Argumentos do Java')" :opcoes="[{ valor: 'automatico', rotulo: t('Automáticos') }, { valor: 'personalizado', rotulo: t('Personalizado') }]" />
           </div>
-          <div v-if="perfilJava === 'personalizado'" class="rotulo-campo">
+          <div v-if="argumentosJava === 'personalizado'" class="rotulo-campo">
             <label for="jvm">{{ t('Argumentos do Java') }}</label>
             <small class="apagado">{{ t('Separados por espaço, por exemplo') }} <code>-XX:+UseG1GC</code>. {{ t('Memória (-Xmx/-Xms), classpath e agentes são ignorados.') }}</small>
             <input id="jvm" v-model="cfg.jvmExtra" type="text" class="texto" spellcheck="false" placeholder="-XX:+UseG1GC">

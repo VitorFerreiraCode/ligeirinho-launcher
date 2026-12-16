@@ -15,6 +15,7 @@ pub mod config;
 pub mod conta;
 pub mod contas;
 pub mod crash;
+pub mod desempenho;
 pub mod dispositivo;
 pub mod conteudo;
 pub mod cosmeticos;
