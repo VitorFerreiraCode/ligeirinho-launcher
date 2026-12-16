@@ -210,6 +210,76 @@ pub struct ContaAdmin {
     pub discord_id: Option<String>,
 }
 
+/// Tudo o que o painel mostra de um jogador.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FichaConta {
+    pub uuid: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub nome: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub nivel: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub selos: Vec<String>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub premium: PremiumConta,
+    #[serde(default)]
+    pub discord_id: Option<String>,
+    #[serde(default, deserialize_with = "data")]
+    pub primeiro_login_em: Option<String>,
+    #[serde(default, deserialize_with = "data")]
+    pub ultimo_acesso: Option<String>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub keys: Vec<KeyConta>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub dispositivos: Vec<Dispositivo>,
+    #[serde(default)]
+    pub suspensa: Option<Suspensao>,
+    #[serde(default, deserialize_with = "quantos")]
+    pub bugs: u64,
+    #[serde(default, deserialize_with = "quantos")]
+    pub relatos_uteis: u64,
+}
+
+/// Key resgatada pela conta: só o que a ficha mostra.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyConta {
+    #[serde(default, deserialize_with = "nulo")]
+    pub tipo: String,
+    #[serde(default, deserialize_with = "data")]
+    pub resgatada_em: Option<String>,
+    #[serde(default, deserialize_with = "data")]
+    pub expira_em: Option<String>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub revogada: bool,
+}
+
+/// Computador em que a conta entrou.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Dispositivo {
+    #[serde(deserialize_with = "texto")]
+    pub id: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub nome: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub so: String,
+    #[serde(default, deserialize_with = "data")]
+    pub ultimo_uso: Option<String>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub ativo: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Suspensao {
+    #[serde(default, deserialize_with = "nulo")]
+    pub motivo: String,
+    /// `None` = sem prazo.
+    #[serde(default, deserialize_with = "data")]
+    pub ate: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Online {
@@ -397,6 +467,14 @@ fn texto<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
         Value::Object(o) if o.get("nome").is_some_and(Value::is_string) => Ok(o["nome"].as_str().unwrap_or_default().to_string()),
         _ => Err(serde::de::Error::custom("esperava um texto")),
     }
+}
+
+/// Quantidade, ou a lista inteira: a ficha só mostra quantos são.
+fn quantos<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Array(lista) => lista.len() as u64,
+        v => v.as_u64().unwrap_or_default(),
+    })
 }
 
 /// Data em texto (ISO) ou em milissegundos; a tela recebe sempre texto.
@@ -685,6 +763,38 @@ impl Painel<'_> {
 
     pub async fn contas(&self, busca: &str) -> Resultado<Vec<ContaAdmin>> {
         self.ler(&format!("/v1/admin/contas?busca={}", na_url(busca))).await
+    }
+
+    pub async fn conta(&self, uuid: &str) -> Resultado<FichaConta> {
+        self.ler(&format!("/v1/admin/contas/{}", conferir_id(uuid)?)).await
+    }
+
+    /// Suspende a conta até `ate` (ISO), ou sem prazo.
+    pub async fn suspender_conta(&self, uuid: &str, motivo: &str, ate: Option<&str>) -> Resultado<()> {
+        let motivo = motivo.trim();
+        if motivo.is_empty() {
+            return Err(Erro::Validacao("Conte o motivo da suspensão.".into()));
+        }
+        if motivo.chars().count() > MOTIVO_MAX {
+            return Err(Erro::Validacao(format!("O motivo passou de {MOTIVO_MAX} caracteres.")));
+        }
+        let mut dados = json!({ "motivo": motivo });
+        if let Some(quando) = ate.filter(|q| !q.is_empty()) {
+            if !chrono::DateTime::parse_from_rfc3339(quando).is_ok_and(|q| q > chrono::Utc::now()) {
+                return Err(Erro::Validacao("O prazo da suspensão precisa ser uma data futura.".into()));
+            }
+            dados["ate"] = quando.into();
+        }
+        self.mandar(Method::POST, &format!("/v1/admin/contas/{}/suspender", conferir_id(uuid)?), Some(dados)).await.map(drop)
+    }
+
+    pub async fn reativar_conta(&self, uuid: &str) -> Resultado<()> {
+        self.mandar(Method::DELETE, &format!("/v1/admin/contas/{}/suspensao", conferir_id(uuid)?), None).await.map(drop)
+    }
+
+    pub async fn remover_dispositivo(&self, uuid: &str, id: &str) -> Resultado<()> {
+        let caminho = format!("/v1/admin/contas/{}/dispositivos/{}", conferir_id(uuid)?, conferir_id(id)?);
+        self.mandar(Method::DELETE, &caminho, None).await.map(drop)
     }
 
     /// Cargos que existem no servidor do Discord.

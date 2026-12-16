@@ -1724,6 +1724,26 @@ async fn admin_contas(busca: String) -> Result<Vec<admin::ContaAdmin>, String> {
 }
 
 #[tauri::command]
+async fn admin_conta(uuid: String) -> Result<admin::FichaConta, String> {
+    no_painel!(conta(&uuid))
+}
+
+#[tauri::command]
+async fn admin_suspender_conta(uuid: String, motivo: String, ate: Option<String>) -> Result<(), String> {
+    no_painel!(suspender_conta(&uuid, &motivo, ate.as_deref()))
+}
+
+#[tauri::command]
+async fn admin_reativar_conta(uuid: String) -> Result<(), String> {
+    no_painel!(reativar_conta(&uuid))
+}
+
+#[tauri::command]
+async fn admin_remover_dispositivo(uuid: String, id: String) -> Result<(), String> {
+    no_painel!(remover_dispositivo(&uuid, &id))
+}
+
+#[tauri::command]
 async fn admin_cargos() -> Result<Vec<admin::CargoDiscord>, String> {
     no_painel!(cargos())
 }
@@ -2230,6 +2250,10 @@ pub fn run() {
             admin_keys,
             admin_criar_keys,
             admin_contas,
+            admin_conta,
+            admin_suspender_conta,
+            admin_reativar_conta,
+            admin_remover_dispositivo,
             admin_cargos,
             admin_cargos_discord,
             admin_salvar_cargos_discord,
