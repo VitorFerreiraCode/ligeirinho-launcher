@@ -1324,6 +1324,76 @@ mod testes {
     }
 
     #[tokio::test]
+    async fn le_a_ficha_do_jogador() {
+        let (_d, p) = com_sessao();
+        let http = reqwest::Client::new();
+        let (api, h) = servidor(
+            "200 OK",
+            r#"{"uuid":"u-1","nome":"Ana","nivel":"tester","selos":["beta"],"premium":{"ativo":true,"vitalicio":true},"discordId":"42",
+                "primeiroLoginEm":1764547200000,"ultimoAcesso":"2026-12-16T00:00:00Z",
+                "keys":[{"id":1,"tipo":"tester","resgatadaEm":"2026-12-01T00:00:00Z","expiraEm":null,"revogada":true}],
+                "dispositivos":[{"id":7,"nome":"PC","so":"linux","ultimoUso":1764547200000,"ativo":true},{"id":"d-8","nome":null,"so":null}],
+                "suspensa":{"motivo":"Trapaça","ate":"2027-01-01T00:00:00Z"},"bugs":3,"relatosUteis":[{"id":1},{"id":2}]}"#,
+        )
+        .await;
+        let f = Painel { http: &http, api: &api, pastas: &p }.conta("u-1").await.unwrap();
+        assert!(h.await.unwrap().starts_with("GET /v1/admin/contas/u-1 "));
+        assert_eq!((f.nome.as_str(), f.nivel.as_str(), f.selos[0].as_str(), f.discord_id.as_deref()), ("Ana", "tester", "beta", Some("42")));
+        assert!(f.premium.vitalicio && f.keys[0].revogada && f.keys[0].resgatada_em.is_some());
+        assert_eq!(f.primeiro_login_em.as_deref(), Some("2025-12-01T00:00:00+00:00"));
+        assert_eq!((f.dispositivos[0].id.as_str(), f.dispositivos[0].ativo), ("7", true));
+        assert!(f.dispositivos[1].nome.is_empty() && !f.dispositivos[1].ativo);
+        let s = f.suspensa.as_ref().unwrap();
+        assert_eq!((s.motivo.as_str(), s.ate.as_deref()), ("Trapaça", Some("2027-01-01T00:00:00Z")));
+        assert_eq!((f.bugs, f.relatos_uteis), (3, 2), "número ou lista");
+        let tela = serde_json::to_string(&f).unwrap();
+        assert!(["\"ultimoAcesso\"", "\"ultimoUso\"", "\"resgatadaEm\"", "\"relatosUteis\":2"].iter().all(|c| tela.contains(c)), "{tela}");
+
+        // Conta nova, quase tudo vazio.
+        let (api, _h) = servidor("200 OK", r#"{"uuid":"u-2","nome":"Bia","nivel":null,"selos":null,"premium":null,"keys":null,"dispositivos":null,"suspensa":null,"bugs":null}"#).await;
+        let f = Painel { http: &http, api: &api, pastas: &p }.conta("u-2").await.unwrap();
+        assert!(f.suspensa.is_none() && f.keys.is_empty() && f.dispositivos.is_empty() && !f.premium.ativo);
+        assert_eq!((f.bugs, f.relatos_uteis), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn suspende_reativa_e_remove_computador() {
+        let (_d, p) = com_sessao();
+        let http = reqwest::Client::new();
+        let ok = ("200 OK", r#"{"ok":true}"#);
+        let (api, h) = servidor_em_ordem(vec![ok, ok, ok, ok]).await;
+        let painel = Painel { http: &http, api: &api, pastas: &p };
+        let ate = (chrono::Utc::now() + chrono::Duration::days(7)).to_rfc3339();
+        painel.suspender_conta("u-1", " Trapaça ", Some(&ate)).await.unwrap();
+        painel.suspender_conta("u-1", "Trapaça", None).await.unwrap();
+        painel.reativar_conta("u-1").await.unwrap();
+        painel.remover_dispositivo("u-1", "7").await.unwrap();
+        let pedidos = h.await.unwrap();
+        let enviado = |i: usize| serde_json::from_str::<Value>(pedidos[i].split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert!(pedidos[0].starts_with("POST /v1/admin/contas/u-1/suspender "), "{}", pedidos[0]);
+        assert_eq!(enviado(0), json!({ "motivo": "Trapaça", "ate": ate }));
+        assert_eq!(enviado(1), json!({ "motivo": "Trapaça" }), "sem prazo não manda a data");
+        assert!(pedidos[2].starts_with("DELETE /v1/admin/contas/u-1/suspensao "), "{}", pedidos[2]);
+        assert!(pedidos[3].starts_with("DELETE /v1/admin/contas/u-1/dispositivos/7 "), "{}", pedidos[3]);
+
+        // Pedido inválido nem sai daqui.
+        let painel = Painel { http: &http, api: "http://127.0.0.1:9", pastas: &p };
+        let longo = "a".repeat(MOTIVO_MAX + 1);
+        for (uuid, motivo, ate) in [
+            ("u-1", "  ", None),
+            ("u-1", longo.as_str(), None),
+            ("u-1", "x", Some("amanhã")),
+            ("u-1", "x", Some("2020-01-01T00:00:00Z")),
+            ("../u-1", "x", None),
+        ] {
+            assert!(matches!(painel.suspender_conta(uuid, motivo, ate).await, Err(Erro::Validacao(_))), "{uuid} {ate:?}");
+        }
+        assert!(matches!(painel.conta("a/b").await, Err(Erro::Validacao(_))));
+        assert!(matches!(painel.reativar_conta("").await, Err(Erro::Validacao(_))));
+        assert!(matches!(painel.remover_dispositivo("u-1", "../7").await, Err(Erro::Validacao(_))));
+    }
+
+    #[tokio::test]
     async fn le_o_detalhe_do_teste_nos_dois_formatos() {
         let (_d, p) = com_sessao();
         let http = reqwest::Client::new();
