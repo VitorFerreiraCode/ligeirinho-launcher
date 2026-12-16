@@ -98,7 +98,28 @@ export interface ItemAdmin {
   relatos: RelatoTeste[]
 }
 
+/** Dados soltos da API: texto ou objeto com um valor por campo. */
+export type Detalhes = string | Record<string, string | number | null> | null
+
+export interface BugAdmin {
+  id: string
+  titulo: string
+  descricao: string
+  onde: string
+  conta: { nome: string; uuid: string | null; discordId: string | null } | null
+  versoes: Detalhes
+  sistema: Detalhes
+  printUrl: string | null
+  logUrl: string | null
+  status: string
+  util: boolean
+  em: string | null
+}
+
 export interface RelatoTeste {
+  /** null = a API não mandou: não dá para marcar como útil. */
+  id: string | null
+  util: boolean
   tester: string
   status: 'funcionando' | 'com_bug' | 'nao_funciona'
   mensagem: string

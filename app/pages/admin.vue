@@ -6,6 +6,7 @@ import { noTauri } from '~/composables/useNucleo'
 const ABAS = [
   { id: 'testes', rotulo: _t('Testes') },
   { id: 'keys', rotulo: _t('Keys') },
+  { id: 'bugs', rotulo: _t('Bugs') },
   { id: 'online', rotulo: _t('Online') },
   { id: 'discord', rotulo: _t('Discord') },
 ] as const
@@ -55,6 +56,7 @@ function tecla(e: KeyboardEvent) {
     <div id="painel-aba" class="aba" role="tabpanel" :aria-labelledby="`aba-${aba}`">
       <AdminTestes v-if="aba === 'testes'" />
       <AdminKeys v-else-if="aba === 'keys'" />
+      <AdminBugs v-else-if="aba === 'bugs'" />
       <AdminOnline v-else-if="aba === 'online'" />
       <AdminDiscord v-else />
     </div>

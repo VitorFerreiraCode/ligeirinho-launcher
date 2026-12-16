@@ -317,6 +317,11 @@ pub struct Resumo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Relato {
+    /// `None` numa API antiga: sem id não dá para marcar como útil.
+    #[serde(default, deserialize_with = "texto_ou_nada")]
+    pub id: Option<String>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub util: bool,
     #[serde(deserialize_with = "texto")]
     pub tester: String,
     /// `funcionando`, `com_bug` ou `nao_funciona`.
@@ -342,6 +347,39 @@ pub struct Veredito {
     pub status: String,
     #[serde(default, deserialize_with = "nulo")]
     pub mensagem: String,
+    #[serde(default, deserialize_with = "data")]
+    pub em: Option<String>,
+}
+
+/// Bug relatado por um jogador, pelo launcher ou pelo jogo.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bug {
+    #[serde(deserialize_with = "texto")]
+    pub id: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub titulo: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub descricao: String,
+    /// `launcher` ou `jogo`.
+    #[serde(default, deserialize_with = "nulo")]
+    pub onde: String,
+    #[serde(default)]
+    pub conta: Option<Pessoa>,
+    /// Texto ou objeto `{launcher, minecraft…}`: a tela mostra os dois.
+    #[serde(default)]
+    pub versoes: Option<Value>,
+    #[serde(default)]
+    pub sistema: Option<Value>,
+    #[serde(default)]
+    pub print_url: Option<String>,
+    #[serde(default)]
+    pub log_url: Option<String>,
+    /// `novo`, `confirmado` ou `resolvido`.
+    #[serde(default, deserialize_with = "nulo")]
+    pub status: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub util: bool,
     #[serde(default, deserialize_with = "data")]
     pub em: Option<String>,
 }
@@ -387,6 +425,21 @@ struct ErroApi {
 /// `null` vira o valor padrão.
 fn nulo<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) -> Result<T, D::Error> {
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
+/// Como [`texto`], mas pode faltar.
+fn texto_ou_nada<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match Option::<Value>::deserialize(d)? {
+        Some(v) => Some(texto(v).map_err(serde::de::Error::custom)?),
+        None => None,
+    })
+}
+
+fn conferir_status_bug(status: &str) -> Resultado<&str> {
+    if !matches!(status, "novo" | "confirmado" | "resolvido") {
+        return Err(Erro::Validacao("Status do bug inválido.".into()));
+    }
+    Ok(status)
 }
 
 /// Texto que pode vir como número (ids do banco) ou como `{nome}`.
@@ -705,6 +758,30 @@ impl Painel<'_> {
 
     pub async fn online(&self) -> Resultado<Online> {
         self.ler("/v1/admin/online").await
+    }
+
+    /// Bugs de um status, ou todos com `status` vazio.
+    pub async fn bugs(&self, status: &str) -> Resultado<Vec<Bug>> {
+        match status {
+            "" => self.ler("/v1/admin/bugs").await,
+            _ => self.ler(&format!("/v1/admin/bugs?status={}", conferir_status_bug(status)?)).await,
+        }
+    }
+
+    pub async fn mudar_bug(&self, id: &str, status: &str) -> Resultado<()> {
+        let dados = json!({ "status": conferir_status_bug(status)? });
+        self.mandar(Method::PATCH, &format!("/v1/admin/bugs/{}", conferir_id(id)?), Some(dados)).await.map(drop)
+    }
+
+    /// Marca o bug como útil: conta para a recompensa de quem relatou.
+    pub async fn bug_util(&self, id: &str) -> Resultado<()> {
+        self.mandar(Method::POST, &format!("/v1/admin/bugs/{}/util", conferir_id(id)?), None).await.map(drop)
+    }
+
+    /// Marca o relato de um item de teste como útil.
+    pub async fn relato_util(&self, teste: &str, item: &str, relato: &str) -> Resultado<()> {
+        let caminho = format!("/v1/admin/testes/{}/itens/{}/relatos/{}/util", conferir_id(teste)?, conferir_id(item)?, conferir_id(relato)?);
+        self.mandar(Method::POST, &caminho, None).await.map(drop)
     }
 
     pub async fn testes(&self) -> Resultado<Vec<Teste>> {

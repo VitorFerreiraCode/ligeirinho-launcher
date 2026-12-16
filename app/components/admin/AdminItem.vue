@@ -1,10 +1,18 @@
 <script setup lang="ts">
 // Um item do teste: PR, contadores, relatos (mensagem, print e log) e a decisão.
 import { invoke } from '@tauri-apps/api/core'
-import { quandoAdmin, type ItemAdmin, type RelatoTeste } from '~/composables/useAdmin'
+import { chamarAdmin, quandoAdmin, useAcaoAdmin, type ItemAdmin, type RelatoTeste } from '~/composables/useAdmin'
 
-defineProps<{ item: ItemAdmin; aberto: boolean }>()
+const props = defineProps<{ teste: string; item: ItemAdmin; aberto: boolean }>()
 defineEmits<{ aprovar: []; reprovar: [] }>()
+
+/** Relatos marcados agora: valem até a lista ser lida de novo. */
+const uteis = reactive(new Set<string>())
+const { ocupado, erro: erroUtil, agir } = useAcaoAdmin()
+const marcarUtil = (relato: string) => agir(async () => {
+  await chamarAdmin('admin_relato_util', { teste: props.teste, item: props.item.id, relato })
+  uteis.add(relato)
+})
 
 const STATUS = {
   em_teste: { rotulo: _t('Em teste'), classe: 'espera' },
@@ -69,8 +77,11 @@ async function abrirLink(url: string) {
             <button v-if="r.logUrl" type="button" class="link" @click="abrirLink(r.logUrl)">{{ t('Abrir log') }}</button>
           </div>
         </div>
+        <span v-if="r.util || (r.id && uteis.has(r.id))" class="etiqueta bom util">{{ t('Útil') }}</span>
+        <button v-else-if="r.id" type="button" class="botao-2 util" :disabled="ocupado" :aria-label="t('Marcar como útil o relato de {nome}', { nome: r.tester })" @click="marcarUtil(r.id)">{{ t('Marcar como útil') }}</button>
       </li>
     </ul>
+    <p v-if="erroUtil" class="erro" role="alert">{{ erroUtil }}</p>
     <p v-if="erroLink" class="erro" role="alert">{{ erroLink }}</p>
 
     <footer v-if="aberto && item.status === 'em_teste'" class="decisao">
@@ -111,6 +122,7 @@ h4 { margin: 0; font-size: 16px; font-weight: 700; }
 .miniatura:hover { border-color: var(--lilas); }
 .miniatura img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .corpo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.util { flex: none; align-self: flex-start; }
 .quem { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .mensagem { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
 .links { display: flex; gap: 16px; flex-wrap: wrap; }
