@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { useVersaoMinima } from '~/composables/useClient'
+import { useJogo } from '~/composables/useJogo'
 
 // Lazy: o código destas telas só carrega quando elas aparecem.
 const minima = useVersaoMinima()
+const jogo = useJogo()
 </script>
 
 <template>
@@ -16,6 +18,7 @@ const minima = useVersaoMinima()
     </main>
     <Paleta />
     <GuiaInicial />
+    <LazyAvisoCrash v-if="jogo.crash" />
     <LazyVersaoMinima v-if="minima" />
   </div>
 </template>

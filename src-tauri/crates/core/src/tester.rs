@@ -31,7 +31,7 @@ const LOG_MAX: usize = 2 * 1024 * 1024;
 const LOG_LEITURA_MAX: u64 = 16 * 1024 * 1024;
 const TEMPO_MAX: Duration = Duration::from_secs(20);
 /// Prints e log podem demorar numa conexão lenta.
-const TEMPO_ENVIO: Duration = Duration::from_secs(180);
+pub(crate) const TEMPO_ENVIO: Duration = Duration::from_secs(180);
 
 /// O que fica no disco: o token só cifrado.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -321,12 +321,12 @@ fn validar_resposta(r: &Resposta) -> Resultado<String> {
     Ok(mensagem.to_string())
 }
 
-/// Arquivo do multipart do relato.
-struct Arquivo {
-    campo: String,
-    nome: String,
-    mime: &'static str,
-    bytes: Vec<u8>,
+/// Arquivo do multipart do relato (também do suporte: crash e bug).
+pub(crate) struct Arquivo {
+    pub campo: String,
+    pub nome: String,
+    pub mime: &'static str,
+    pub bytes: Vec<u8>,
 }
 
 /// Print em data URL: confere o tamanho e o formato pelos bytes, não pelo que a URL diz.
@@ -374,7 +374,7 @@ fn comprimir(texto: &str) -> Vec<u8> {
 }
 
 /// Tira os dados sensíveis e, acima de 2 MB, comprime (cortando o início se ainda não couber).
-fn preparar_log(texto: &str) -> Arquivo {
+pub(crate) fn preparar_log(texto: &str) -> Arquivo {
     let limpo = crate::logs::limpar(texto);
     if limpo.len() <= LOG_MAX {
         return Arquivo { campo: "log".into(), nome: "latest.log".into(), mime: "text/plain", bytes: limpo.into_bytes() };
@@ -410,7 +410,7 @@ fn montar_relato(respostas: &[Resposta], sistema: &Sistema, log: Option<String>)
     Ok((serde_json::json!({ "itens": itens, "sistema": sistema }).to_string(), arquivos))
 }
 
-fn formulario(json: &str, arquivos: &[Arquivo]) -> reqwest::multipart::Form {
+pub(crate) fn formulario(json: &str, arquivos: &[Arquivo]) -> reqwest::multipart::Form {
     arquivos.iter().fold(reqwest::multipart::Form::new().text("json", json.to_string()), |form, a| {
         let parte = reqwest::multipart::Part::bytes(a.bytes.clone()).file_name(a.nome.clone()).mime_str(a.mime).expect("mime fixo é válido");
         form.part(a.campo.clone(), parte)

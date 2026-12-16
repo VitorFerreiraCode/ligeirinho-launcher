@@ -74,7 +74,7 @@ const SERVICOS = [
   ['GitHub', _t('Conferir e baixar atualizações do launcher.')],
   [_t('Discord (no seu PC)'), _t('Se ligado, o Discord aberto no seu computador mostra o que você joga. Nada passa por servidores nossos.')],
   ['mclo.gs', _t('Só quando você clica em "Gerar link" num log, depois de confirmar. Token, pasta pessoal e IPs saem antes.')],
-  [_t('Relatórios de crash'), _t('Só se você ligar abaixo, ou clicar em "Enviar relatório". Vai sem nick e sem UUID: versões, sistema, a causa e o fim do log (já limpo). Ficam 90 dias.')],
+  [_t('Relatórios de crash'), _t('Só quando você clica em "Enviar ao suporte". Vai sem nick e sem UUID: versões, sistema, memória, o relatório do crash e o log do jogo (já limpos). Ficam 90 dias.')],
 ] as const
 </script>
 
@@ -102,8 +102,6 @@ const SERVICOS = [
     <p class="apagado dica">{{ t('Desligado, o launcher para de mandar a presença e de carregar os amigos. O download do Ligeirinho Client continua (ele só baixa arquivos, sem dados seus).') }}</p>
     <label class="marcar"><input v-model="cfg.mostrarServidor" type="checkbox" @change="salvar"> {{ t('Mostrar o servidor atual aos amigos e no Discord') }}</label>
     <p class="apagado dica">{{ t('Desligado por padrão. Quando ligado, o nome do servidor pode aparecer na sua presença.') }}</p>
-    <label class="marcar"><input v-model="cfg.relatorioCrash" type="checkbox" @change="salvar"> {{ t('Enviar relatório anônimo quando o jogo fechar com erro') }}</label>
-    <p class="apagado dica">{{ t('Ajuda a achar e corrigir os erros mais comuns. Desligado por padrão.') }}</p>
     <p v-if="cfg.escolhaPrivacidade" class="apagado dica">{{ t('Última escolha registrada em {data}; política {versao}.', { data: cfg.escolhaPrivacidade.data, versao: cfg.escolhaPrivacidade.versaoPolitica }) }}</p>
   </section>
 

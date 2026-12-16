@@ -61,6 +61,10 @@ struct Jogo {
     /// sido destruída na bandeja e, ao voltar, pega o estado daqui.
     instancia: Mutex<Option<String>>,
     log: Mutex<std::collections::VecDeque<String>>,
+    /// Memória (MB) e versão do Java da última partida, para o relatório de crash.
+    usado: Mutex<Option<(u32, u32)>>,
+    /// Último fechamento com erro (instância e causa), até o jogador fechar o aviso ou jogar de novo.
+    crash: Mutex<Option<(String, ligeirinho_core::crash::Crash)>>,
 }
 
 /// Mesmo limite do log na tela (LIMITE_LOG em useJogo.ts).
@@ -85,6 +89,7 @@ struct JogoAgora {
     fase: &'static str,
     instancia: Option<String>,
     log: Vec<String>,
+    crash: Option<(String, ligeirinho_core::crash::Crash)>,
 }
 
 /// Estado da partida para uma janela recém-criada (voltou da bandeja no meio do jogo).
@@ -101,7 +106,14 @@ fn jogo_agora(jogo: State<'_, Arc<Jogo>>) -> JogoAgora {
         fase,
         instancia: (fase != "parado").then(|| jogo.instancia.lock().unwrap().clone()).flatten(),
         log: jogo.log.lock().unwrap().iter().cloned().collect(),
+        crash: jogo.crash.lock().unwrap().clone(),
     }
+}
+
+/// O jogador fechou o aviso de crash: a janela recriada não o mostra de novo.
+#[tauri::command]
+fn crash_fechar(jogo: State<'_, Arc<Jogo>>) {
+    jogo.crash.lock().unwrap().take();
 }
 
 #[derive(Clone, Serialize)]
@@ -345,6 +357,8 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
     }
     *jogo.instancia.lock().unwrap() = Some(id.to_string());
     jogo.log.lock().unwrap().clear();
+    jogo.usado.lock().unwrap().take();
+    jogo.crash.lock().unwrap().take();
     let inicio = std::time::SystemTime::now();
     let (pasta_id, id_inst) = (pasta.clone(), id.to_string());
     tauri::async_runtime::spawn(async move {
@@ -370,20 +384,14 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
             app.exit(0);
             return;
         }
-        // Fechou com erro: a tela mostra a causa; com a opção ligada, o relatório vai sozinho.
+        // Fechou com erro: a tela mostra a causa. O relatório só vai se o jogador clicar em enviar.
         if let (Ok(codigo), Ok(p)) = (&resultado, Pastas::padrao())
-            && let Some(c) = ligeirinho_core::crash::analisar(&p, &pasta_id, inicio, *codigo)
+            && let Some(mut c) = ligeirinho_core::crash::analisar(&p, &pasta_id, inicio, *codigo)
         {
-            let _ = app.emit("jogo-crash", (&id_inst, &c));
-            if config::ler(&p, system::memoria_total_mb()).relatorio_crash {
-                let (app, id_inst) = (app.clone(), id_inst.clone());
-                tauri::async_runtime::spawn(async move {
-                    match enviar_crash(&app, &id_inst, &c).await {
-                        Ok(()) => drop(log_jogo(&app, "[Ligeirinho] relatório do crash enviado".to_string())),
-                        Err(e) => eprintln!("[crash] não enviou: {e}"),
-                    }
-                });
-            }
+            (c.memoria_mb, c.java) = jogo.usado.lock().unwrap().unzip();
+            let aviso = (id_inst, c);
+            *jogo.crash.lock().unwrap() = Some(aviso.clone());
+            let _ = app.emit("jogo-crash", aviso);
         }
         match resultado {
             Ok(codigo) => estado(EstadoJogo::Fechado { codigo }),
@@ -439,6 +447,7 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
         let mods = instancia.as_ref().map(conteudo::quantos_mods_ligados).unwrap_or(0);
         desempenho::memoria_mb(perfil, pc.memoria_mb, java, mods)
     });
+    *jogo.usado.lock().unwrap() = Some((memoria, java));
     let mut jvm_extra = cfg.argumentos_jvm();
     let boost = instancia.as_ref().is_some_and(conteudo::boost_ativo);
     let do_perfil = desempenho::argumentos(perfil, pc, java, memoria, boost, &jvm_extra);
@@ -536,7 +545,7 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
         }
     }
     let resultado = tokio::select! {
-        status = filho.wait() => Ok(status.texto()?.code()),
+        status = filho.wait() => Ok(codigo_de_saida(status.texto()?)),
         _ = fechar => {
             let _ = filho.kill().await;
             Ok(None)
@@ -550,6 +559,18 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
         bandeja::mostrar(app);
     }
     resultado
+}
+
+/// Código do processo. No Linux e no macOS, o Java derrubado por um sinal (travou no driver, faltou
+/// memória) não tem código: vira 128 + sinal, como no terminal, para contar como erro.
+fn codigo_de_saida(status: std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status.code().or_else(|| status.signal().map(|s| 128 + s))
+    }
+    #[cfg(not(unix))]
+    status.code()
 }
 
 fn chrono_ms() -> i64 {
@@ -752,22 +773,16 @@ async fn privacidade_apagar(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<A
     amigos::apagar_meus_dados(&api.0, &contas).await.texto()
 }
 
-/// Envia o relatório do último crash (botão na tela, quando o envio automático está desligado).
+/// Envia o relatório do crash: só pelo botão "Enviar ao suporte".
 #[tauri::command]
-async fn crash_enviar(app: AppHandle, instancia: String, crash: ligeirinho_core::crash::Crash) -> Result<(), String> {
-    enviar_crash(&app, &instancia, &crash).await
-}
-
-async fn enviar_crash(app: &AppHandle, id: &str, c: &ligeirinho_core::crash::Crash) -> Result<(), String> {
-    let (loader, versao, pasta) = instancia(id).ok_or("instância desconhecida")?;
-    let pastas = pastas()?;
-    let client = match (pasta == INSTANCIA_PVP, app.state::<Arc<ClientMod>>().estado.lock().unwrap().clone()) {
+async fn crash_enviar(client: State<'_, Arc<ClientMod>>, instancia: String, crash: ligeirinho_core::crash::Crash) -> Result<(), String> {
+    let (loader, versao, pasta) = self::instancia(&instancia).ok_or("instância desconhecida")?;
+    let client = match (pasta == INSTANCIA_PVP, client.estado.lock().unwrap().clone()) {
         (true, Some(EstadoClient::Pronto { versao, .. })) => Some(versao),
         _ => None,
     };
-    let java = (versao.starts_with("1.") && versao.split('.').nth(1).and_then(|m| m.parse::<u32>().ok()).is_some_and(|m| m <= 16)).then(|| "jre-legacy".to_string());
-    let r = ligeirinho_core::crash::montar(&pastas, &pasta, c, env!("CARGO_PKG_VERSION"), client, &versao, loader.nome(), java);
-    ligeirinho_core::crash::enviar(&net::cliente(), client_mod::API, &r).await.texto()
+    let r = ligeirinho_core::crash::montar(&crash, env!("CARGO_PKG_VERSION"), &versao, loader.nome());
+    ligeirinho_core::crash::enviar(&net::cliente(), client_mod::API, &pastas()?, &pasta, &crash, &r, client).await.texto()
 }
 
 #[tauri::command]
@@ -2258,6 +2273,7 @@ pub fn run() {
             privacidade_meus_dados,
             privacidade_apagar,
             crash_enviar,
+            crash_fechar,
             cache_limpar,
             logs_ler,
             logs_publicar,

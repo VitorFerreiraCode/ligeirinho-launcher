@@ -70,7 +70,7 @@ pub struct Config {
     pub guia_concluido: bool,
     /// Antigo: a placa agora é escolhida sozinha. Fica só para ler configs velhas sem erro.
     pub gpu_dedicada: bool,
-    /// Mandar relatório anônimo quando o jogo fecha com erro. Desligado até o jogador ligar.
+    /// Antigo: o relatório de crash só vai com o clique do jogador. Fica só para ler configs velhas.
     pub relatorio_crash: bool,
     /// Amigos e presença na nuvem do Ligeirinho. Desliga sozinho ao apagar os dados da nuvem,
     /// para o launcher não recriar a conta na volta seguinte da presença.
