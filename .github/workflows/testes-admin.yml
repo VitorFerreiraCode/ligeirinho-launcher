@@ -1,5 +1,5 @@
 # Manutenção dos testes registrados na API (launcher e mod).
-# limpar: encerra todos os testes abertos. A API publica o resultado de cada um no canal de testes.
+# limpar: encerra todos os testes abertos em modo silencioso, sem postar nada no Discord.
 name: Administrar testes
 
 on:
@@ -37,7 +37,7 @@ jobs:
           falhas=0
           while IFS=$'\t' read -r id produto versao titulo; do
             if curl --fail-with-body -sS --max-time 90 -X PATCH "$api/$id" -o resposta.json \
-              -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' --data '{"status":"encerrado"}'; then
+              -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' --data '{"status":"encerrado","silencioso":true}'; then
               echo "- Encerrado: $produto $versao ($titulo, id $id)" | tee -a "$GITHUB_STEP_SUMMARY"
             else
               falhas=$((falhas + 1))
