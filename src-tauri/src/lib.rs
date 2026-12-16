@@ -645,9 +645,39 @@ async fn na_api<T, E: std::fmt::Display>(pedido: impl std::future::Future<Output
     pedido.await.texto()
 }
 
+use ligeirinho_core::salvos;
+
+/// Pedido da conta ativa que guarda a resposta boa e, com a API fora do ar, devolve a guardada
+/// (`true` = é a salva).
+async fn com_salvo<T: Serialize + serde::de::DeserializeOwned>(contas: &Contas, nome: &str, pedido: impl std::future::Future<Output = ligeirinho_core::Resultado<T>>) -> Result<(T, bool), String> {
+    let chave = chave_da_conta(contas, nome).await;
+    salvos::com_salvo(&pastas()?.raiz, &chave, pedido).await.texto()
+}
+
+/// Cada conta tem os seus dados salvos: trocar de conta offline não mostra os da outra.
+async fn chave_da_conta(contas: &Contas, nome: &str) -> String {
+    let ativa = contas.listar().await.ok().and_then(|l| l.into_iter().find(|c| c.ativa));
+    format!("{nome}-{}", ativa.map_or_else(|| "sem-conta".into(), |c| c.id))
+}
+
+/// O servidor do Ligeirinho não respondeu ao último pedido: a tela avisa que os dados são os salvos.
+#[tauri::command]
+fn sem_conexao_estado() -> bool {
+    salvos::sem_conexao()
+}
+
 #[tauri::command]
 async fn amigos_listar(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<ListaAmigos, String> {
-    na_api(amigos::listar(&api.0, &contas)).await
+    online_ligado()?;
+    let (mut lista, salva) = com_salvo(&contas, "amigos", amigos::listar(&api.0, &contas)).await?;
+    if salva {
+        // Quem estava online quando a lista foi salva pode não estar mais.
+        for a in &mut lista.amigos {
+            a.online = false;
+            (a.presenca, a.status, a.instancia, a.servidor, a.desde) = (None, None, None, None, None);
+        }
+    }
+    Ok(lista)
 }
 
 /// Sessão do Minecraft da conta em uso, para mexer na skin oficial.
@@ -690,7 +720,8 @@ async fn sessao_api_usar_aqui(substituir: Option<String>, contas: State<'_, Arc<
 
 #[tauri::command]
 async fn dispositivos_listar(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<serde_json::Value, String> {
-    na_api(ligeirinho_core::dispositivo::listar(&api.0, &contas)).await
+    online_ligado()?;
+    com_salvo(&contas, "computadores", ligeirinho_core::dispositivo::listar(&api.0, &contas)).await.map(|(v, _)| v)
 }
 
 #[tauri::command]
@@ -700,7 +731,8 @@ async fn dispositivos_desconectar(id: String, contas: State<'_, Arc<Contas>>, ap
 
 #[tauri::command]
 async fn premium_meu(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmigos>>) -> Result<ligeirinho_core::premium::Premium, String> {
-    na_api(ligeirinho_core::premium::meu(&api.0, &contas)).await
+    online_ligado()?;
+    com_salvo(&contas, "premium", ligeirinho_core::premium::meu(&api.0, &contas)).await.map(|(v, _)| v)
 }
 
 #[tauri::command]
@@ -721,7 +753,11 @@ async fn privacidade_apagar(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<A
     let mut cfg = config::ler(&p, system::memoria_total_mb());
     cfg.online = false;
     config::gravar(&p, &cfg).texto()?;
-    amigos::apagar_meus_dados(&api.0, &contas).await.texto()
+    amigos::apagar_meus_dados(&api.0, &contas).await.texto()?;
+    if let Some(ativa) = contas.listar().await.texto()?.into_iter().find(|c| c.ativa) {
+        salvos::esquecer_conta(&p.raiz, &ativa.id);
+    }
+    Ok(())
 }
 
 /// Envia o relatório do último crash (botão na tela, quando o envio automático está desligado).
@@ -1326,6 +1362,7 @@ async fn ativar_conta(contas: State<'_, Arc<Contas>>, id: String) -> Result<(), 
 async fn remover_conta(contas: State<'_, Arc<Contas>>, cosmeticos: State<'_, Arc<Cosmeticos>>, id: String) -> Result<(), String> {
     contas.remover(&id).await.texto()?;
     cosmeticos.sair().await;
+    salvos::esquecer_conta(&pastas()?.raiz, &id);
     Ok(())
 }
 
@@ -1334,13 +1371,25 @@ async fn remover_conta(contas: State<'_, Arc<Contas>>, cosmeticos: State<'_, Arc
 /// Catálogo público, com `modelo` e `textura` como URLs da API (o webview busca direto).
 #[tauri::command]
 async fn cosmeticos_catalogo(cosmeticos: State<'_, Arc<Cosmeticos>>) -> Result<Catalogo, String> {
-    cosmeticos.catalogo().await.texto()
+    salvos::com_salvo(&pastas()?.raiz, "catalogo", cosmeticos.catalogo()).await.map(|(c, _)| c).texto()
+}
+
+/// Deixa os equipados prontos para o jogo abrir com eles sem a API.
+fn cosmeticos_para_o_jogo(uuid: &str, equipados: &Equipados) {
+    let Ok(p) = pastas() else { return };
+    if let Err(e) = cosmeticos::guardar_para_o_jogo(&p.instancia(INSTANCIA_PVP), uuid, equipados) {
+        eprintln!("[cosméticos] não deixou os equipados para o jogo: {e}");
+    }
 }
 
 /// Itens e equipados da conta ativa (em debug, sem conta, da conta de desenvolvimento).
 #[tauri::command]
 async fn cosmeticos_eu(contas: State<'_, Arc<Contas>>, cosmeticos: State<'_, Arc<Cosmeticos>>) -> Result<Eu, String> {
-    cosmeticos.eu(&contas).await.texto()
+    let (eu, salvo) = com_salvo(&contas, "cosmeticos", cosmeticos.eu(&contas)).await?;
+    if !salvo {
+        cosmeticos_para_o_jogo(&eu.uuid, &eu.equipados);
+    }
+    Ok(eu)
 }
 
 /// Equipa `id` no slot `tipo`, ou esvazia o slot com `id = null`.
@@ -1353,6 +1402,12 @@ async fn cosmeticos_equipar(
 ) -> Result<Equipados, String> {
     let tipo = Tipo::de_texto(&tipo).ok_or("Tipo de cosmético desconhecido.")?;
     let r = cosmeticos.equipar(&contas, tipo, id.as_deref()).await.texto()?;
+    let (raiz, chave) = (pastas()?.raiz, chave_da_conta(&contas, "cosmeticos").await);
+    if let Some(mut eu) = salvos::ler::<Eu>(&raiz, &chave) {
+        eu.equipados = r.clone();
+        let _ = salvos::gravar(&raiz, &chave, &eu);
+        cosmeticos_para_o_jogo(&eu.uuid, &r);
+    }
     avisar_jogo_cosmeticos();
     Ok(r)
 }
@@ -1621,8 +1676,9 @@ fn tester_sair() -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn tester_testes() -> Result<Vec<tester::Teste>, String> {
-    tester::testes(&net::cliente(), client_mod::API, &pastas()?).await.texto()
+async fn tester_testes(contas: State<'_, Arc<Contas>>) -> Result<Vec<tester::Teste>, String> {
+    let (http, p) = (net::cliente(), pastas()?);
+    com_salvo(&contas, "testes", tester::testes(&http, client_mod::API, &p)).await.map(|(l, _)| l)
 }
 
 /// Manda as respostas do checklist. O log e a versão do jogo saem da instância escolhida ou, sem
@@ -1816,7 +1872,7 @@ async fn skin_de(uuid: String) -> Option<String> {
 /// Modelo (JSON) ou textura (data URL) de um cosmético, buscado pelo núcleo (o webview não recebe CORS).
 #[tauri::command]
 async fn cosmeticos_arquivo(cosmeticos: State<'_, Arc<Cosmeticos>>, url: String) -> Result<String, String> {
-    cosmeticos.arquivo(&url).await.texto()
+    salvos::com_salvo(&pastas()?.raiz, &salvos::chave_de_url(&url), cosmeticos.arquivo(&url)).await.map(|(a, _)| a).texto()
 }
 
 /// Skin (URL da Mojang) como data URL, para o boneco 3D.
@@ -2127,6 +2183,7 @@ pub fn run() {
             atualizacao_instalar,
             config_ler,
             config_gravar,
+            sem_conexao_estado,
             amigos_listar,
             amigos_pedir,
             amigos_responder,
