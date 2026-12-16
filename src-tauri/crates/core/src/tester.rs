@@ -235,7 +235,7 @@ async fn mensagem_de_erro(resp: reqwest::Response) -> String {
 }
 
 fn sem_conexao(e: reqwest::Error) -> Erro {
-    Erro::Api(format!("Não consegui falar com o servidor do Ligeirinho: {e}"))
+    Erro::ForaDoAr(format!("Não consegui falar com o servidor do Ligeirinho: {e}"))
 }
 
 fn acesso_removido() -> Erro {
@@ -264,7 +264,9 @@ async fn pedido(http: &reqwest::Client, api: &str, pastas: &Pastas, metodo: Meth
             continue;
         }
         if !resp.status().is_success() {
-            return Err(Erro::Api(mensagem_de_erro(resp).await));
+            let caiu = resp.status().is_server_error();
+            let mensagem = mensagem_de_erro(resp).await;
+            return Err(if caiu { Erro::ForaDoAr(mensagem) } else { Erro::Api(mensagem) });
         }
         return Ok(resp);
     }

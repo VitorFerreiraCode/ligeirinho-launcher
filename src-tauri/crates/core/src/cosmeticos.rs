@@ -230,24 +230,46 @@ pub fn uuid_api(uuid: &str) -> String {
     uuid.chars().filter(|c| *c != '-').flat_map(|c| c.to_lowercase()).collect()
 }
 
-/// Deixa o equipado em cada instância: o cache do mod (`meus-<uuid>.json`, usado se a API não responder
-/// quando o jogo abrir) e o sinal com a hora, para o jogo aberto reler da API na hora em vez de em 30 s.
-/// A `principal` recebe sempre; as outras, só onde o mod já abriu (ele cria a pasta).
+/// Pasta do mod (`ligeirinho`) em cada instância: a `principal` sempre; as outras, só onde o mod já
+/// abriu (ele cria a pasta).
+fn pastas_do_mod(pastas: &Pastas, principal: &str) -> Vec<std::path::PathBuf> {
+    let outras = crate::instancias::listar(pastas).into_iter().map(|i| i.id).filter(|i| i != principal);
+    let outras = outras.map(|id| pastas.instancia(&id).join("ligeirinho")).filter(|p| p.is_dir());
+    std::iter::once(pastas.instancia(principal).join("ligeirinho")).chain(outras).collect()
+}
+
+/// Deixa os equipados no cache do mod (`cache/cosmeticos/meus-<uuid>.json`) de cada instância: com a
+/// API fora do ar, o jogo abre com eles. Os campos que só o mod conhece ficam como estão. Uma
+/// instância que falha não impede as outras; o erro devolvido é o último.
+pub fn guardar_para_o_jogo(pastas: &Pastas, principal: &str, uuid: &str, equipados: &Equipados) -> Resultado<()> {
+    let uuid = uuid_api(uuid);
+    if uuid.is_empty() || !uuid.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(Erro::Validacao("Jogador inválido.".into()));
+    }
+    let mut resultado = Ok(());
+    for pasta in pastas_do_mod(pastas, principal) {
+        let arquivo = pasta.join("cache").join("cosmeticos").join(format!("meus-{uuid}.json"));
+        let mut dados: serde_json::Map<String, serde_json::Value> = crate::arquivos::ler_json_ou_padrao(&arquivo);
+        if let Ok(serde_json::Value::Object(novos)) = serde_json::to_value(equipados) {
+            dados.extend(novos);
+        }
+        if let Err(e) = crate::arquivos::criar_pai(&arquivo).and_then(|_| crate::arquivos::gravar_json(&arquivo, &dados)) {
+            resultado = Err(e);
+        }
+    }
+    resultado
+}
+
+/// O equipado mudou no launcher: guarda no cache do mod (se houver conta) e deixa o sinal com a hora,
+/// para o jogo aberto reler da API na hora em vez de em 30 s.
 pub fn avisar_jogo(pastas: &Pastas, principal: &str, uuid: Option<&str>, equipados: &Equipados) {
-    let ids = crate::instancias::listar(pastas).into_iter().map(|i| i.id).filter(|i| i != principal);
-    for id in std::iter::once(principal.to_string()).chain(ids) {
-        let pasta = pastas.instancia(&id).join("ligeirinho");
-        if id != principal && !pasta.is_dir() {
-            continue;
+    if let Some(Err(e)) = uuid.map(|u| guardar_para_o_jogo(pastas, principal, u, equipados)) {
+        eprintln!("[cosméticos] não deixou os equipados para o jogo: {e}");
+    }
+    for pasta in pastas_do_mod(pastas, principal) {
+        if std::fs::create_dir_all(&pasta).is_ok() {
+            let _ = std::fs::write(pasta.join("cosmeticos-sinal"), Utc::now().timestamp_millis().to_string());
         }
-        let cache = pasta.join("cache").join("cosmeticos");
-        if std::fs::create_dir_all(&cache).is_err() {
-            continue;
-        }
-        if let (Some(uuid), Ok(json)) = (uuid, serde_json::to_string(equipados)) {
-            let _ = std::fs::write(cache.join(format!("meus-{uuid}.json")), json);
-        }
-        let _ = std::fs::write(pasta.join("cosmeticos-sinal"), Utc::now().timestamp_millis().to_string());
     }
 }
 
@@ -278,7 +300,11 @@ pub fn mensagem_erro(status: u16, corpo: &[u8]) -> String {
 
 /// Resposta 2xx passa; as outras viram erro com a mensagem do backend.
 fn checar_status(status: u16, corpo: &[u8]) -> Resultado<()> {
-    if (200..300).contains(&status) { Ok(()) } else { Err(Erro::Api(mensagem_erro(status, corpo))) }
+    match status {
+        200..=299 => Ok(()),
+        500..=599 => Err(Erro::ForaDoAr(mensagem_erro(status, corpo))),
+        _ => Err(Erro::Api(mensagem_erro(status, corpo))),
+    }
 }
 
 /// Lê o JSON da resposta; `servidor` entra na mensagem de erro.
@@ -347,9 +373,9 @@ impl Cosmeticos {
 
     /// Envia e devolve o corpo, transformando falhas em mensagens para a tela.
     async fn enviar(&self, pedido: reqwest::RequestBuilder) -> Resultado<(u16, Vec<u8>)> {
-        let resposta = pedido.send().await.map_err(|_| Erro::Api(FORA_DO_AR.into()))?;
+        let resposta = pedido.send().await.map_err(|_| Erro::ForaDoAr(FORA_DO_AR.into()))?;
         let status = resposta.status().as_u16();
-        let corpo = resposta.bytes().await.map_err(|_| Erro::Api(FORA_DO_AR.into()))?.to_vec();
+        let corpo = resposta.bytes().await.map_err(|_| Erro::ForaDoAr(FORA_DO_AR.into()))?.to_vec();
         Ok((status, corpo))
     }
 
@@ -530,7 +556,7 @@ impl Cosmeticos {
             .json(&corpo)
             .send()
             .await
-            .map_err(|_| Erro::Api("Não foi possível falar com a Mojang para confirmar sua conta. Verifique a internet.".into()))?;
+            .map_err(|_| Erro::ForaDoAr("Não foi possível falar com a Mojang para confirmar sua conta. Verifique a internet.".into()))?;
         if !resposta.status().is_success() {
             return Err(Erro::Api(format!(
                 "A Mojang recusou a sessão da sua conta ({}). Entre de novo na tela Contas.",

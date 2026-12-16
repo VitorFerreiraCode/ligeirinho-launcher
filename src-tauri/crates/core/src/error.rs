@@ -29,6 +29,9 @@ pub enum Erro {
     /// Erro do backend do Ligeirinho (cosméticos), com uma mensagem pronta para mostrar.
     #[error("{0}")]
     Api(String),
+    /// O backend do Ligeirinho não respondeu (sem conexão ou 5xx): vale o que estiver salvo.
+    #[error("{0}")]
+    ForaDoAr(String),
     /// 5xx ou 429 da Microsoft, do Xbox ou da Mojang.
     #[error("O serviço de login ({0}) está fora do ar. Tente de novo daqui a pouco.")]
     ServicoFora(String),

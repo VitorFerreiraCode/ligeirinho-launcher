@@ -12,6 +12,7 @@ export default {
   'Paleta de comandos': 'Command palette',
   'Menu principal': 'Main menu',
   'Discord do Ligeirinho': 'Ligeirinho Discord',  'O launcher inteiro muda na hora. O jogo segue o idioma escolhido dentro dele.': 'The whole launcher switches right away. The game keeps the language chosen inside it.',
+  'Sem conexão com o Ligeirinho: mostrando os dados salvos.': 'No connection to Ligeirinho: showing saved data.',
   // Usadas em mais de uma tela.
   'Enviando…': 'Sending…',
   'Remover': 'Remove',

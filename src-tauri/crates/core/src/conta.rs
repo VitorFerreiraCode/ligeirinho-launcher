@@ -123,11 +123,13 @@ pub fn token(dados: &Path) -> Option<String> {
 }
 
 fn guardar(dados: &Path, token: &str, conta: &Conta) -> Resultado<()> {
+    crate::salvos::marcar(false);
     crate::arquivos::gravar_json(&caminho(dados), &Guardado { token: cofre::proteger(token)?, conta: conta.clone() })
 }
 
 /// Troca só os dados da conta, sem mexer no token cifrado.
 fn atualizar(dados: &Path, conta: &Conta) -> Resultado<()> {
+    crate::salvos::marcar(false);
     match ler(dados) {
         Some(g) => crate::arquivos::gravar_json(&caminho(dados), &Guardado { token: g.token, conta: conta.clone() }),
         None => Ok(()),
@@ -152,7 +154,8 @@ fn url(api: &str, caminho: &str) -> String {
 }
 
 fn sem_conexao(e: reqwest::Error) -> Erro {
-    Erro::Api(format!("Não consegui falar com o servidor do Ligeirinho: {e}"))
+    crate::salvos::marcar(true);
+    Erro::ForaDoAr(format!("Não consegui falar com o servidor do Ligeirinho: {e}"))
 }
 
 fn invalida(e: reqwest::Error) -> Erro {
@@ -166,6 +169,11 @@ async fn erro_da_api(resp: reqwest::Response) -> Erro {
         Some("token_minecraft_invalido" | "perfil_minecraft_invalido") => "O servidor não confirmou a sua conta do Minecraft. Entre de novo em Contas.".into(),
         Some("minecraft_indisponivel") => "O Minecraft não respondeu agora. Tente de novo daqui a pouco.".into(),
         Some(e) => e.to_string(),
+        // 5xx sem explicação da API: ela caiu (ou o proxy na frente dela respondeu).
+        None if status.is_server_error() => {
+            crate::salvos::marcar(true);
+            return Erro::ForaDoAr(format!("O servidor respondeu {status}."));
+        }
         None => format!("O servidor respondeu {status}."),
     })
 }
