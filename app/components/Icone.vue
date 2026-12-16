@@ -15,6 +15,8 @@ const caminhos = {
   testes: 'M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3M7.5 15h9',
   admin: 'M12 3l8 3v6c0 4.5-3.4 7.7-8 9-4.6-1.3-8-4.5-8-9V6zM9 12l2 2 4-4',
   amigos: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M16 3.5a4 4 0 0 1 0 7M18 15c2.5.6 4 2.6 4 6',
+  bug: 'M8 6a4 4 0 0 1 8 0M7 10a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v5a5 5 0 0 1-10 0zM12 11v9M7 12H3M21 12h-4M7.5 8.5L4 6M16.5 8.5L20 6M7.6 17L4 20M16.4 17l3.6 3',
+  ajuda: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.2 9.2a2.9 2.9 0 0 1 5.6 1c0 1.9-2.8 2.4-2.8 4M12 17h.01',
 } as const
 defineProps<{ nome: keyof typeof caminhos; tamanho?: number }>()
 </script>

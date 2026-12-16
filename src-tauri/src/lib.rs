@@ -1681,6 +1681,30 @@ async fn tester_testes() -> Result<Vec<tester::Teste>, String> {
     tester::testes(&net::cliente(), client_mod::API, &pastas()?).await.texto()
 }
 
+fn ultima_jogada(p: &Pastas) -> Option<Instancia> {
+    instancias::listar(p).into_iter().filter(|i| i.ultimo_jogo.is_some()).max_by(|a, b| a.ultimo_jogo.cmp(&b.ultimo_jogo))
+}
+
+fn log_do_launcher(jogo: &Jogo) -> String {
+    jogo.log.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n")
+}
+
+/// "Relatar um bug": no jogo, a versão e o log saem da última instância jogada; no launcher, do
+/// log dele.
+#[tauri::command]
+async fn bug_relatar(jogo: State<'_, Arc<Jogo>>, bug: ligeirinho_core::suporte::Bug) -> Result<(), String> {
+    let p = pastas()?;
+    let usada = (bug.onde == "jogo").then(|| ultima_jogada(&p)).flatten();
+    let ambiente = ligeirinho_core::suporte::Ambiente {
+        versao_launcher: env!("CARGO_PKG_VERSION").into(),
+        versao_minecraft: usada.as_ref().map(|i| i.versao.clone()),
+        loader: usada.as_ref().map(|i| i.loader.clone()),
+        so: system::descricao(),
+    };
+    let log = log_do_launcher(&jogo);
+    ligeirinho_core::suporte::relatar_bug(&net::cliente(), client_mod::API, &p, bug, ambiente, usada.map(|i| i.id), log).await.texto()
+}
+
 /// Manda as respostas do checklist. O log e a versão do jogo saem da instância escolhida ou, sem
 /// uma, da última jogada.
 #[tauri::command]
@@ -1688,12 +1712,11 @@ async fn tester_relatar(jogo: State<'_, Arc<Jogo>>, id: String, itens: Vec<teste
     let p = pastas()?;
     let usada = match instancia {
         Some(i) => instancias::achar(&p, &i),
-        None => instancias::listar(&p).into_iter().filter(|i| i.ultimo_jogo.is_some()).max_by(|a, b| a.ultimo_jogo.cmp(&b.ultimo_jogo)),
+        None => ultima_jogada(&p),
     };
-    let log_launcher = jogo.log.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n");
     let envio = tester::Envio {
         teste: &id,
-        log_launcher,
+        log_launcher: log_do_launcher(&jogo),
         sistema: tester::Sistema {
             so: system::descricao(),
             versao_launcher: env!("CARGO_PKG_VERSION").into(),
@@ -2305,6 +2328,7 @@ pub fn run() {
             tester_sair,
             tester_testes,
             tester_relatar,
+            bug_relatar,
             tester_instalar_mod,
             admin_estado,
             admin_entrar,

@@ -75,6 +75,7 @@ const SERVICOS = [
   [_t('Discord (no seu PC)'), _t('Se ligado, o Discord aberto no seu computador mostra o que você joga. Nada passa por servidores nossos.')],
   ['mclo.gs', _t('Só quando você clica em "Gerar link" num log, depois de confirmar. Token, pasta pessoal e IPs saem antes.')],
   [_t('Relatórios de crash'), _t('Só quando você clica em "Enviar ao suporte". Vai sem a sua conta: versões, sistema, memória, o relatório do crash e o log do jogo, sem tokens, UUIDs, IPs e a sua pasta de usuário. O chat que estiver no log vai junto. Ficam 90 dias.')],
+  [_t('Relatos de bug'), _t('Só quando você envia: o que escreveu, o print e o log que escolher, as versões, o sistema e, se você entrou, a sua conta.')],
 ] as const
 </script>
 

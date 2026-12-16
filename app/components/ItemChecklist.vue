@@ -1,13 +1,11 @@
 <script setup lang="ts">
 // Um item do checklist de teste: três opções e, se não estiver funcionando, o relato com print.
 import { haQuanto } from '~/composables/useInstancias'
+import { lerPrint, PRINT_TIPOS } from '~/composables/useSuporte'
 import { OPCOES_RELATO, type ItemDoTeste, type RascunhoItem, type StatusRelato } from '~/composables/useTester'
 
 const props = defineProps<{ item: ItemDoTeste; desativado?: boolean; erro?: string }>()
 const rascunho = defineModel<RascunhoItem>({ required: true })
-
-const PRINT_MAX = 8 * 1024 * 1024
-const TIPOS = ['image/png', 'image/jpeg', 'image/webp']
 
 const id = useId()
 const arquivo = ref<HTMLInputElement | null>(null)
@@ -17,24 +15,17 @@ const enviado = computed(() => OPCOES_RELATO.find((o) => o.id === props.item.meu
 
 const mudar = (m: Partial<RascunhoItem>) => (rascunho.value = { ...rascunho.value, ...m })
 
-function escolherPrint(e: Event) {
+async function escolherPrint(e: Event) {
   const campo = e.target as HTMLInputElement
   const f = campo.files?.[0]
   campo.value = '' // escolher o mesmo arquivo de novo também conta
   if (!f) return
   erroPrint.value = ''
-  if (!TIPOS.includes(f.type)) {
-    erroPrint.value = t('O print precisa ser uma imagem PNG, JPG ou WebP.')
-    return
+  try {
+    mudar({ print: await lerPrint(f), nomePrint: f.name })
+  } catch (erro) {
+    erroPrint.value = String(erro)
   }
-  if (f.size > PRINT_MAX) {
-    erroPrint.value = t('O print passou de 8 MB.')
-    return
-  }
-  const leitor = new FileReader()
-  leitor.onload = () => mudar({ print: String(leitor.result), nomePrint: f.name })
-  leitor.onerror = () => (erroPrint.value = t('Não deu para ler a imagem.'))
-  leitor.readAsDataURL(f)
 }
 
 function removerPrint() {
@@ -72,7 +63,7 @@ function removerPrint() {
         <button type="button" class="botao-2" @click="removerPrint">{{ t('Remover') }}</button>
       </div>
       <button v-else :id="`${id}-anexar`" type="button" class="botao-2 auto" @click="arquivo?.click()">{{ t('Anexar print') }}</button>
-      <input ref="arquivo" type="file" :accept="TIPOS.join(',')" hidden @change="escolherPrint">
+      <input ref="arquivo" type="file" :accept="PRINT_TIPOS.join(',')" hidden @change="escolherPrint">
       <p v-if="erroPrint" class="erro" role="alert">{{ erroPrint }}</p>
     </template>
 

@@ -5,6 +5,7 @@ import { useJogo } from '~/composables/useJogo'
 // Lazy: o código destas telas só carrega quando elas aparecem.
 const minima = useVersaoMinima()
 const jogo = useJogo()
+const relatando = useRelatarBug()
 </script>
 
 <template>
@@ -18,6 +19,7 @@ const jogo = useJogo()
     </main>
     <Paleta />
     <GuiaInicial />
+    <LazyRelatarBug v-if="relatando" />
     <LazyAvisoCrash v-if="jogo.crash" />
     <LazyVersaoMinima v-if="minima" />
   </div>

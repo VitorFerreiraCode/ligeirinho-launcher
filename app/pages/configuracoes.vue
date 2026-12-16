@@ -18,6 +18,7 @@ const CATEGORIAS = [
   { id: 'downloads', rotulo: _t('Downloads e client'), icone: 'conteudo' },
   { id: 'privacidade', rotulo: _t('Privacidade'), icone: 'contas' },
   { id: 'admin', rotulo: _t('Administração'), icone: 'admin' },
+  { id: 'ajuda', rotulo: _t('Ajuda'), icone: 'ajuda' },
   { id: 'sobre', rotulo: _t('Sobre'), icone: 'mundos' },
 ] as const
 type Categoria = (typeof CATEGORIAS)[number]['id']
@@ -27,6 +28,7 @@ const secao = computed<Categoria>(() => (CATEGORIAS.some((c) => c.id === rota.qu
 const irPara = (id: Categoria) => navigateTo({ query: { ...rota.query, secao: id } }, { replace: true })
 
 const idioma = useIdioma()
+const relatando = useRelatarBug()
 const info = ref<InfoApp | null>(null)
 const tela = ref<ConfigTela | null>(null)
 const cfg = ref<Config | null>(null)
@@ -370,6 +372,13 @@ watch(
       <PainelPremium v-if="secao === 'premium'" />
       <PainelKey v-if="secao === 'key'" />
       <PainelAdmin v-if="secao === 'admin'" />
+      <section v-if="secao === 'ajuda'" class="cartao secao">
+        <h2 class="titulo">{{ t('Ajuda') }}</h2>
+        <p class="apagado">{{ t('Algo não funcionou? Conte o que aconteceu. Dá para mandar um print e o log junto.') }}</p>
+        <button type="button" class="botao-2 auto" @click="relatando = true">{{ t('Relatar um bug') }}</button>
+        <p class="apagado">{{ t('Quer entender um erro do jogo? Os logs mostram o que aconteceu em cada partida.') }}</p>
+        <NuxtLink to="/logs" class="botao-2 auto">{{ t('Logs do jogo') }}</NuxtLink>
+      </section>
       <section v-if="secao === 'sobre'" class="cartao secao">
         <h2 class="titulo">{{ t('Sobre') }}</h2>
         <dl v-if="info">

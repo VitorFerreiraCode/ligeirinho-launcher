@@ -330,7 +330,7 @@ pub(crate) struct Arquivo {
 }
 
 /// Print em data URL: confere o tamanho e o formato pelos bytes, não pelo que a URL diz.
-fn ler_print(item: &str, url: &str) -> Resultado<Arquivo> {
+pub(crate) fn ler_print(item: &str, url: &str) -> Resultado<Arquivo> {
     let invalida = || Erro::Validacao("O print precisa ser uma imagem PNG, JPG ou WebP.".into());
     let (_, dados) = url.split_once(";base64,").ok_or_else(invalida)?;
     let bytes = base64::engine::general_purpose::STANDARD.decode(dados).map_err(|_| invalida())?;
@@ -360,7 +360,7 @@ fn ler_fim(arquivo: &Path) -> Option<String> {
 }
 
 /// Log que acompanha o relato: o `latest.log` da instância usada; sem ele, o do launcher.
-fn escolher_log(pastas: &Pastas, instancia: Option<&str>, launcher: &str) -> Option<String> {
+pub(crate) fn escolher_log(pastas: &Pastas, instancia: Option<&str>, launcher: &str) -> Option<String> {
     instancia
         .and_then(|i| ler_fim(&pastas.instancia(i).join("logs").join("latest.log")))
         .or_else(|| Some(launcher.to_string()).filter(|t| !t.trim().is_empty()))

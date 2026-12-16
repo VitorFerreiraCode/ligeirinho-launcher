@@ -19,6 +19,7 @@ const rodape = [
   { para: '/configuracoes', rotulo: _t('Configurações'), icone: 'configuracoes' },
 ] as const
 const paleta = usePaleta()
+const relatando = useRelatarBug()
 const tester = useTester()
 const admin = useAdmin()
 const contas = useContas()
@@ -75,10 +76,13 @@ watch(
         <SelosConta v-if="conta" :selos="conta.selos" />
       </span>
     </NuxtLink>
-    <p v-if="versao" class="versao">
-      Ligeirinho Client {{ versao.base }}
-      <span v-if="versao.teste" class="teste">{{ t('Teste {n}', { n: versao.teste }) }}</span>
-    </p>
+    <div class="pe">
+      <p v-if="versao" class="versao">
+        Ligeirinho Client {{ versao.base }}
+        <span v-if="versao.teste" class="teste">{{ t('Teste {n}', { n: versao.teste }) }}</span>
+      </p>
+      <button type="button" class="bug" :title="t('Relatar um bug')" :aria-label="t('Relatar um bug')" @click="relatando = true"><Icone nome="bug" :tamanho="16" /></button>
+    </div>
   </nav>
 </template>
 
@@ -90,7 +94,10 @@ watch(
 .item:hover { color: var(--texto); background: #17131f; }
 .item.ativo { color: var(--texto); background: var(--superficie-2); border-left: 3px solid var(--roxo); padding-left: 10px; font-weight: 600; }
 .espaco { flex: 1; }
-.versao { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 8px 0 0; padding: 0 10px; font-size: 12px; color: var(--apagado); }
+.versao { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 0; font-size: 12px; color: var(--apagado); }
+.pe { flex: none; display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 0 2px 0 10px; }
+.bug { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-left: auto; padding: 0; background: none; border: 0; color: var(--apagado); cursor: pointer; }
+.bug:hover { color: var(--texto); background: #17131f; }
 .versao .teste { padding: 1px 6px; font-weight: 700; color: #86efac; border: 1px solid #4ade80; }
 .perfil { flex: none; display: flex; align-items: center; gap: 10px; margin-top: 6px; padding: 8px 10px; background: var(--superficie); border: 1px solid var(--borda); color: var(--texto); text-decoration: none; }
 .perfil:hover { border-color: var(--borda-forte); }
