@@ -99,7 +99,7 @@ pub(crate) fn data<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D:
 }
 
 fn caminho(dados: &Path) -> PathBuf {
-    dados.join("conta.json")
+    dados.join(crate::client_mod::arquivo_de_acesso("conta"))
 }
 
 fn ler(dados: &Path) -> Option<Guardado> {
