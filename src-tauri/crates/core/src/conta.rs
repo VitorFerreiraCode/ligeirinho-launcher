@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::contas::cofre;
 use crate::dispositivo;
 use crate::sessao::Sessao;
+use crate::versao::EnviarApi;
 use crate::{Erro, Resultado};
 
 const TEMPO_MAX: Duration = Duration::from_secs(20);
@@ -198,7 +199,7 @@ pub async fn entrar(http: &reqwest::Client, api: &str, dados: &Path, sessao: &Se
         .header(dispositivo::CABECALHO, dispositivo::deste(dados).id)
         .timeout(TEMPO_MAX)
         .json(&json!({ "minecraftToken": sessao.token }))
-        .send()
+        .enviar_api()
         .await
         .map_err(sem_conexao)?;
     if !resp.status().is_success() {
@@ -219,7 +220,7 @@ pub async fn entrar(http: &reqwest::Client, api: &str, dados: &Path, sessao: &Se
 /// Confere a conta na API e guarda a resposta. Só o 401 (token vencido) esquece a conta.
 pub async fn eu(http: &reqwest::Client, api: &str, dados: &Path) -> Resultado<Option<Conta>> {
     let Some(token) = token(dados) else { return Ok(None) };
-    let resp = http.get(url(api, "/v1/conta/eu")).header(dispositivo::CABECALHO, dispositivo::deste(dados).id).bearer_auth(token).timeout(TEMPO_MAX).send().await.map_err(sem_conexao)?;
+    let resp = http.get(url(api, "/v1/conta/eu")).header(dispositivo::CABECALHO, dispositivo::deste(dados).id).bearer_auth(token).timeout(TEMPO_MAX).enviar_api().await.map_err(sem_conexao)?;
     if resp.status().as_u16() == 401 {
         sair(dados);
         return Ok(None);
@@ -245,7 +246,7 @@ pub async fn ativar(http: &reqwest::Client, api: &str, dados: &Path, key: &str, 
     if let Some(d) = discord_id.filter(|d| !d.is_empty()) {
         corpo["discordId"] = d.into();
     }
-    let resp = http.post(url(api, "/v1/keys/ativar")).header(dispositivo::CABECALHO, dispositivo::deste(dados).id).bearer_auth(token).timeout(TEMPO_MAX).json(&corpo).send().await.map_err(sem_conexao)?;
+    let resp = http.post(url(api, "/v1/keys/ativar")).header(dispositivo::CABECALHO, dispositivo::deste(dados).id).bearer_auth(token).timeout(TEMPO_MAX).json(&corpo).enviar_api().await.map_err(sem_conexao)?;
     if resp.status().as_u16() == 401 {
         sair(dados);
         return Ok(None);

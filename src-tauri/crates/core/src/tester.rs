@@ -17,6 +17,7 @@ use serde_json::Value;
 use crate::conta::{self, data, nulo};
 use crate::contas::cofre;
 use crate::paths::Pastas;
+use crate::versao::EnviarApi;
 use crate::{Erro, Resultado};
 
 /// Tag fixa da release que guarda o `latest.json` do canal tester.
@@ -255,7 +256,7 @@ async fn pedido(http: &reqwest::Client, api: &str, pastas: &Pastas, metodo: Meth
     for (e_conta, token) in da_conta.into_iter().chain(antigo) {
         let este = crate::dispositivo::deste(&pastas.raiz).id;
         let req = http.request(metodo.clone(), format!("{}{caminho}", base(api))).header(crate::dispositivo::CABECALHO, este).bearer_auth(token).timeout(TEMPO_MAX);
-        let resp = montar(req).send().await.map_err(sem_conexao)?;
+        let resp = montar(req).enviar_api().await.map_err(sem_conexao)?;
         if matches!(resp.status().as_u16(), 401 | 403) {
             if e_conta {
                 let _ = conta::eu(http, api, &pastas.raiz).await;

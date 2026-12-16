@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::logs;
 use crate::paths::Pastas;
 use crate::privacidade;
+use crate::versao::EnviarApi;
 use crate::{Erro, Resultado};
 
 /// O que a tela mostra e o que vai no relatório. Volta da tela no "Enviar relatório": o
@@ -125,7 +126,7 @@ pub fn montar(pastas: &Pastas, instancia: &str, c: &Crash, launcher: &str, clien
 
 pub async fn enviar(http: &reqwest::Client, api: &str, r: &Relatorio) -> Resultado<()> {
     let url = format!("{}/v1/crash", api.trim_end_matches('/'));
-    http.post(&url).json(r).send().await.and_then(|x| x.error_for_status()).map_err(|fonte| Erro::Rede { url, fonte })?;
+    http.post(&url).json(r).enviar_api().await.and_then(|x| x.error_for_status()).map_err(|fonte| Erro::Rede { url, fonte })?;
     Ok(())
 }
 

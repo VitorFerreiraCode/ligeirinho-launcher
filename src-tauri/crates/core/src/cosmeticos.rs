@@ -17,6 +17,7 @@ use std::sync::Arc;
 use crate::contas::Contas;
 use crate::dispositivo::{Bloqueio, RemotoResumo, SessaoApi, MSG_OUTRO_COMPUTADOR};
 use crate::sessao::Sessao;
+use crate::versao::EnviarApi;
 use crate::{Erro, Resultado};
 
 /// Endereço da API: o mesmo do client (`client_mod::API`), com a de produção como padrão no release.
@@ -306,7 +307,7 @@ impl Cosmeticos {
 
     /// Envia e devolve o corpo, transformando falhas em mensagens para a tela.
     async fn enviar(&self, pedido: reqwest::RequestBuilder) -> Resultado<(u16, Vec<u8>)> {
-        let resposta = pedido.send().await.map_err(|_| Erro::Api(FORA_DO_AR.into()))?;
+        let resposta = pedido.enviar_api().await.map_err(|_| Erro::Api(FORA_DO_AR.into()))?;
         let status = resposta.status().as_u16();
         let corpo = resposta.bytes().await.map_err(|_| Erro::Api(FORA_DO_AR.into()))?.to_vec();
         Ok((status, corpo))

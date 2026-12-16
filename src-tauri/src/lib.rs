@@ -259,6 +259,40 @@ async fn atualizacao_instalar(app: AppHandle, jogo: State<'_, Arc<Jogo>>) -> Res
     app.restart();
 }
 
+// --- Versão mínima aceita pela API --------------------------------------
+
+use ligeirinho_core::versao::{self, EnviarApi, Minima};
+
+/// Preenchida quando este launcher está velho demais para a API (a janela recriada relê daqui).
+static VERSAO_MINIMA: Mutex<Option<Minima>> = Mutex::new(None);
+/// Uma conferência por vez: vários pedidos podem levar 426 juntos.
+static CONFERINDO_MINIMA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+fn versao_minima() -> Option<Minima> {
+    VERSAO_MINIMA.lock().unwrap().clone()
+}
+
+/// Confere a versão mínima em segundo plano e avisa a tela. `recusado`: a API já respondeu 426,
+/// então avisa mesmo se a consulta falhar.
+fn conferir_minima(app: &AppHandle, recusado: bool) {
+    use std::sync::atomic::Ordering;
+    if VERSAO_MINIMA.lock().unwrap().is_some() || CONFERINDO_MINIMA.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let achada = versao::minima(&net::cliente(), client_mod::API).await.ok();
+        let velho = recusado || achada.as_ref().is_some_and(|m| m.desatualizado(versao::ATUAL));
+        if velho {
+            let m = achada.unwrap_or_default();
+            *VERSAO_MINIMA.lock().unwrap() = Some(m.clone());
+            let _ = app.emit("versao-minima", m);
+        }
+        CONFERINDO_MINIMA.store(false, Ordering::Release);
+    });
+}
+
 /// Loader, versão e id (= pasta) de uma instância, pronta ou criada pelo jogador.
 fn instancia(id: &str) -> Option<(Loader, String, String)> {
     let pastas = Pastas::padrao().ok()?;
@@ -587,7 +621,7 @@ fn iniciar_presenca(jogo: Arc<Jogo>, contas: Arc<Contas>, api: Arc<ApiAmigos>) {
                 let url = format!("{}/saude", client_mod::API.trim_end_matches('/'));
                 let http = http.clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = http.get(url).timeout(std::time::Duration::from_secs(90)).send().await;
+                    let _ = http.get(url).timeout(std::time::Duration::from_secs(90)).enviar_api().await;
                 });
             }
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
@@ -2083,6 +2117,12 @@ pub fn run() {
         .manage(cosmeticos)
         .manage(convites.clone())
         .setup(move |app| {
+            // Versão mínima: a cada 426 da API e uma vez depois de a tela montar, sem atrasar a abertura.
+            let recusado = app.handle().clone();
+            versao::ao_recusar(move || conferir_minima(&recusado, true));
+            if client_mod::API.starts_with("https://") {
+                depois(app.handle(), 3000, |app| conferir_minima(&app, false));
+            }
             iniciar_presenca(jogo.clone(), contas.clone(), api_amigos.clone());
             iniciar_convites(app.handle().clone(), jogo.clone(), contas.clone(), api_amigos.clone(), convites.clone());
             if let Err(e) = bandeja::criar(
@@ -2148,6 +2188,7 @@ pub fn run() {
             instancias_instalar_ligeirinho,
             atualizacao_verificar,
             atualizacao_instalar,
+            versao_minima,
             config_ler,
             config_gravar,
             amigos_listar,

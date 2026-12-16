@@ -1,3 +1,10 @@
+<script setup lang="ts">
+import { useVersaoMinima } from '~/composables/useClient'
+
+// Lazy: o código destas telas só carrega quando elas aparecem.
+const minima = useVersaoMinima()
+</script>
+
 <template>
   <div class="janela">
     <MenuLateral />
@@ -9,6 +16,7 @@
     </main>
     <Paleta />
     <GuiaInicial />
+    <LazyVersaoMinima v-if="minima" />
   </div>
 </template>
 

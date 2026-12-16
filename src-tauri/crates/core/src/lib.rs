@@ -43,5 +43,6 @@ pub mod system;
 pub mod tester;
 pub(crate) mod texto;
 pub mod verificacao;
+pub mod versao;
 
 pub use error::{Erro, Resultado};

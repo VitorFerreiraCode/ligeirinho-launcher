@@ -11,6 +11,7 @@ use tokio::sync::oneshot;
 use url::Url;
 
 use crate::config::VinculoDiscord;
+use crate::versao::EnviarApi;
 use crate::{Erro, Resultado};
 
 pub const PORTA: u16 = 47613;
@@ -166,7 +167,7 @@ pub async fn vincular(
         .post(&url)
         .timeout(Duration::from_secs(30))
         .json(&serde_json::json!({ "code": code, "redirectUri": REDIRECT }))
-        .send()
+        .enviar_api()
         .await
         .map_err(|e| Erro::Api(format!("Não consegui falar com o servidor do Ligeirinho: {e}")))?;
     if !resp.status().is_success() {
@@ -204,7 +205,7 @@ pub async fn desvincular(http: &reqwest::Client, api: &str, id: &str, token: Opt
     }
     let Some(token) = token.filter(|t| !t.is_empty()) else { return };
     let url = format!("{}/v1/discord/vinculo/{id}", api.trim_end_matches('/'));
-    let _ = http.delete(&url).bearer_auth(token).timeout(Duration::from_secs(10)).send().await;
+    let _ = http.delete(&url).bearer_auth(token).timeout(Duration::from_secs(10)).enviar_api().await;
 }
 
 #[cfg(test)]

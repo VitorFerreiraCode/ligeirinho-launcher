@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::config::VinculoDiscord;
 use crate::contas::cofre;
 use crate::paths::Pastas;
+use crate::versao::EnviarApi;
 use crate::{Erro, Resultado};
 
 const AVISO_MAX: usize = 1800;
@@ -493,7 +494,7 @@ async fn abrir_sessao(pastas: &Pastas, resp: reqwest::Response, nome_padrao: &st
 pub async fn entrar(http: &reqwest::Client, api: &str, pastas: &Pastas, conta: Option<&str>, vinculo: Option<&VinculoDiscord>) -> Resultado<Acesso> {
     garantir_cofre(pastas).await;
     if let Some(token) = conta {
-        let resp = http.post(url(api, "/v1/admin/sessao/conta")).timeout(TEMPO_MAX).bearer_auth(token).send().await.map_err(sem_conexao)?;
+        let resp = http.post(url(api, "/v1/admin/sessao/conta")).timeout(TEMPO_MAX).bearer_auth(token).enviar_api().await.map_err(sem_conexao)?;
         // Sem cargo (403), token da conta vencido (401) ou API antiga (404): segue pelo Discord.
         if !matches!(resp.status().as_u16(), 401 | 403 | 404) {
             return abrir_sessao(pastas, aceitar(resp).await?, "").await;
@@ -514,7 +515,7 @@ pub async fn entrar(http: &reqwest::Client, api: &str, pastas: &Pastas, conta: O
         .post(url(api, "/v1/admin/sessao"))
         .timeout(TEMPO_MAX)
         .json(&json!({ "discordId": vinculo.id, "tokenVinculo": token }))
-        .send()
+        .enviar_api()
         .await
         .map_err(sem_conexao)?;
     match resp.status().as_u16() {
@@ -530,7 +531,7 @@ pub async fn sair(http: &reqwest::Client, api: &str, pastas: &Pastas) {
     let sessao = sessao(pastas).await;
     apagar(pastas);
     if let Some(s) = sessao {
-        let _ = http.delete(url(api, "/v1/admin/sessao")).bearer_auth(s).timeout(Duration::from_secs(10)).send().await;
+        let _ = http.delete(url(api, "/v1/admin/sessao")).bearer_auth(s).timeout(Duration::from_secs(10)).enviar_api().await;
     }
 }
 
@@ -544,7 +545,7 @@ async fn enviar(http: &reqwest::Client, api: &str, pastas: &Pastas, metodo: Meth
     if let Some(d) = dados {
         req = req.json(&d);
     }
-    req.send().await.map_err(sem_conexao)
+    req.enviar_api().await.map_err(sem_conexao)
 }
 
 /// Deixa passar só o sucesso; nos outros casos devolve o erro e o detalhe da API.
