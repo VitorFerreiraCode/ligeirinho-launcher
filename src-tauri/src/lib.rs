@@ -1628,7 +1628,7 @@ async fn tester_testes() -> Result<Vec<tester::Teste>, String> {
 /// Manda as respostas do checklist. O log e a versão do jogo saem da instância escolhida ou, sem
 /// uma, da última jogada.
 #[tauri::command]
-async fn tester_relatar(jogo: State<'_, Arc<Jogo>>, id: String, itens: Vec<tester::Resposta>, instancia: Option<String>) -> Result<(), String> {
+async fn tester_relatar(jogo: State<'_, Arc<Jogo>>, id: String, itens: Vec<tester::Resposta>, instancia: Option<String>, anexar_log: bool) -> Result<(), String> {
     let p = pastas()?;
     let usada = match instancia {
         Some(i) => instancias::achar(&p, &i),
@@ -1637,6 +1637,7 @@ async fn tester_relatar(jogo: State<'_, Arc<Jogo>>, id: String, itens: Vec<teste
     let log_launcher = jogo.log.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n");
     let envio = tester::Envio {
         teste: &id,
+        anexar_log,
         log_launcher,
         sistema: tester::Sistema {
             so: system::descricao(),

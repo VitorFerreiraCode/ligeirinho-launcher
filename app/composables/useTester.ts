@@ -54,12 +54,32 @@ export interface RespostaItem {
 /** null = modo tester desligado. */
 export const useTester = () => useState<AcessoTester | null>('tester', () => null)
 
-/** Lê o acesso guardado e confere na API (acesso removido desliga sozinho). */
-export async function carregarTester() {
+/** Última lista de testes recebida: a tela Testes e o botão da barra lateral usam a mesma. */
+export const useTestes = () => useState<Teste[]>('testes', () => [])
+
+export const testeAberto = (teste: Teste) => !teste.status || teste.status === 'aberto'
+
+/** Há teste aberto com item que o tester ainda não respondeu (o botão Testes só aparece assim). */
+export function useTestePendente() {
+  const testes = useTestes()
+  const pendente = (i: ItemDoTeste) => !i.meuRelato && i.status !== 'aprovado' && i.status !== 'reprovado'
+  return computed(() => testes.value.some((teste) => testeAberto(teste) && teste.itens.some(pendente)))
+}
+
+/** Lê o acesso guardado e confere na API (acesso removido desliga sozinho). Com `lista`, busca os testes também. */
+export async function carregarTester(lista = true) {
   if (!noTauri()) return
   const t = useTester()
   t.value = await invoke<AcessoTester | null>('tester_estado')
   if (t.value) t.value = await invoke<AcessoTester | null>('tester_eu').catch(() => t.value)
+  if (!t.value) useTestes().value = []
+  else if (lista) await atualizarTestes()
+}
+
+/** Busca a lista de novo para a barra lateral; sem resposta, fica a última. */
+export async function atualizarTestes() {
+  if (!useTester().value) return
+  await listarTestes().then((l) => (useTestes().value = l)).catch(() => {})
 }
 
 /** Desliga o acesso antigo (token de antes das contas). */
@@ -80,7 +100,8 @@ async function comAcesso<T>(pedido: Promise<T>): Promise<T> {
 
 export const listarTestes = () => comAcesso(invoke<Teste[]>('tester_testes'))
 
-/** Manda as respostas. O núcleo anexa o log, o sistema e as versões (da instância ou da última jogada). */
-export const enviarRelato = (id: string, itens: RespostaItem[], instancia: string | null) => comAcesso(invoke<void>('tester_relatar', { id, itens, instancia }))
+/** Manda as respostas. O núcleo anexa o sistema, as versões e, com `anexarLog`, o log (da instância ou da última jogada). */
+export const enviarRelato = (id: string, itens: RespostaItem[], instancia: string | null, anexarLog: boolean) =>
+  comAcesso(invoke<void>('tester_relatar', { id, itens, instancia, anexarLog }))
 
 export const instalarModDeTeste = (instancia: string, manifesto: string) => invoke<unknown>('tester_instalar_mod', { instancia, manifesto })
