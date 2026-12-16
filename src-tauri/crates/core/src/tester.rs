@@ -253,7 +253,8 @@ async fn pedido(http: &reqwest::Client, api: &str, pastas: &Pastas, metodo: Meth
         return Err(Erro::Api("O modo tester não está ativo.".into()));
     }
     for (e_conta, token) in da_conta.into_iter().chain(antigo) {
-        let req = http.request(metodo.clone(), format!("{}{caminho}", base(api))).bearer_auth(token).timeout(TEMPO_MAX);
+        let este = crate::dispositivo::deste(&pastas.raiz).id;
+        let req = http.request(metodo.clone(), format!("{}{caminho}", base(api))).header(crate::dispositivo::CABECALHO, este).bearer_auth(token).timeout(TEMPO_MAX);
         let resp = montar(req).send().await.map_err(sem_conexao)?;
         if matches!(resp.status().as_u16(), 401 | 403) {
             if e_conta {

@@ -12,6 +12,14 @@ const erroCarga = ref('')
 const erro = ref('')
 
 const atual = computed(() => NIVEIS.find((n) => n.tipo === premium.value?.tipo) ?? null)
+/** Nível para destacar na lista: o maior entre a key antiga e o que a conta tem. */
+const nivelAtual = computed(() => {
+  const c = conta.value
+  const niveis = [c?.nivel, ...(c?.selos ?? [])]
+  const doCargo = (['owner', 'admin', 'dev'] as const).find((n) => niveis.includes(n))
+  const doPremium = c?.premium.vitalicio ? 'vitalicia' : c?.premium.ativo && c.selos.includes('beta') ? 'beta' : null
+  return Math.max(nivelDe(premium.value?.tipo ?? null), nivelDe(doCargo ?? doPremium))
+})
 /** Premium que veio da conta (pioneiro ou key nova), sem key antiga em uso. */
 const daConta = computed(() => (!atual.value && conta.value?.premium.ativo ? conta.value.premium : null))
 const computadores = ref<Computador[]>([])
@@ -97,9 +105,13 @@ onMounted(async () => {
         <h3>{{ t('Níveis') }}</h3>
         <p class="apagado pequeno">{{ t('Só dá para trocar por uma key de nível maior; a antiga deixa de valer.') }}</p>
         <ol class="niveis">
-          <li v-for="(n, i) in NIVEIS" :key="n.tipo" :class="{ ativo: n.tipo === premium?.tipo, abaixo: i < nivelDe(premium?.tipo ?? null) }">
+          <li v-for="(n, i) in NIVEIS" :key="n.tipo" :class="{ ativo: i === nivelAtual }" :aria-current="i === nivelAtual ? 'true' : undefined">
+            <span class="topo-nivel">
+              <SelosConta :selos="[n.selo]" />
+              <span v-if="i === nivelAtual" class="seu-nivel">{{ t('Seu nível') }}</span>
+            </span>
             <strong>{{ t(n.nome) }}</strong>
-            <span class="apagado pequeno">{{ t(n.texto) }}</span>
+            <span class="apagado texto-nivel">{{ t(n.texto) }}</span>
           </li>
         </ol>
       </div>
@@ -119,11 +131,13 @@ p { margin: 0; }
 .computadores { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .computadores li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--superficie-2); }
 .espaco { flex: 1; }
-.niveis { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.niveis li { display: flex; gap: 12px; align-items: baseline; padding: 8px 12px; border-left: 3px solid transparent; }
-.niveis li strong { min-width: 140px; }
-.niveis li.ativo { background: var(--superficie-2); border-left-color: var(--roxo); }
-.niveis li.abaixo { opacity: 0.5; }
+.niveis { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.niveis li { display: flex; flex-direction: column; gap: 6px; padding: 16px; background: var(--superficie-2); border: 1px solid var(--borda); }
+.niveis li strong { font-size: 15px; }
+.niveis li.ativo { border-color: var(--roxo); box-shadow: inset 0 3px 0 var(--roxo); }
+.topo-nivel { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 22px; margin-bottom: 4px; }
+.seu-nivel { font-size: 12px; font-weight: 600; color: var(--lilas-claro); }
+.texto-nivel { font-size: 13px; line-height: 1.45; }
 .link { background: none; border: 0; color: var(--lilas-claro); text-decoration: underline; padding: 0; font-size: 14px; cursor: pointer; }
 .link:disabled { opacity: 0.5; cursor: default; }
 .link.perigo { color: #fca5a5; }

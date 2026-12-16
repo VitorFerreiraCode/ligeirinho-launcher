@@ -1,9 +1,14 @@
 <script setup lang="ts">
-// Aviso quando a conta do Ligeirinho entrou em outro computador ou já está em 2 computadores.
+// Aviso quando a conta do Ligeirinho entrou em outro computador, já está em 2 computadores ou
+// quando este computador saiu da lista da conta.
+import { entrarDeNovo, useConta } from '~/composables/useConta'
 import { haQuanto } from '~/composables/useInstancias'
 import { lerBloqueio, useBloqueioSessao, usarAqui } from '~/composables/useSessaoApi'
 
 const bloqueio = useBloqueioSessao()
+const conta = useConta()
+const saiuDaLista = computed(() => conta.value?.dispositivo?.ativo === false)
+const erroEntrar = ref('')
 const escolhendo = ref(false)
 const escolhido = ref('')
 const ocupado = ref(false)
@@ -31,6 +36,18 @@ async function usar(substituir?: string) {
   }
 }
 
+async function voltarParaLista() {
+  ocupado.value = true
+  erroEntrar.value = ''
+  try {
+    await entrarDeNovo()
+  } catch (e) {
+    erroEntrar.value = String(e)
+  } finally {
+    ocupado.value = false
+  }
+}
+
 function abrirEscolha() {
   escolhido.value = lista.value[lista.value.length - 1]?.id ?? ''
   escolhendo.value = true
@@ -38,6 +55,14 @@ function abrirEscolha() {
 </script>
 
 <template>
+  <div v-if="saiuDaLista" class="aviso-sessao" role="status">
+    <span>{{ t('Este computador saiu da sua lista porque você entrou em um sexto. Entre de novo para usar os benefícios aqui.') }}</span>
+    <span class="acoes">
+      <button type="button" class="botao-2 pequeno" :disabled="ocupado" @click="voltarParaLista()">{{ t('Entrar neste computador') }}</button>
+    </span>
+    <p v-if="erroEntrar" class="erro" role="alert">{{ erroEntrar }}</p>
+  </div>
+
   <div v-if="bloqueio" class="aviso-sessao" role="status">
     <span v-if="bloqueio.tipo === 'outroComputador'">
       {{ t('Sua conta entrou em outro computador. Amigos, cosméticos e Premium ficaram desligados aqui.') }}

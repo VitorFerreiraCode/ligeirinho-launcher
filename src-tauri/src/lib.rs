@@ -1591,9 +1591,18 @@ fn conta_estado() -> Result<Option<conta::Conta>, String> {
     Ok(conta::atual(&pastas()?.raiz))
 }
 
-/// Entra na API com a conta do Minecraft ativa.
+/// Confere a conta do Minecraft ativa na API e entra se ainda não entrou. Sem `forcar`, um
+/// computador que saiu da lista continua fora: entrar de novo é escolha do jogador.
 #[tauri::command]
-async fn conta_entrar(contas: State<'_, Arc<Contas>>) -> Result<Option<conta::Conta>, String> {
+async fn conta_entrar(forcar: bool, contas: State<'_, Arc<Contas>>) -> Result<Option<conta::Conta>, String> {
+    if !forcar && let Some(ativa) = contas.listar().await.texto()?.into_iter().find(|c| c.ativa) {
+        let _vez = ENTRANDO.lock().await;
+        let p = pastas()?;
+        conta::manter_so(&p.raiz, &ativa.id);
+        if let Some(c) = conta::eu(&net::cliente(), client_mod::API, &p.raiz).await.texto()? {
+            return Ok(Some(c));
+        }
+    }
     entrar_na_api(&contas).await
 }
 
@@ -2020,6 +2029,15 @@ fn jogar_de_fora(app: &AppHandle, id: Option<String>) {
 /// Id deste computador, também passado ao mod (`-Dligeirinho.dispositivo`).
 static DISPOSITIVO: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+/// "Ligeirinho Client 1.0.3" ou, em versão de teste, "Ligeirinho Client 1.0.3 · Teste 6".
+fn titulo_janela() -> String {
+    let versao = env!("CARGO_PKG_VERSION");
+    match versao.split_once("-tester.") {
+        Some((base, n)) => format!("Ligeirinho Client {base} · Teste {n}"),
+        None => format!("Ligeirinho Client {versao}"),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // O launcher quase não faz nada em paralelo: 2 threads de trabalho no lugar de uma por
@@ -2043,6 +2061,11 @@ pub fn run() {
     let client = Arc::new(ClientMod::default());
     let api_amigos = Arc::new(ApiAmigos(Cosmeticos::new(client_mod::API, net::cliente()).com_sessao(sessao_api)));
     let convites = Arc::new(Convites::default());
+    // O título vai na config: vale também para a janela recriada ao voltar da bandeja.
+    let mut contexto = tauri::generate_context!();
+    for j in &mut contexto.config_mut().app.windows {
+        j.title = titulo_janela();
+    }
     tauri::Builder::default()
         // Precisa vir primeiro: um segundo launcher (atalho com --jogar) entrega os argumentos
         // para o que já está aberto e fecha.
@@ -2246,7 +2269,7 @@ pub fn run() {
             admin_reenviar,
             admin_aviso
         ])
-        .build(tauri::generate_context!())
+        .build(contexto)
         .expect("erro ao iniciar o Ligeirinho Launcher")
         .run(|app, ev| match ev {
             // A janela foi destruída (bandeja ou "esconder ao jogar"): o launcher continua.

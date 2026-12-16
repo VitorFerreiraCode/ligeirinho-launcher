@@ -11,6 +11,9 @@ export interface ContaApi {
   premium: { ativo: boolean; vitalicio: boolean; ate: string | null }
   selos: string[]
   discordId?: string | null
+  nivel?: string | null
+  /** `ativo: false` = este computador saiu da lista da conta. */
+  dispositivo?: { ativo: boolean; removidoEm?: string | null } | null
 }
 
 export const SELOS: Record<string, { nome: string; texto: string }> = {
@@ -20,6 +23,15 @@ export const SELOS: Record<string, { nome: string; texto: string }> = {
   dev: { nome: _t('Dev'), texto: _t('Equipe de desenvolvimento.') },
   admin: { nome: _t('Admin'), texto: _t('Administração do Ligeirinho.') },
   owner: { nome: _t('Owner'), texto: _t('Dono do Ligeirinho.') },
+}
+
+/** Do maior para o menor. */
+const ORDEM_SELOS = ['owner', 'admin', 'dev', 'tester', 'premium']
+
+/** Só o maior nível e o Beta, que aparece sempre. */
+export function reduzirSelos(selos: string[]): string[] {
+  const maior = ORDEM_SELOS.find((s) => selos.includes(s))
+  return [...(maior ? [maior] : []), ...(selos.includes('beta') ? ['beta'] : [])]
 }
 
 /** null = ninguém entrou na API (sem conta do Minecraft ou sem internet na primeira vez). */
@@ -38,11 +50,16 @@ export async function entrarConta() {
   }
   conta.value = await guardada()
   try {
-    conta.value = await invoke<ContaApi | null>('conta_entrar')
+    conta.value = await invoke<ContaApi | null>('conta_entrar', { forcar: false })
   } catch (e) {
     console.warn('[conta]', e)
     conta.value = await guardada()
   }
+}
+
+/** Entra de novo e volta para a lista de computadores da conta. */
+export async function entrarDeNovo() {
+  useConta().value = await invoke<ContaApi | null>('conta_entrar', { forcar: true })
 }
 
 /** Ativa a key e devolve a mensagem do que foi liberado. */
