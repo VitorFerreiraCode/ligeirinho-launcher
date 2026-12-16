@@ -71,7 +71,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', fora))
       type="button" class="caixa" role="combobox" :aria-label="rotulo" :aria-expanded="aberto" :aria-controls="`${id}-lista`"
       :aria-activedescendant="aberto ? `${id}-${ativo}` : undefined" :disabled="desativado" @click="aberto ? fechar() : abrir()" @keydown="tecla"
     >
-      <span class="texto">{{ atual?.rotulo ?? vazio ?? '' }}</span>
+      <span class="escolhido">{{ atual?.rotulo ?? vazio ?? '' }}</span>
       <svg class="seta" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" /></svg>
     </button>
     <ul v-show="aberto" :id="`${id}-lista`" ref="lista" class="lista" role="listbox" :aria-label="rotulo">
@@ -94,7 +94,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', fora))
 }
 .caixa:hover:not(:disabled), .aberto .caixa { border-color: var(--lilas); }
 .caixa:disabled { opacity: 0.55; cursor: not-allowed; }
-.texto { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Não usar "texto": é a classe dos campos no painel de admin, e o estilo deles vazava para cá. */
+.escolhido { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seta { color: var(--lilas); flex: none; transition: transform 0.15s; }
 .aberto .seta { transform: rotate(180deg); }
 .lista {

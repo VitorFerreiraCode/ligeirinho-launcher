@@ -154,6 +154,13 @@ pub struct CargoDiscord {
     /// Número ou `#rrggbb`: a tela aceita os dois.
     #[serde(default)]
     pub cor: Option<Value>,
+    /// O bot consegue dar este cargo. A API antiga não diz: vale sim, para não avisar à toa.
+    #[serde(default = "sim")]
+    pub gerenciavel: bool,
+}
+
+fn sim() -> bool {
+    true
 }
 
 /// Cargo do Discord que cada tipo de key entrega. Sem valor = nenhum cargo.
