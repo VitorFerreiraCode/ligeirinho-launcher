@@ -731,6 +731,40 @@ mod testes {
     }
 
     #[test]
+    fn regras_do_catalogo_chegam_na_tela_e_voltam_do_cache() {
+        let json = r#"{
+            "versao": 1,
+            "itens": [
+                { "id": "capa-livre", "tipo": "capa", "nome": "Livre", "modelo": "modelos/x.json" },
+                { "id": "capa-natal", "tipo": "capa", "nome": "Natal", "modelo": "modelos/x.json", "requer": "tester", "evento": "natal-2026",
+                  "disponivelDe": "2026-12-01T00:00:00-03:00", "disponivelAte": "2027-01-06T23:59:59-03:00" }
+            ],
+            "extras": [
+                { "id": "insignia-gato", "tipo": "insignia", "nome": "Gato", "modelo": null, "requer": null },
+                { "id": "insignia-cacador", "tipo": "insignia", "nome": "Caçador", "modelo": null, "requer": "selo:cacador" }
+            ]
+        }"#;
+        let c = ler_catalogo(BASE, json.as_bytes()).unwrap();
+        let regras = |id: &str| c.itens.iter().find(|i| i.id == id).unwrap().regras.clone();
+        assert_eq!(regras("capa-livre"), Regras::default());
+        assert_eq!(regras("insignia-gato"), Regras::default());
+        assert_eq!(regras("insignia-cacador").requer.as_deref(), Some("selo:cacador"));
+        assert_eq!(regras("capa-natal").evento.as_deref(), Some("natal-2026"));
+
+        // A tela lê os campos no próprio item, com os nomes da API.
+        let natal = serde_json::to_value(c.itens.iter().find(|i| i.id == "capa-natal").unwrap()).unwrap();
+        assert_eq!(natal["requer"], "tester");
+        assert_eq!(natal["disponivelDe"], "2026-12-01T00:00:00-03:00");
+        assert_eq!(natal["disponivelAte"], "2027-01-06T23:59:59-03:00");
+        let relido: Catalogo = serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
+        assert_eq!(relido, c);
+
+        // O catálogo salvo por um launcher antigo não tem esses campos.
+        let antigo: Item = serde_json::from_str(r#"{"id":"capa-x","tipo":"capa","nome":"X","modelo":null,"textura":null}"#).unwrap();
+        assert_eq!(antigo.regras, Regras::default());
+    }
+
+    #[test]
     fn equipado_vai_para_o_cache_do_mod_de_cada_instancia() {
         let (_dir, p) = Pastas::temporarias();
         let com_mod = crate::instancias::criar(&p, "Com mod", "1.21", "fabric", None).unwrap().id;
