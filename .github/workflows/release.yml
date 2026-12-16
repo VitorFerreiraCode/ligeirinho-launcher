@@ -19,8 +19,34 @@ permissions:
   actions: write
 
 jobs:
+  # Só o dono publica. Quem reexecuta uma execução também é conferido.
+  # As tags de promover.yml e versao-teste.yml vão com o token do dono e, por isso, disparam o evento push. Como
+  # esses workflows já chamam este arquivo com a tag, o push de commit do bot é ignorado para não publicar em dobro.
+  # Apagar uma tag também gera push e não publica nada.
+  guarda:
+    if: github.event_name != 'push' || (!github.event.deleted && github.event.head_commit.committer.name != 'github-actions[bot]')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Conferir quem disparou
+        env:
+          ATOR: ${{ github.actor }}
+          DISPAROU: ${{ github.triggering_actor }}
+        run: |
+          for quem in "$ATOR" "$DISPAROU"; do
+            case "$quem" in
+              VitorFerreiraCode|'github-actions[bot]') ;;
+              *) echo "::error::só o dono (VitorFerreiraCode) pode rodar este workflow; disparado por $quem"; exit 1 ;;
+            esac
+          done
+      - name: Conferir o token de publicação
+        env:
+          PUBLICAR_TOKEN: ${{ secrets.PUBLICAR_TOKEN }}
+        run: |
+          [ -n "$PUBLICAR_TOKEN" ] || { echo '::error::falta o segredo PUBLICAR_TOKEN (token do dono; permissões em docs/fluxo-de-testes.md)'; exit 1; }
+
   # Descrição da release: a de teste sai da tag anotada; a estável aponta para as novidades.
   notas:
+    needs: guarda
     runs-on: ubuntu-latest
     outputs:
       corpo: ${{ steps.notas.outputs.corpo }}
@@ -150,6 +176,8 @@ jobs:
         run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
       # O publish feito com o GITHUB_TOKEN não dispara o evento release: o anúncio é chamado aqui, uma vez.
       - name: Anunciar no Discord
+        env:
+          GH_TOKEN: ${{ secrets.PUBLICAR_TOKEN }}
         run: gh workflow run discord-anuncio.yml --repo "$GITHUB_REPOSITORY" --ref main -f versao="${TAG#v}"
 
   avisar-testers:
@@ -163,9 +191,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # Criar a tag canal-tester é só do dono, por isso o token dele.
       - name: Publicar latest.json no canal de testes
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.PUBLICAR_TOKEN }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir .
@@ -210,7 +239,7 @@ jobs:
       # Só a versão de teste atual fica pública. canal-tester, ligeirinho-client e estáveis não casam com o filtro.
       - name: Apagar as releases de teste anteriores
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.PUBLICAR_TOKEN }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           tags="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName | select(test("^v[0-9A-Za-z.+-]+-tester[.][0-9]+$"))')"

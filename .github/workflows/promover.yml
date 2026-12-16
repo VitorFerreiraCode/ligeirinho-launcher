@@ -10,16 +10,40 @@ permissions:
   contents: write
   actions: write
 jobs:
-  promover:
+  # Só o dono publica. Quem reexecuta uma execução também é conferido.
+  guarda:
     runs-on: ubuntu-latest
     steps:
+      - name: Conferir quem disparou
+        env:
+          ATOR: ${{ github.actor }}
+          DISPAROU: ${{ github.triggering_actor }}
+        run: |
+          for quem in "$ATOR" "$DISPAROU"; do
+            case "$quem" in
+              VitorFerreiraCode|'github-actions[bot]') ;;
+              *) echo "::error::só o dono (VitorFerreiraCode) pode rodar este workflow; disparado por $quem"; exit 1 ;;
+            esac
+          done
+      - name: Conferir o token de publicação
+        env:
+          PUBLICAR_TOKEN: ${{ secrets.PUBLICAR_TOKEN }}
+        run: |
+          [ -n "$PUBLICAR_TOKEN" ] || { echo '::error::falta o segredo PUBLICAR_TOKEN (token do dono; permissões em docs/fluxo-de-testes.md)'; exit 1; }
+
+  promover:
+    needs: guarda
+    runs-on: ubuntu-latest
+    steps:
+      # O ruleset só deixa o dono atualizar a main e mexer nas tags: o push usa o token dele.
       - uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
+          token: ${{ secrets.PUBLICAR_TOKEN }}
       - name: Atualizar versão na main e iniciar publicação
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.PUBLICAR_TOKEN }}
           VERSAO: ${{ inputs.versao }}
         run: |
           [[ "$VERSAO" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*$ && "$VERSAO" != *-tester.* ]] || { echo 'versão estável inválida'; exit 1; }
@@ -42,7 +66,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 130
     env:
-      GH_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ secrets.PUBLICAR_TOKEN }}
       VERSAO: ${{ inputs.versao }}
       TAG: v${{ inputs.versao }}
     steps:
