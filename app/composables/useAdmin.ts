@@ -33,7 +33,8 @@ export const tipoKey = (tipo: string) => TIPOS_KEY.find((x) => x.tipo === tipo)
 /** Só aparece na resposta da criação. */
 export interface KeyNova { id: string; key: string; tipo: string }
 
-export interface CargoDiscord { id: string; nome: string; cor: string | number | null }
+/** `gerenciavel`: false = o cargo está acima do cargo do bot, que não consegue dá-lo. */
+export interface CargoDiscord { id: string; nome: string; cor: string | number | null; gerenciavel: boolean }
 export type CargosDiscord = Partial<Record<'owner' | 'admin' | 'dev' | 'premium' | 'beta' | 'tester', string>>
 
 export interface ContaAdmin {
