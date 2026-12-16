@@ -30,6 +30,13 @@ function limpar(texto, max) {
   return limpo.length > max ? `${limpo.slice(0, max - 1)}…` : limpo
 }
 
+/** Só a seção "Como o tester confere" do modelo de PR; sem ela, o texto inteiro. */
+function secaoDoTester(texto) {
+  const corpoPr = String(texto ?? '').replace(/\r/g, '').replace(/<!--[\s\S]*?-->/g, '')
+  const partes = corpoPr.split(/^##[ \t]+Como o tester confere[ \t]*$/im)
+  return partes.length > 1 ? partes[1].split(/^#{1,2}[ \t]/m)[0] : corpoPr
+}
+
 function lerItens() {
   const codificado = /^ITENS_JSON_BASE64:(.+)$/m.exec(corpo)?.[1]
   if (!codificado) return []
@@ -64,4 +71,4 @@ ${minecraft ? `Teste nestas versões: ${minecraft}.` : 'Teste na versão do Mine
 
 ## O que conferir
 
-${itens.map((item, i) => `### ${i + 1}. ${limpar(item.titulo, 256).replace(/\n/g, ' ')}\n\n${limpar(item.descricao, 1000) || 'Confira se funciona como o título descreve.'}`).join('\n\n')}`)
+${itens.map((item, i) => `### ${i + 1}. ${limpar(item.titulo, 256).replace(/\n/g, ' ')}\n\n${limpar(secaoDoTester(item.descricao), 1000) || 'Confira se funciona como o título descreve.'}`).join('\n\n')}`)
