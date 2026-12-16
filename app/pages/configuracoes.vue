@@ -18,12 +18,31 @@ const CATEGORIAS = [
   { id: 'downloads', rotulo: _t('Downloads e client'), icone: 'conteudo' },
   { id: 'privacidade', rotulo: _t('Privacidade'), icone: 'contas' },
   { id: 'admin', rotulo: _t('Administração'), icone: 'admin' },
+  { id: 'avancado', rotulo: _t('Avançado'), icone: 'testes' },
   { id: 'sobre', rotulo: _t('Sobre'), icone: 'mundos' },
 ] as const
 type Categoria = (typeof CATEGORIAS)[number]['id']
 
 const rota = useRoute()
-const secao = computed<Categoria>(() => (CATEGORIAS.some((c) => c.id === rota.query.secao) ? (rota.query.secao as Categoria) : 'geral'))
+// Avançado só tem o servidor de teste: aparece para tester ou maior (o núcleo confere de novo ao gravar).
+const servidorTeste = ref<{ permitido: boolean; emUso: string | null } | null>(null)
+const categorias = computed(() => CATEGORIAS.filter((c) => c.id !== 'avancado' || servidorTeste.value?.permitido))
+const urlTeste = ref('')
+const trocando = ref(false)
+const erroTeste = ref('')
+
+async function trocarServidor(url: string) {
+  trocando.value = true
+  erroTeste.value = ''
+  try {
+    await invoke('servidor_teste_gravar', { url }) // dá certo = o launcher reabre
+  } catch (e) {
+    erroTeste.value = String(e)
+    trocando.value = false
+  }
+}
+
+const secao = computed<Categoria>(() => (categorias.value.some((c) => c.id === rota.query.secao) ? (rota.query.secao as Categoria) : 'geral'))
 const irPara = (id: Categoria) => navigateTo({ query: { ...rota.query, secao: id } }, { replace: true })
 
 const idioma = useIdioma()
@@ -104,6 +123,10 @@ const perfilJava = computed({
 onMounted(async () => {
   if (noTauri()) void invoke<Gpus>('gpu_detectada').then((g) => (gpus.value = g)).catch(() => {})
   if (!noTauri()) return
+  void invoke<{ permitido: boolean; emUso: string | null }>('servidor_teste_ler').then((s) => {
+    servidorTeste.value = s
+    urlTeste.value = s.emUso ?? ''
+  }).catch(() => {})
   try {
     info.value = await infoApp()
     tela.value = await invoke<ConfigTela>('config_ler')
@@ -199,7 +222,7 @@ watch(
   <div class="layout">
     <nav class="submenu" :aria-label="t('Categorias')">
       <button
-        v-for="c in CATEGORIAS" :key="c.id" type="button" class="item" :class="{ ativo: secao === c.id }"
+        v-for="c in categorias" :key="c.id" type="button" class="item" :class="{ ativo: secao === c.id }"
         :aria-current="secao === c.id ? 'page' : undefined" @click="irPara(c.id)"
       >
         <Icone :nome="c.icone" />{{ t(c.rotulo) }}
@@ -372,6 +395,20 @@ watch(
       <PainelPremium v-if="secao === 'premium'" />
       <PainelKey v-if="secao === 'key'" />
       <PainelAdmin v-if="secao === 'admin'" />
+      <section v-if="secao === 'avancado'" class="cartao secao">
+        <h2 class="titulo">{{ t('Avançado') }}</h2>
+        <form class="rotulo-campo" @submit.prevent="trocarServidor(urlTeste)">
+          <label for="servidor-teste">{{ t('Servidor de teste') }}</label>
+          <small id="dica-servidor-teste" class="apagado">{{ t('Endereço da API do PR que você vai testar. O launcher reabre e confirma a sua conta do Minecraft nesse servidor. Amigos, keys e cosméticos de lá são separados dos seus.') }}</small>
+          <small v-if="servidorTeste?.emUso" role="status">{{ t('Em uso agora: {url}', { url: servidorTeste.emUso }) }}</small>
+          <input id="servidor-teste" v-model="urlTeste" type="url" required class="texto" spellcheck="false" aria-describedby="dica-servidor-teste" placeholder="https://ligeirinho-api-teste-pr-12.onrender.com">
+          <div class="acoes-teste">
+            <button type="submit" class="botao" :disabled="trocando">{{ t('Usar e reabrir') }}</button>
+            <button v-if="servidorTeste?.emUso" type="button" class="botao-2" :disabled="trocando" @click="trocarServidor('')">{{ t('Voltar ao servidor normal') }}</button>
+          </div>
+        </form>
+        <p v-if="erroTeste" class="erro" role="alert">{{ erroTeste }}</p>
+      </section>
       <section v-if="secao === 'sobre'" class="cartao secao">
         <h2 class="titulo">{{ t('Sobre') }}</h2>
         <dl v-if="info">
@@ -410,6 +447,7 @@ h2 { margin: 0; font-size: 20px; font-weight: 800; }
   width: 100%; margin-top: 8px; background: var(--fundo); color: var(--texto); border: 1px solid var(--borda-forte);
   padding: 9px 12px; font-family: ui-monospace, monospace; font-size: 14px;
 }
+.acoes-teste { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
 .auto { align-self: flex-start; }
 .vinculo { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .avatar { border-radius: 50%; object-fit: cover; flex: none; }

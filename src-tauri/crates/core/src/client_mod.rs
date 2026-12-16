@@ -40,6 +40,48 @@ pub const API: &str = match option_env!("LIGEIRINHO_API_URL") {
     }
 };
 
+/// Servidor de teste em uso (API de um PR). Só muda ao abrir o launcher.
+static API_TESTE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// API em uso: a do servidor de teste, se o tester escolheu um; senão [`API`].
+pub fn api() -> &'static str {
+    API_TESTE.get().map_or(API, String::as_str)
+}
+
+/// O launcher está falando com o servidor de teste.
+pub fn em_teste() -> bool {
+    API_TESTE.get().is_some()
+}
+
+/// Arquivo de acesso à API (`conta`, `tester`, `admin`). O servidor de teste tem os seus: os tokens
+/// de produção nunca vão para ele, e um 401 de lá não apaga os daqui.
+pub(crate) fn arquivo_de_acesso(nome: &str) -> String {
+    if em_teste() { format!("{nome}-teste.json") } else { format!("{nome}.json") }
+}
+
+/// Confere o endereço: só https nos serviços de teste do Ligeirinho no Render (`render.teste.yaml`).
+/// A conta do Minecraft é confirmada nesse servidor, então um endereço qualquer não serve.
+pub fn validar_servidor_teste(url: &str) -> Resultado<String> {
+    let invalido = || Erro::Validacao("Use o endereço da API de teste do PR, como https://ligeirinho-api-teste-pr-12.onrender.com.".into());
+    let u = url::Url::parse(url.trim()).map_err(|_| invalido())?;
+    let host = u.host_str().unwrap_or_default();
+    let nome = host.strip_suffix(".onrender.com").unwrap_or_default();
+    let nome_ok = !nome.contains('.') && (nome == "ligeirinho-api-teste" || nome.starts_with("ligeirinho-api-teste-"));
+    let so_o_host = u.port().is_none() && u.username().is_empty() && u.password().is_none() && u.path() == "/" && u.query().is_none() && u.fragment().is_none();
+    if u.scheme() != "https" || !nome_ok || !so_o_host {
+        return Err(invalido());
+    }
+    Ok(format!("https://{host}"))
+}
+
+/// Ao abrir o launcher: passa a usar o servidor de teste guardado, se a conta ainda puder.
+pub fn usar_servidor_teste(pastas: &Pastas, guardado: Option<&str>) {
+    let Some(url) = guardado.and_then(|u| validar_servidor_teste(u).ok()) else { return };
+    if crate::tester::pode_usar_servidor_teste(pastas) {
+        let _ = API_TESTE.set(url);
+    }
+}
+
 /// Canal do launcher (alpha, beta, rc, stable), fixado na compilação.
 pub const CANAL: &str = match option_env!("LIGEIRINHO_CANAL") {
     Some(c) => c,
