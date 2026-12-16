@@ -89,6 +89,21 @@ jobs:
             gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir estavel
             gh release upload canal-tester estavel/latest.json --repo "$GITHUB_REPOSITORY" --clobber
           fi
+      # Fica aberto só o que ninguém testou, agora na estável. Se falhar, as releases de teste continuam no ar.
+      - name: Podar os testes na API
+        env:
+          API_URL: ${{ vars.LIGEIRINHO_API_URL }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+        run: |
+          [ -n "$API_URL" ] || { echo '::error::falta a variável LIGEIRINHO_API_URL'; exit 1; }
+          [ -n "$ADMIN_TOKEN" ] || { echo '::error::falta o segredo ADMIN_TOKEN'; exit 1; }
+          releases="https://github.com/$GITHUB_REPOSITORY/releases"
+          jq -n --arg versao "$VERSAO" --arg release "$releases/tag/$TAG" --arg manifesto "$releases/download/$TAG/latest.json" \
+            '{produto:"launcher",versaoEstavel:$versao,releaseUrl:$release,manifestoUrl:$manifesto}' > poda.json
+          # A API no Render dorme e leva até 1 min para acordar.
+          curl --fail-with-body -sS --retry 5 --retry-delay 10 --retry-all-errors --max-time 90 -X POST "${API_URL%/}/v1/admin/testes/podar" \
+            -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' --data-binary @poda.json -o resposta.json || { cat resposta.json 2>/dev/null || true; exit 1; }
+          jq -r '"Testes encerrados: \(.encerrados)", (.mantidos[] | "- Teste \(.id) continua aberto: \(.itens | map(.titulo) | join(", "))")' resposta.json | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Apagar as releases de teste desta versão
         run: |
           tags="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName')"

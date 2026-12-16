@@ -229,7 +229,8 @@ jobs:
           itens="$(printf '%s\n' "$corpo" | sed -n 's/^ITENS_JSON_BASE64://p' | base64 -d 2>/dev/null || true)"
           # Sem a linha na tag, o base64 termina bem com a saída vazia.
           [ -n "$itens" ] || itens='{"itens":[]}'
-          itens_json="$(jq -c '.itens // []' <<< "$itens" || true)"
+          # A linha de atribuição no fim do corpo do PR não interessa ao tester.
+          itens_json="$(jq -c '.itens // [] | map(.descricao = ((.descricao // "") | split("\n") | map(select(test("^\\s*🤖 Generated with") | not)) | join("\n") | sub("\\s+$"; "")))' <<< "$itens" || true)"
           [ -n "$itens_json" ] || itens_json='[]'
           jq -n --arg versao "$versao" --arg release "$release_url" --arg manifesto "$manifesto_url" --arg resumo "$resumo" --arg minecraft "$minecraft" --arg testar "$o_que_testar" --argjson itens "$itens_json" \
             '{produto:"launcher",avisar:false,versao:$versao,titulo:("Ligeirinho Launcher v"+$versao+" para teste"),resumo:$resumo,minecraft:($minecraft|split(",")|map(gsub("^ *| *$";""))|map(select(length>0))),oQueTestar:($testar|split("\n")|map(select(length>0))),notas:$resumo,instrucoes:(if ($testar|length)>0 then $testar else "Instale esta versão em um ambiente de teste e aprove ou reporte no canal de testers." end),downloads:{releaseUrl:$release,manifestoUrl:$manifesto},itens:$itens}' > aviso.json

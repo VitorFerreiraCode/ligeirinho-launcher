@@ -21,7 +21,7 @@ function limpar(texto, max) {
     .replace(/\r/g, '')
     .replace(/<!--[\s\S]*?-->/g, '')
     .split('\n')
-    .filter((linha) => !/Generated with \[|^Co-Authored-By:/i.test(linha))
+    .filter((linha) => !/^\s*🤖 Generated with|Generated with \[|^Co-Authored-By:/iu.test(linha))
     .map((linha) => linha.replace(/^#{1,6}\s+(.+)$/, '**$1**'))
     .join('\n')
     .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '')
