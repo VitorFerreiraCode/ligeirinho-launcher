@@ -1,0 +1,48 @@
+# Manutenção dos testes registrados na API (launcher e mod).
+# limpar: encerra todos os testes abertos. A API publica o resultado de cada um no canal de testes.
+name: Administrar testes
+
+on:
+  workflow_dispatch:
+    inputs:
+      acao:
+        description: 'limpar: encerra todos os testes abertos'
+        required: true
+        type: choice
+        options: [limpar]
+
+permissions: {}
+
+jobs:
+  limpar:
+    if: inputs.acao == 'limpar'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Encerrar os testes abertos
+        env:
+          API_URL: ${{ vars.LIGEIRINHO_API_URL }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+        run: |
+          [ -n "$API_URL" ] || { echo '::error::falta a variável LIGEIRINHO_API_URL'; exit 1; }
+          [ -n "$ADMIN_TOKEN" ] || { echo '::error::falta o segredo ADMIN_TOKEN'; exit 1; }
+          api="${API_URL%/}/v1/admin/testes"
+          # A API no Render dorme e leva até 1 min para acordar.
+          curl --fail-with-body -sS --retry 5 --retry-delay 10 --retry-all-errors --max-time 90 \
+            -H "Authorization: Bearer $ADMIN_TOKEN" -o testes.json "$api"
+          abertos="$(jq -r '.[] | select(.status == "aberto") | [.id, .produto, .versao, .titulo] | @tsv' testes.json)"
+          if [ -z "$abertos" ]; then
+            echo 'Nenhum teste aberto.' | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          falhas=0
+          while IFS=$'\t' read -r id produto versao titulo; do
+            if curl --fail-with-body -sS --max-time 90 -X PATCH "$api/$id" -o resposta.json \
+              -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' --data '{"status":"encerrado"}'; then
+              echo "- Encerrado: $produto $versao ($titulo, id $id)" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              falhas=$((falhas + 1))
+              echo "::error::não foi possível confirmar o encerramento de $produto $versao (id $id)"
+              cat resposta.json 2>/dev/null || true
+            fi
+          done <<< "$abertos"
+          [ "$falhas" -eq 0 ]
