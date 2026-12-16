@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { contaAtiva, useContas } from '~/composables/useContas'
-import { carregarCosmeticos, equipadosDe, equipar, TIPOS, useCosmeticos, type ItemCatalogo, type TipoCosmetico } from '~/composables/useCosmeticos'
+import { atualizarCosmeticos, carregarCosmeticos, equipadosDe, equipar, INSIGNIA_PADRAO, TIPOS, useCosmeticos, type ItemCatalogo, type TipoCosmetico } from '~/composables/useCosmeticos'
 import { noTauri } from '~/composables/useNucleo'
 import { carregarImagem, carregarModelo, miniatura } from '~/lib/boneco'
 
@@ -16,10 +16,15 @@ const salvando = ref(false)
 const erroAcao = ref('')
 const miniaturas = ref<Record<string, string>>({})
 
+// Ao abrir a tela e ao voltar do jogo para o launcher: o que foi equipado lá aparece aqui.
+const reler = () => { if (noApp.value && !salvando.value) void atualizarCosmeticos() }
+
 onMounted(() => {
   noApp.value = noTauri()
-  if (noApp.value && !estado.value.carregado) void carregarCosmeticos()
+  reler()
+  window.addEventListener('focus', reler)
 })
+onBeforeUnmount(() => window.removeEventListener('focus', reler))
 
 // Trocar de conta troca os itens e os equipados.
 watch(() => ativa.value?.id, (novo, antigo) => {
@@ -46,6 +51,8 @@ const selecionado = computed(() => {
   return id ? porId.value.get(id) ?? null : null
 })
 const selecionadoEquipado = computed(() => !!selecionado.value && equipados.value[aba.value] === selecionado.value.id)
+/** A insígnia padrão não sai: escolha outra para trocar. */
+const fixo = computed(() => selecionadoEquipado.value && selecionado.value?.id === INSIGNIA_PADRAO)
 
 function escolher(i: ItemCatalogo) {
   erroAcao.value = ''
@@ -79,6 +86,11 @@ watch(
     for (const i of itens) {
       if (miniaturas.value[i.id]) continue
       try {
+        if (!i.modelo) {
+          // Insígnia: a própria imagem é a miniatura.
+          if (i.textura) miniaturas.value = { ...miniaturas.value, [i.id]: (await carregarImagem(i.textura)).src }
+          continue
+        }
         const [modelo, imagem] = await Promise.all([carregarModelo(i.modelo), i.textura ? carregarImagem(i.textura) : Promise.resolve(null)])
         miniaturas.value = { ...miniaturas.value, [i.id]: miniatura(i.tipo, { modelo, imagem }) }
       } catch {
@@ -148,7 +160,7 @@ const rotuloPreview = computed(() => {
             :aria-pressed="selecionado?.id === i.id" @click="escolher(i)"
           >
             <span class="miniatura" aria-hidden="true">
-              <img v-if="miniaturas[i.id]" :src="miniaturas[i.id]" alt="" width="96" height="96">
+              <img v-if="miniaturas[i.id]" :src="miniaturas[i.id]" alt="" :width="i.modelo ? 96 : 64" :height="i.modelo ? 96 : 64">
             </span>
             <span class="nome">{{ i.nome }}</span>
             <span class="sub" :class="{ lilas: equipados[i.tipo] === i.id }">
@@ -172,7 +184,7 @@ const rotuloPreview = computed(() => {
         <div class="botoes">
           <button v-if="selecionado && !selecionadoEquipado && previa[aba]" type="button" class="botao-2" @click="desfazerPrevia()">{{ t('Voltar') }}</button>
           <button
-            v-if="selecionado" type="button" :class="selecionadoEquipado ? 'botao-2' : 'botao'"
+            v-if="selecionado && !fixo" type="button" :class="selecionadoEquipado ? 'botao-2' : 'botao'"
             :disabled="salvando || (!selecionadoEquipado && !meus.has(selecionado.id))" @click="alternar()"
           >
             {{ salvando ? t('Salvando…') : selecionadoEquipado ? t('Remover') : t('Equipar') }}

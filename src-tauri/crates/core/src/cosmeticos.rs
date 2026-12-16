@@ -44,9 +44,18 @@ pub enum Tipo {
     Aura,
     /// Do catálogo (modelo + textura) ou um dos quatro feitos em código no mod (`pet-gato`…).
     Pet,
+    /// Ao lado do nick; só tem imagem, sem modelo.
+    Insignia,
 }
 
-const TIPOS: [(&str, Tipo); 5] = [("capa", Tipo::Capa), ("asas", Tipo::Asas), ("cabeca", Tipo::Cabeca), ("aura", Tipo::Aura), ("pet", Tipo::Pet)];
+const TIPOS: [(&str, Tipo); 6] = [
+    ("capa", Tipo::Capa),
+    ("asas", Tipo::Asas),
+    ("cabeca", Tipo::Cabeca),
+    ("aura", Tipo::Aura),
+    ("pet", Tipo::Pet),
+    ("insignia", Tipo::Insignia),
+];
 
 impl Tipo {
     pub fn chave(self) -> &'static str {
@@ -64,10 +73,12 @@ pub struct Item {
     pub id: String,
     pub tipo: Tipo,
     pub nome: String,
-    pub modelo: String,
+    /// `None` só nas insígnias.
+    pub modelo: Option<String>,
     pub textura: Option<String>,
 }
 
+/// O catálogo do mod inteiro: os `extras` (pets e insígnias desenhados em código) e os `itens`, numa lista só.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Catalogo {
     pub versao: u32,
@@ -80,6 +91,8 @@ pub struct Catalogo {
 struct CatalogoCru {
     versao: u32,
     itens: Vec<ItemCru>,
+    #[serde(default)]
+    extras: Vec<ItemCru>,
 }
 
 #[derive(Deserialize)]
@@ -87,7 +100,7 @@ struct ItemCru {
     id: String,
     tipo: String,
     nome: String,
-    modelo: String,
+    modelo: Option<String>,
     textura: Option<String>,
 }
 
@@ -99,6 +112,7 @@ pub struct Equipados {
     pub cabeca: Option<String>,
     pub aura: Option<String>,
     pub pet: Option<String>,
+    pub insignia: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -180,14 +194,19 @@ pub fn ler_catalogo(base: &str, json: &[u8]) -> Resultado<Catalogo> {
     let cru: CatalogoCru = serde_json::from_slice(json)
         .map_err(|e| Erro::Api(format!("O servidor de cosméticos mandou um catálogo inválido ({e}).")))?;
     let itens = cru
-        .itens
+        .extras
         .into_iter()
+        .chain(cru.itens)
         .filter_map(|i| {
             let tipo = Tipo::de_texto(&i.tipo)?;
             if !id_valido(&i.id) {
                 return None;
             }
-            let modelo = resolver_arquivo(base, &i.modelo)?;
+            let modelo = match i.modelo.as_deref() {
+                Some(m) => Some(resolver_arquivo(base, m)?),
+                None if tipo == Tipo::Insignia => None,
+                None => return None,
+            };
             let textura = match i.textura.as_deref() {
                 Some(t) => Some(resolver_arquivo(base, t)?),
                 None => None,

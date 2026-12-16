@@ -48,7 +48,8 @@ async function aplicarItens() {
   const meu = ++pedido
   avisoItens.value = ''
   const carregados = await Promise.all(
-    props.itens.map(async (i): Promise<Equipado | null> => {
+    // Insígnia não tem modelo: fica ao lado do nick, não no boneco.
+    props.itens.flatMap((i) => (i.modelo ? [{ modelo: i.modelo, textura: i.textura }] : [])).map(async (i): Promise<Equipado | null> => {
       try {
         const [modelo, imagem] = await Promise.all([carregarModelo(i.modelo), i.textura ? carregarImagem(i.textura) : Promise.resolve(null)])
         return { modelo, imagem }

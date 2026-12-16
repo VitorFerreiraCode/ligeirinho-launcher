@@ -1353,16 +1353,29 @@ async fn cosmeticos_equipar(
 ) -> Result<Equipados, String> {
     let tipo = Tipo::de_texto(&tipo).ok_or("Tipo de cosmético desconhecido.")?;
     let r = cosmeticos.equipar(&contas, tipo, id.as_deref()).await.texto()?;
-    avisar_jogo_cosmeticos();
+    let uuid = contas.sessao_para_jogar().await.ok().flatten().map(|s| cosmeticos::uuid_api(&s.uuid));
+    avisar_jogo_cosmeticos(uuid.as_deref(), &r);
     Ok(r)
 }
 
-/// Avisa o mod (jogo aberto) que os cosméticos mudaram no launcher: ele relê da API na hora,
-/// sem esperar a releitura de 30 s. Um arquivo com a hora, na pasta compartilhada do PvP.
-fn avisar_jogo_cosmeticos() {
+/// Deixa o equipado em cada instância: o cache do mod (`meus-<uuid>.json`, usado se a API não responder
+/// quando o jogo abrir) e o sinal com a hora, para o jogo aberto reler da API na hora em vez de em 30 s.
+fn avisar_jogo_cosmeticos(uuid: Option<&str>, equipados: &Equipados) {
     let Ok(p) = Pastas::padrao() else { return };
-    let pasta = p.instancia(INSTANCIA_PVP).join("ligeirinho");
-    if std::fs::create_dir_all(&pasta).is_ok() {
+    let ids = instancias::listar(&p).into_iter().map(|i| i.id).filter(|i| i != INSTANCIA_PVP);
+    for id in std::iter::once(INSTANCIA_PVP.to_string()).chain(ids) {
+        let pasta = p.instancia(&id).join("ligeirinho");
+        // Nas outras, só onde o mod já abriu (ele cria a pasta).
+        if id != INSTANCIA_PVP && !pasta.is_dir() {
+            continue;
+        }
+        let cache = pasta.join("cache").join("cosmeticos");
+        if std::fs::create_dir_all(&cache).is_err() {
+            continue;
+        }
+        if let (Some(uuid), Ok(json)) = (uuid, serde_json::to_string(equipados)) {
+            let _ = std::fs::write(cache.join(format!("meus-{uuid}.json")), json);
+        }
         let _ = std::fs::write(pasta.join("cosmeticos-sinal"), chrono_ms().to_string());
     }
 }
