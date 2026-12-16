@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { contaAtiva, useContas } from '~/composables/useContas'
-import { atualizarCosmeticos, carregarCosmeticos, equipadosDe, equipar, INSIGNIA_PADRAO, TIPOS, useCosmeticos, type ItemCatalogo, type TipoCosmetico } from '~/composables/useCosmeticos'
+import { atualizarCosmeticos, carregarCosmeticos, desenharMiniatura, equipadosDe, equipar, INSIGNIA_PADRAO, TIPOS, useCosmeticos, type ItemCatalogo, type TipoCosmetico } from '~/composables/useCosmeticos'
 import { noTauri } from '~/composables/useNucleo'
-import { carregarImagem, carregarModelo, miniatura } from '~/lib/boneco'
 
 const estado = useCosmeticos()
 const contas = useContas()
@@ -14,10 +13,16 @@ const aba = ref<TipoCosmetico>('capa')
 const previa = ref<Partial<Record<TipoCosmetico, string>>>({})
 const salvando = ref(false)
 const erroAcao = ref('')
-const miniaturas = ref<Record<string, string>>({})
+const miniaturas = computed(() => estado.value.miniaturas)
+/** Itens cujo desenho falhou: não tenta de novo até a tela reler. */
+const semMiniatura = ref(new Set<string>())
 
 // Ao abrir a tela e ao voltar do jogo para o launcher: o que foi equipado lá aparece aqui.
-const reler = () => { if (noApp.value && !salvando.value) void atualizarCosmeticos() }
+const reler = () => {
+  if (!noApp.value || salvando.value) return
+  if (semMiniatura.value.size) semMiniatura.value = new Set()
+  void atualizarCosmeticos()
+}
 
 onMounted(() => {
   noApp.value = noTauri()
@@ -79,23 +84,18 @@ async function alternar() {
   }
 }
 
-// Miniaturas desenhadas uma vez com o mesmo renderizador, em modo parado.
+// Só a aba aberta desenha o que ainda não tem miniatura salva; o núcleo limita os downloads juntos.
+const desenhando = new Set<string>()
 watch(
-  () => estado.value.itens,
-  async (itens) => {
-    for (const i of itens) {
-      if (miniaturas.value[i.id]) continue
-      try {
-        if (!i.modelo) {
-          // Insígnia: a própria imagem é a miniatura.
-          if (i.textura) miniaturas.value = { ...miniaturas.value, [i.id]: (await carregarImagem(i.textura)).src }
-          continue
-        }
-        const [modelo, imagem] = await Promise.all([carregarModelo(i.modelo), i.textura ? carregarImagem(i.textura) : Promise.resolve(null)])
-        miniaturas.value = { ...miniaturas.value, [i.id]: miniatura(i.tipo, { modelo, imagem }) }
-      } catch {
+  () => daAba.value.filter((i) => !miniaturas.value[i.id] && !semMiniatura.value.has(i.id)),
+  (faltam) => {
+    for (const i of faltam) {
+      if (desenhando.has(i.id)) continue
+      desenhando.add(i.id)
+      desenharMiniatura(i)
         // Sem miniatura, o card mostra só o nome.
-      }
+        .catch(() => { semMiniatura.value = new Set([...semMiniatura.value, i.id]) })
+        .finally(() => desenhando.delete(i.id))
     }
   },
   { immediate: true },
@@ -124,7 +124,7 @@ const rotuloPreview = computed(() => {
           v-for="tp in TIPOS" :id="`aba-${tp.tipo}`" :key="tp.tipo" type="button" role="tab" class="aba"
           :aria-selected="aba === tp.tipo" aria-controls="painel-itens" @click="aba = tp.tipo"
         >
-          {{ t(tp.rotulo) }}<span v-if="estado.carregado" class="qtd">{{ contagem(tp.tipo) }}</span>
+          {{ t(tp.rotulo) }}<span v-if="estado.itens.length" class="qtd">{{ contagem(tp.tipo) }}</span>
         </button>
       </div>
 
@@ -145,7 +145,7 @@ const rotuloPreview = computed(() => {
           <button type="button" class="botao-2" @click="carregarCosmeticos()">{{ t('Tentar de novo') }}</button>
         </div>
 
-        <div v-else-if="estado.carregando && !estado.carregado" class="grade" aria-busy="true" :aria-label="t('Carregando cosméticos')">
+        <div v-else-if="!estado.itens.length && !estado.carregado" class="grade" aria-busy="true" :aria-label="t('Carregando cosméticos')">
           <div v-for="n in 6" :key="n" class="card esqueleto" aria-hidden="true">
             <div class="miniatura" /><span class="nome">&nbsp;</span><span class="sub">&nbsp;</span>
           </div>
@@ -159,20 +159,24 @@ const rotuloPreview = computed(() => {
             :class="{ equipado: equipados[i.tipo] === i.id, previa: selecionado?.id === i.id }"
             :aria-pressed="selecionado?.id === i.id" @click="escolher(i)"
           >
-            <span class="miniatura" aria-hidden="true">
+            <span class="miniatura" :class="{ esperando: !miniaturas[i.id] && !semMiniatura.has(i.id) }" aria-hidden="true">
               <img v-if="miniaturas[i.id]" :src="miniaturas[i.id]" alt="" :width="i.modelo ? 96 : 64" :height="i.modelo ? 96 : 64">
             </span>
             <span class="nome">{{ i.nome }}</span>
             <span class="sub" :class="{ lilas: equipados[i.tipo] === i.id }">
-              {{ equipados[i.tipo] === i.id ? t('Equipado') : meus.has(i.id) ? t(TIPOS.find((tp) => tp.tipo === i.tipo)?.singular ?? '') : t('Bloqueado') }}
+              {{ equipados[i.tipo] === i.id ? t('Equipado') : !estado.eu || meus.has(i.id) ? t(TIPOS.find((tp) => tp.tipo === i.tipo)?.singular ?? '') : t('Bloqueado') }}
             </span>
           </button>
         </div>
       </div>
 
-      <div v-if="noApp && estado.carregado" class="cartao acao">
+      <div v-if="noApp && (estado.carregado || !estado.erro)" class="cartao acao">
         <div class="texto">
-          <template v-if="selecionado">
+          <template v-if="!estado.carregado">
+            <span class="forte">{{ t('Carregando cosméticos') }}</span>
+            <span class="apagado">{{ t('Clique num item para ver como fica.') }}</span>
+          </template>
+          <template v-else-if="selecionado">
             <span class="forte">{{ selecionado.nome }}</span>
             <span class="apagado">{{ selecionadoEquipado ? t('Equipado. Seus amigos com o Ligeirinho veem no jogo.') : t('Pré-visualizando. Equipe para usar no jogo.') }}</span>
           </template>
@@ -230,11 +234,11 @@ const rotuloPreview = computed(() => {
 .sub { padding: 0 14px 12px; font-size: 13px; color: var(--apagado); }
 .sub.lilas { color: var(--lilas-claro); }
 .esqueleto { pointer-events: none; }
-.esqueleto .miniatura, .esqueleto .nome, .esqueleto .sub { background: var(--superficie-2); }
+.miniatura.esperando, .esqueleto .miniatura, .esqueleto .nome, .esqueleto .sub { background: var(--superficie-2); }
 .esqueleto .nome { margin: 12px 14px 6px; padding: 0; width: 60%; }
 .esqueleto .sub { margin: 0 14px 12px; padding: 0; width: 35%; }
 @media (prefers-reduced-motion: no-preference) {
-  .esqueleto { animation: pulsar 1.4s ease-in-out infinite; }
+  .esqueleto, .miniatura.esperando { animation: pulsar 1.4s ease-in-out infinite; }
 }
 @keyframes pulsar { 50% { opacity: 0.55; } }
 

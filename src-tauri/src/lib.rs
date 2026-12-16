@@ -15,6 +15,7 @@ use ligeirinho_core::contas::{CodigoDispositivo, Conta, Contas};
 use ligeirinho_core::conteudo::{self, Alvo, Instalado, Pagina};
 use ligeirinho_core::instancias::{self, Instancia};
 use ligeirinho_core::modpack;
+use ligeirinho_core::cache_cosmeticos;
 use ligeirinho_core::cosmeticos::{self, Catalogo, Cosmeticos, Equipados, Eu, Tipo};
 use ligeirinho_core::iniciar::{self, Etapa, Opcoes};
 use ligeirinho_core::loaders::{self, Loader};
@@ -1374,6 +1375,44 @@ async fn cosmeticos_catalogo(cosmeticos: State<'_, Arc<Cosmeticos>>) -> Result<C
     salvos::com_salvo(&pastas()?.raiz, "catalogo", cosmeticos.catalogo()).await.map(|(c, _)| c).texto()
 }
 
+/// O que a tela de Cosméticos mostra na hora, sem rede: o catálogo, os itens da conta ativa e as
+/// miniaturas da última vez.
+#[derive(Serialize)]
+struct CosmeticosSalvos {
+    catalogo: Option<Catalogo>,
+    eu: Option<Eu>,
+    miniaturas: std::collections::HashMap<String, String>,
+}
+
+#[tauri::command]
+async fn cosmeticos_salvos(contas: State<'_, Arc<Contas>>) -> Result<CosmeticosSalvos, String> {
+    let raiz = pastas()?.raiz;
+    let catalogo: Option<Catalogo> = salvos::ler(&raiz, "catalogo");
+    let eu = salvos::ler(&raiz, &chave_da_conta(&contas, "cosmeticos").await);
+    let miniaturas = catalogo.as_ref().map(|c| cache_cosmeticos::miniaturas(&raiz, c)).unwrap_or_default();
+    Ok(CosmeticosSalvos { catalogo, eu, miniaturas })
+}
+
+/// Confere os modelos e texturas guardados com o servidor e devolve as URLs que mudaram.
+#[tauri::command]
+async fn cosmeticos_conferir(cosmeticos: State<'_, Arc<Cosmeticos>>) -> Result<Vec<String>, String> {
+    let raiz = pastas()?.raiz;
+    match salvos::ler::<Catalogo>(&raiz, "catalogo") {
+        Some(c) => Ok(cache_cosmeticos::conferir(&raiz, &cosmeticos, &c).await),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Guarda a miniatura que a tela desenhou, para a próxima abertura.
+#[tauri::command]
+async fn cosmeticos_guardar_miniatura(id: String, imagem: String) -> Result<(), String> {
+    let raiz = pastas()?.raiz;
+    match salvos::ler::<Catalogo>(&raiz, "catalogo") {
+        Some(c) => cache_cosmeticos::guardar_miniatura(&raiz, &c, &id, imagem).texto(),
+        None => Ok(()),
+    }
+}
+
 /// Itens e equipados da conta ativa (em debug, sem conta, da conta de desenvolvimento).
 #[tauri::command]
 async fn cosmeticos_eu(contas: State<'_, Arc<Contas>>, cosmeticos: State<'_, Arc<Cosmeticos>>) -> Result<Eu, String> {
@@ -1859,7 +1898,7 @@ async fn skin_de(uuid: String) -> Option<String> {
 /// Modelo (JSON) ou textura (data URL) de um cosmético, buscado pelo núcleo (o webview não recebe CORS).
 #[tauri::command]
 async fn cosmeticos_arquivo(cosmeticos: State<'_, Arc<Cosmeticos>>, url: String) -> Result<String, String> {
-    salvos::com_salvo(&pastas()?.raiz, &salvos::chave_de_url(&url), cosmeticos.arquivo(&url)).await.map(|(a, _)| a).texto()
+    cache_cosmeticos::arquivo(&pastas()?.raiz, &cosmeticos, &url).await.texto()
 }
 
 /// Skin (URL da Mojang) como data URL, para o boneco 3D.
@@ -2193,6 +2232,9 @@ pub fn run() {
             remover_conta,
             cosmeticos_catalogo,
             cosmeticos_arquivo,
+            cosmeticos_salvos,
+            cosmeticos_conferir,
+            cosmeticos_guardar_miniatura,
             cosmeticos_eu,
             cosmeticos_equipar,
             conteudo_listar,

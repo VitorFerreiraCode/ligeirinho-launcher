@@ -145,6 +145,12 @@ export function carregarModelo(url: string): Promise<Modelo> {
   return p
 }
 
+/** O arquivo mudou no servidor: o próximo uso lê o novo. */
+export function esquecerArquivo(url: string) {
+  imagens.delete(url)
+  modelos.delete(url)
+}
+
 /**
  * Skin padrão do Ligeirinho, desenhada aqui (não é a Steve nem a Alex): silhueta neutra e
  * escura, com olhos e detalhes lilás da identidade.

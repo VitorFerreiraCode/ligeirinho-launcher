@@ -17,6 +17,7 @@ pub mod contas;
 pub mod crash;
 pub mod dispositivo;
 pub mod conteudo;
+pub mod cache_cosmeticos;
 pub mod cosmeticos;
 pub mod discord;
 pub mod download;

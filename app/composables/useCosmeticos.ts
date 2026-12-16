@@ -2,6 +2,7 @@
 // busca os modelos e texturas pelas URLs do catálogo.
 import { invoke } from '@tauri-apps/api/core'
 import { noTauri } from '~/composables/useNucleo'
+import { carregarImagem, carregarModelo, esquecerArquivo, miniatura } from '~/lib/boneco'
 
 export type TipoCosmetico = 'capa' | 'asas' | 'cabeca' | 'aura' | 'pet' | 'insignia'
 
@@ -38,6 +39,8 @@ export const INSIGNIA_PADRAO = 'insignia-gato'
 interface EstadoCosmeticos {
   itens: ItemCatalogo[]
   eu: Eu | null
+  /** Data URL por id de item. */
+  miniaturas: Record<string, string>
   carregando: boolean
   carregado: boolean
   erro: string
@@ -46,45 +49,102 @@ interface EstadoCosmeticos {
 const vazio = (): Equipados => ({ capa: null, asas: null, cabeca: null, aura: null, pet: null, insignia: null })
 
 export const useCosmeticos = () =>
-  useState<EstadoCosmeticos>('cosmeticos', () => ({ itens: [], eu: null, carregando: false, carregado: false, erro: '' }))
+  useState<EstadoCosmeticos>('cosmeticos', () => ({ itens: [], eu: null, miniaturas: {}, carregando: false, carregado: false, erro: '' }))
 
 export const equipadosDe = (e: EstadoCosmeticos): Equipados => e.eu?.equipados ?? vazio()
 
-/** Catálogo e o que o jogador tem. O catálogo é público; `eu` exige login no backend. */
-export async function carregarCosmeticos() {
+interface Catalogo { versao: number; itens: ItemCatalogo[] }
+
+/** O que ficou no disco da última vez; as miniaturas são data URLs por id de item. */
+interface Salvos { catalogo: Catalogo | null; eu: Eu | null; miniaturas: Record<string, string> }
+
+/** Cresce a cada carga: a resposta de uma carga antiga (outra conta) não vale mais. */
+let rodada = 0
+
+function definirItens(e: EstadoCosmeticos, itens: ItemCatalogo[]) {
+  if (JSON.stringify(e.itens) === JSON.stringify(itens)) return
+  // Arquivo com outro endereço é outro desenho.
+  const antes = new Map(e.itens.map((i) => [i.id, i]))
+  for (const i of itens) {
+    const a = antes.get(i.id)
+    if (a && (a.modelo !== i.modelo || a.textura !== i.textura)) delete e.miniaturas[i.id]
+  }
+  e.itens = itens
+}
+
+/** Busca o catálogo na API e, sem segurar a tela, confere se algum modelo ou textura mudou. */
+async function atualizarCatalogo() {
   const e = useCosmeticos()
-  if (!noTauri() || e.value.carregando) return
+  definirItens(e.value, (await invoke<Catalogo>('cosmeticos_catalogo')).itens)
+  void invoke<string[]>('cosmeticos_conferir').then((urls) => {
+    if (!urls.length) return
+    const mudou = new Set(urls)
+    urls.forEach(esquecerArquivo)
+    for (const i of e.value.itens) {
+      if (mudou.has(i.modelo ?? '') || mudou.has(i.textura ?? '')) delete e.value.miniaturas[i.id]
+    }
+  }).catch(() => {})
+}
+
+/**
+ * Catálogo e o que o jogador tem: primeiro o que está no disco, depois o da API. O catálogo é
+ * público; `eu` exige login no backend.
+ */
+export async function carregarCosmeticos() {
+  if (!noTauri()) return
+  const e = useCosmeticos()
+  const minha = ++rodada
+  const valendo = () => minha === rodada
   e.value.carregando = true
   e.value.erro = ''
   try {
-    const catalogo = await invoke<{ versao: number; itens: ItemCatalogo[] }>('cosmeticos_catalogo')
-    e.value.itens = catalogo.itens
-    e.value.eu = await invoke<Eu>('cosmeticos_eu')
+    const salvos = await invoke<Salvos>('cosmeticos_salvos').catch(() => null)
+    if (!valendo()) return
+    if (salvos?.catalogo && !e.value.itens.length) e.value.itens = salvos.catalogo.itens
+    e.value.miniaturas = { ...salvos?.miniaturas, ...e.value.miniaturas }
+    e.value.eu = salvos?.eu ?? null
+    e.value.carregado = !!e.value.eu && !!e.value.itens.length
+
+    const antes = e.value.eu
+    const [, eu] = await Promise.all([atualizarCatalogo(), invoke<Eu>('cosmeticos_eu')])
+    if (!valendo()) return
+    // Equipou algo enquanto a resposta vinha: ela já está velha.
+    if (e.value.eu === antes) e.value.eu = eu
     e.value.carregado = true
   } catch (err) {
-    e.value.erro = String(err)
+    if (valendo()) e.value.erro = String(err)
   } finally {
-    e.value.carregando = false
+    if (valendo()) e.value.carregando = false
   }
 }
 
 /** Relê em silêncio o catálogo e o equipado (podem ter mudado no jogo); se falhar, fica o que já estava na tela. */
 export async function atualizarCosmeticos() {
   const e = useCosmeticos()
-  if (!e.value.carregado) return carregarCosmeticos()
   if (!noTauri() || e.value.carregando) return
+  if (!e.value.carregado) return carregarCosmeticos()
   const antes = e.value.eu
   try {
-    const [catalogo, eu] = await Promise.all([
-      invoke<{ versao: number; itens: ItemCatalogo[] }>('cosmeticos_catalogo'),
-      invoke<Eu>('cosmeticos_eu'),
-    ])
-    e.value.itens = catalogo.itens
+    const [, eu] = await Promise.all([atualizarCatalogo(), invoke<Eu>('cosmeticos_eu')])
     // Equipou algo ou trocou de conta enquanto a resposta vinha: ela já está velha.
     if (e.value.eu === antes) e.value.eu = eu
   } catch {
     // Sem internet ou API dormindo: tenta de novo na próxima vez que a tela abrir.
   }
+}
+
+/** Desenha (ou lê) a miniatura do item e guarda no disco para a próxima abertura. */
+export async function desenharMiniatura(i: ItemCatalogo) {
+  const e = useCosmeticos()
+  // Insígnia: a própria imagem é a miniatura.
+  if (!i.modelo) {
+    if (i.textura) e.value.miniaturas[i.id] = (await carregarImagem(i.textura)).src
+    return
+  }
+  const [modelo, imagem] = await Promise.all([carregarModelo(i.modelo), i.textura ? carregarImagem(i.textura) : null])
+  const desenho = miniatura(i.tipo, { modelo, imagem })
+  e.value.miniaturas[i.id] = desenho
+  void invoke('cosmeticos_guardar_miniatura', { id: i.id, imagem: desenho }).catch(() => {})
 }
 
 /** Equipa (ou esvazia, com `id = null`) o slot do tipo. */

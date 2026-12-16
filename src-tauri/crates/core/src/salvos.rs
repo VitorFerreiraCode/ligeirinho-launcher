@@ -2,6 +2,7 @@
 //! servidor do Ligeirinho não responde. Só falha de conexão ou 5xx usa o que está salvo: uma recusa
 //! da API (401, 403, 404…) continua sendo erro. Nenhum token passa por aqui.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -75,6 +76,16 @@ pub fn esquecer_conta(raiz: &Path, id: &str) {
     let fim = format!("-{id}.json");
     for (_, arquivo, nome) in crate::arquivos::entradas_com_nome(&raiz.join(PASTA)) {
         if nome.ends_with(&fim) {
+            let _ = std::fs::remove_file(arquivo);
+        }
+    }
+}
+
+/// Apaga o que começa com `prefixo` e não está entre as chaves de `manter`.
+pub(crate) fn manter_so(raiz: &Path, prefixo: &str, manter: &HashSet<String>) {
+    for (_, arquivo, nome) in crate::arquivos::entradas_com_nome(&raiz.join(PASTA)) {
+        let chave = nome.strip_suffix(".json").filter(|c| c.starts_with(prefixo));
+        if chave.is_some_and(|c| !manter.contains(c)) {
             let _ = std::fs::remove_file(arquivo);
         }
     }

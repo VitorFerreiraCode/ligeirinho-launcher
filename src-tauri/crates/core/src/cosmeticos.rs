@@ -10,7 +10,7 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 
 use std::sync::Arc;
 
@@ -31,6 +31,9 @@ const NOME_DEV: &str = "LigeirinhoDev";
 
 /// Renova o token do backend com esta folga antes de vencer.
 const FOLGA_TOKEN: i64 = 60 * 60;
+
+/// Modelos e texturas baixados ao mesmo tempo, no máximo.
+pub(crate) const DOWNLOADS: usize = 6;
 
 const FORA_DO_AR: &str = "Não foi possível falar com o servidor de cosméticos. Ele pode estar fora do ar ou você pode estar sem internet. Tente de novo em alguns minutos.";
 
@@ -336,11 +339,18 @@ pub struct Cosmeticos {
     token: Mutex<Option<TokenApi>>,
     /// Computador e bloqueio (2 computadores, um ativo), compartilhado com o outro cliente.
     sessao: Arc<SessaoApi>,
+    downloads: Semaphore,
+}
+
+/// Modelo ou textura que veio do servidor.
+pub struct Baixado {
+    pub etag: Option<String>,
+    pub valor: String,
 }
 
 impl Cosmeticos {
     pub fn new(base: impl Into<String>, http: reqwest::Client) -> Self {
-        Self { base: base.into(), http, token: Mutex::new(None), sessao: Arc::new(SessaoApi::default()) }
+        Self { base: base.into(), http, token: Mutex::new(None), sessao: Arc::new(SessaoApi::default()), downloads: Semaphore::new(DOWNLOADS) }
     }
 
     /// Usa o estado de login compartilhado (com o computador deste launcher).
@@ -393,23 +403,38 @@ impl Cosmeticos {
     }
 
     /// Baixa um arquivo de cosmético (`{API}/v1/arquivos/...`) pelo núcleo, sem CORS: PNG vira data URL,
-    /// JSON volta como texto. Recusa URL fora desse prefixo e arquivos acima de 4 MiB.
-    pub async fn arquivo(&self, url: &str) -> Resultado<String> {
+    /// JSON volta como texto. Recusa URL fora desse prefixo e arquivos acima de 4 MiB. Com a `etag` do
+    /// que já está guardado, `None` diz que não mudou (304). No máximo `DOWNLOADS` de cada vez.
+    pub async fn arquivo(&self, url: &str, etag: Option<&str>) -> Resultado<Option<Baixado>> {
         const MAX: usize = 4 * 1024 * 1024;
         let prefixo = self.url("/v1/arquivos/")?;
         let valida = url::Url::parse(url).ok().map(|u| u.to_string()).filter(|u| u.starts_with(&prefixo) && !u.contains("/../"));
         let Some(url) = valida else {
             return Err(Erro::Validacao("Arquivo de cosmético fora do servidor de cosméticos.".into()));
         };
-        let corpo = self.obter(&url).await?;
+        let _vaga = self.downloads.acquire().await;
+        let mut pedido = self.http.get(&url);
+        if let Some(e) = etag {
+            pedido = pedido.header(reqwest::header::IF_NONE_MATCH, e);
+        }
+        let resposta = pedido.send().await.map_err(|_| Erro::ForaDoAr(FORA_DO_AR.into()))?;
+        let status = resposta.status().as_u16();
+        if status == 304 && etag.is_some() {
+            return Ok(None);
+        }
+        let etag = resposta.headers().get(reqwest::header::ETAG).and_then(|v| v.to_str().ok()).map(str::to_string);
+        let corpo = resposta.bytes().await.map_err(|_| Erro::ForaDoAr(FORA_DO_AR.into()))?.to_vec();
+        checar_status(status, &corpo)?;
         if corpo.len() > MAX {
             return Err(Erro::Api("Arquivo de cosmético grande demais.".into()));
         }
-        if corpo.starts_with(b"\x89PNG") {
+        let valor = if corpo.starts_with(b"\x89PNG") {
             use base64::Engine;
-            return Ok(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&corpo)));
-        }
-        String::from_utf8(corpo).map_err(|_| Erro::Api("Arquivo de cosmético inválido.".into()))
+            format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&corpo))
+        } else {
+            String::from_utf8(corpo).map_err(|_| Erro::Api("Arquivo de cosmético inválido.".into()))?
+        };
+        Ok(Some(Baixado { etag, valor }))
     }
 
     /// Catálogo público.
