@@ -81,6 +81,71 @@ pub struct Membro {
     pub tem_key_ativa: bool,
 }
 
+/// Números do painel no período pedido.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Metricas {
+    #[serde(default, deserialize_with = "nulo")]
+    pub jogadores_por_dia: Vec<TotalDia>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub versoes: Vec<ContasVersao>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub crashes_por_versao: Vec<CrashesVersao>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub keys_ativadas: Vec<KeysDia>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub bugs: TotaisBugs,
+    #[serde(default, deserialize_with = "nulo")]
+    pub relatos: TotaisRelatos,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TotalDia {
+    pub dia: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContasVersao {
+    #[serde(default, deserialize_with = "nulo")]
+    pub versao: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub contas: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CrashesVersao {
+    #[serde(default, deserialize_with = "nulo")]
+    pub versao: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeysDia {
+    pub dia: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub tipo: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TotaisBugs {
+    pub novos: u64,
+    pub confirmados: u64,
+    pub resolvidos: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TotaisRelatos {
+    pub total: u64,
+    pub uteis: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Pessoa {
@@ -630,6 +695,14 @@ impl Painel<'_> {
         }
         crate::arquivos::gravar_json(&caminho(self.pastas), &g)?;
         Ok(Acesso { nome: g.nome, expira_em: g.expira_em, nivel: g.nivel })
+    }
+
+    /// Números dos últimos 7, 30 ou 90 dias.
+    pub async fn metricas(&self, dias: u32) -> Resultado<Metricas> {
+        if !matches!(dias, 7 | 30 | 90) {
+            return Err(Erro::Validacao("O período é de 7, 30 ou 90 dias.".into()));
+        }
+        self.ler(&format!("/v1/admin/metricas?dias={dias}")).await
     }
 
     pub async fn membros(&self, busca: &str, so_testers: bool) -> Resultado<Vec<Membro>> {

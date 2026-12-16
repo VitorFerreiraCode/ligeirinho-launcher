@@ -1,9 +1,10 @@
 <script setup lang="ts">
-// Painel de admin (só com sessão): Testes, Keys, Online e Discord. Dev vê só Testes. A aba fica em ?aba= na URL.
+// Painel de admin (só com sessão). Dev vê só Testes; só a aba aberta é montada e busca dados. A aba fica em ?aba= na URL.
 import { carregarAdmin, NOMES_NIVEL, useAdmin } from '~/composables/useAdmin'
 import { noTauri } from '~/composables/useNucleo'
 
 const ABAS = [
+  { id: 'inicio', rotulo: _t('Início') },
   { id: 'testes', rotulo: _t('Testes') },
   { id: 'keys', rotulo: _t('Keys') },
   { id: 'online', rotulo: _t('Online') },
@@ -14,7 +15,7 @@ type Aba = (typeof ABAS)[number]['id']
 const admin = useAdmin()
 const rota = useRoute()
 const abas = computed(() => ABAS.filter((a) => a.id === 'testes' || (admin.value && admin.value.nivel !== 'dev')))
-const aba = computed<Aba>(() => abas.value.find((a) => a.id === rota.query.aba)?.id ?? 'testes')
+const aba = computed<Aba>(() => abas.value.find((a) => a.id === rota.query.aba)?.id ?? abas.value[0]!.id)
 const irPara = (id: Aba) => navigateTo({ query: { aba: id } }, { replace: true })
 
 const sair = () => navigateTo('/configuracoes?secao=admin', { replace: true })
@@ -53,7 +54,8 @@ function tecla(e: KeyboardEvent) {
       </button>
     </div>
     <div id="painel-aba" class="aba" role="tabpanel" :aria-labelledby="`aba-${aba}`">
-      <AdminTestes v-if="aba === 'testes'" />
+      <AdminInicio v-if="aba === 'inicio'" />
+      <AdminTestes v-else-if="aba === 'testes'" />
       <AdminKeys v-else-if="aba === 'keys'" />
       <AdminOnline v-else-if="aba === 'online'" />
       <AdminDiscord v-else />
@@ -62,7 +64,7 @@ function tecla(e: KeyboardEvent) {
 </template>
 
 <style>
-/* Partes comuns às quatro abas (sem scoped: os componentes ficam dentro de .painel-admin). */
+/* Partes comuns às abas (sem scoped: os componentes ficam dentro de .painel-admin). */
 .painel-admin { max-width: 1080px; }
 .painel-admin .abas { display: flex; gap: 4px; margin-bottom: 20px; border-bottom: 1px solid var(--borda); }
 .painel-admin .abas button { min-height: 44px; padding: 0 18px; background: none; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; color: var(--apagado); font-weight: 600; }
