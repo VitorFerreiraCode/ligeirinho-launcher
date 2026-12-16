@@ -1042,6 +1042,47 @@ mod testes {
         assert!(o.usuarios[0].desde.is_some() && o.usuarios[0].servidor.is_none());
     }
 
+    #[tokio::test]
+    async fn le_as_metricas_do_periodo() {
+        let (_d, p) = com_sessao();
+        let http = reqwest::Client::new();
+        let (api, h) = servidor(
+            "200 OK",
+            r#"{"jogadoresPorDia":[{"dia":"2026-12-15","total":3},{"dia":"2026-12-16","total":null}],
+                "versoes":[{"versao":"1.0.3","contas":4},{"versao":null,"contas":1}],"crashesPorVersao":[{"versao":"1.0.2","total":2}],
+                "keysAtivadas":[{"dia":"2026-12-16","tipo":"tester","total":5}],"bugs":{"novos":1,"confirmados":2,"resolvidos":3},"relatos":{"total":9,"uteis":4}}"#,
+        )
+        .await;
+        let m = Painel { http: &http, api: &api, pastas: &p }.metricas(30).await.unwrap();
+        assert!(h.await.unwrap().starts_with("GET /v1/admin/metricas?dias=30 "));
+        assert_eq!((m.jogadores_por_dia[0].dia.as_str(), m.jogadores_por_dia[0].total, m.jogadores_por_dia[1].total), ("2026-12-15", 3, 0));
+        assert_eq!((m.versoes[0].versao.as_str(), m.versoes[0].contas, m.versoes[1].versao.as_str()), ("1.0.3", 4, ""));
+        assert_eq!((m.crashes_por_versao[0].versao.as_str(), m.crashes_por_versao[0].total), ("1.0.2", 2));
+        assert_eq!((m.keys_ativadas[0].tipo.as_str(), m.keys_ativadas[0].total), ("tester", 5));
+        assert_eq!((m.bugs.novos, m.bugs.confirmados, m.bugs.resolvidos), (1, 2, 3));
+        assert_eq!((m.relatos.total, m.relatos.uteis), (9, 4));
+        // A tela lê em camelCase.
+        let tela = serde_json::to_string(&m).unwrap();
+        assert!(["\"jogadoresPorDia\"", "\"crashesPorVersao\"", "\"keysAtivadas\""].iter().all(|c| tela.contains(c)), "{tela}");
+    }
+
+    #[tokio::test]
+    async fn metricas_sem_dados_valem_zero_e_o_periodo_e_conferido() {
+        let (_d, p) = com_sessao();
+        let http = reqwest::Client::new();
+        for corpo in ["{}", r#"{"jogadoresPorDia":null,"versoes":null,"crashesPorVersao":null,"keysAtivadas":null,"bugs":null,"relatos":null}"#] {
+            let (api, _h) = servidor("200 OK", corpo).await;
+            let m = Painel { http: &http, api: &api, pastas: &p }.metricas(7).await.unwrap();
+            assert!(m.jogadores_por_dia.is_empty() && m.versoes.is_empty() && m.crashes_por_versao.is_empty() && m.keys_ativadas.is_empty());
+            assert_eq!((m.bugs.novos, m.relatos.uteis), (0, 0));
+        }
+        // Período inválido nem sai daqui.
+        let painel = Painel { http: &http, api: "http://127.0.0.1:9", pastas: &p };
+        for dias in [0, 8, 365] {
+            assert!(matches!(painel.metricas(dias).await, Err(Erro::Validacao(_))), "{dias}");
+        }
+    }
+
     #[test]
     fn le_quando_o_teste_foi_avisado() {
         let t: Vec<Teste> = serde_json::from_str(
