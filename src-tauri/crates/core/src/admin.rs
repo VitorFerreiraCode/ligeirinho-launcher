@@ -1201,6 +1201,61 @@ mod testes {
     }
 
     #[tokio::test]
+    async fn le_filtra_e_muda_bugs() {
+        let (_d, p) = com_sessao();
+        let http = reqwest::Client::new();
+        let (api, h) = servidor(
+            "200 OK",
+            r#"[{"id":3,"titulo":"Trava","descricao":"Ao abrir","onde":"jogo","conta":{"uuid":"u-1","nome":"Ana","discordId":"42"},
+                 "versoes":{"launcher":"1.0.3"},"sistema":"linux","printUrl":"https://x/p.png","logUrl":"https://x/l.gz","status":"novo","util":true,"em":1764547200000},
+                {"id":"b-4","titulo":"Sem nada","descricao":null,"conta":null,"versoes":null,"sistema":null,"printUrl":null,"status":"resolvido","util":null}]"#,
+        )
+        .await;
+        let b = Painel { http: &http, api: &api, pastas: &p }.bugs("").await.unwrap();
+        assert!(h.await.unwrap().starts_with("GET /v1/admin/bugs "));
+        assert_eq!((b[0].id.as_str(), b[0].onde.as_str(), b[0].status.as_str(), b[0].util), ("3", "jogo", "novo", true));
+        assert_eq!(b[0].conta.as_ref().unwrap().discord_id.as_deref(), Some("42"));
+        assert_eq!((b[0].versoes.as_ref().unwrap()["launcher"].as_str(), b[0].sistema.clone()), (Some("1.0.3"), Some(json!("linux"))));
+        assert_eq!(b[0].em.as_deref(), Some("2025-12-01T00:00:00+00:00"));
+        assert!(b[1].conta.is_none() && b[1].print_url.is_none() && b[1].log_url.is_none() && !b[1].util && b[1].descricao.is_empty());
+        let tela = serde_json::to_string(&b[0]).unwrap();
+        assert!(tela.contains("\"printUrl\"") && tela.contains("\"logUrl\""), "{tela}");
+
+        let (api, h) = servidor_em_ordem(vec![("200 OK", "[]"), ("200 OK", "{}"), ("200 OK", "{}")]).await;
+        let painel = Painel { http: &http, api: &api, pastas: &p };
+        assert!(painel.bugs("confirmado").await.unwrap().is_empty());
+        painel.mudar_bug("3", "resolvido").await.unwrap();
+        painel.bug_util("3").await.unwrap();
+        let pedidos = h.await.unwrap();
+        assert!(pedidos[0].starts_with("GET /v1/admin/bugs?status=confirmado "), "{}", pedidos[0]);
+        assert!(pedidos[1].starts_with("PATCH /v1/admin/bugs/3 ") && pedidos[1].ends_with(r#"{"status":"resolvido"}"#), "{}", pedidos[1]);
+        assert!(pedidos[2].starts_with("POST /v1/admin/bugs/3/util "), "{}", pedidos[2]);
+
+        // Pedido inválido nem sai daqui.
+        let painel = Painel { http: &http, api: "http://127.0.0.1:9", pastas: &p };
+        assert!(matches!(painel.bugs("novo&x=1").await, Err(Erro::Validacao(_))));
+        assert!(matches!(painel.mudar_bug("3", "").await, Err(Erro::Validacao(_))));
+        assert!(matches!(painel.mudar_bug("../3", "novo").await, Err(Erro::Validacao(_))));
+        assert!(matches!(painel.bug_util("").await, Err(Erro::Validacao(_))));
+    }
+
+    #[tokio::test]
+    async fn marca_o_relato_como_util() {
+        let r: Vec<Relato> = serde_json::from_str(r#"[{"id":8,"util":true,"tester":"Ana"},{"id":"r-9","util":null,"tester":"Bia"},{"id":null,"tester":"Caio"},{"tester":"Duda"}]"#).unwrap();
+        assert_eq!((r[0].id.as_deref(), r[0].util), (Some("8"), true));
+        assert_eq!((r[1].id.as_deref(), r[1].util), (Some("r-9"), false));
+        assert!(r[2].id.is_none() && r[3].id.is_none() && !r[3].util, "API antiga não manda o id");
+
+        let (_d, p) = com_sessao();
+        let http = reqwest::Client::new();
+        let (api, h) = servidor("200 OK", "{}").await;
+        let painel = Painel { http: &http, api: &api, pastas: &p };
+        assert!(matches!(painel.relato_util("5", "9", "../8").await, Err(Erro::Validacao(_))));
+        painel.relato_util("5", "9", "8").await.unwrap();
+        assert!(h.await.unwrap().starts_with("POST /v1/admin/testes/5/itens/9/relatos/8/util "));
+    }
+
+    #[tokio::test]
     async fn aprovar_mostra_o_conflito_e_reprovar_exige_motivo() {
         let (_d, p) = com_sessao();
         let http = reqwest::Client::new();
