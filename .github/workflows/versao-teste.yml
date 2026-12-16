@@ -27,13 +27,37 @@ permissions:
   actions: write
 
 jobs:
-  montar:
+  # Só o dono publica. Quem reexecuta uma execução também é conferido.
+  guarda:
     runs-on: ubuntu-latest
     steps:
+      - name: Conferir quem disparou
+        env:
+          ATOR: ${{ github.actor }}
+          DISPAROU: ${{ github.triggering_actor }}
+        run: |
+          for quem in "$ATOR" "$DISPAROU"; do
+            case "$quem" in
+              VitorFerreiraCode|'github-actions[bot]') ;;
+              *) echo "::error::só o dono (VitorFerreiraCode) pode rodar este workflow; disparado por $quem"; exit 1 ;;
+            esac
+          done
+      - name: Conferir o token de publicação
+        env:
+          PUBLICAR_TOKEN: ${{ secrets.PUBLICAR_TOKEN }}
+        run: |
+          [ -n "$PUBLICAR_TOKEN" ] || { echo '::error::falta o segredo PUBLICAR_TOKEN (token do dono; permissões em docs/fluxo-de-testes.md)'; exit 1; }
+
+  montar:
+    needs: guarda
+    runs-on: ubuntu-latest
+    steps:
+      # O ruleset só deixa o dono criar tags de versão: o push usa o token dele.
       - uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
+          token: ${{ secrets.PUBLICAR_TOKEN }}
       - name: Validar versão e configurar git
         env:
           VERSAO: ${{ inputs.versao }}
@@ -97,7 +121,7 @@ jobs:
           git push origin "tester/$VERSAO" "v$VERSAO"
       - name: Disparar release de teste
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.PUBLICAR_TOKEN }}
           VERSAO: ${{ inputs.versao }}
         run: gh workflow run release.yml --ref main -f tag="v$VERSAO"
 
