@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { contaAtiva, useContas } from '~/composables/useContas'
-import { atualizarCosmeticos, carregarCosmeticos, desenharMiniatura, equipadosDe, equipar, EVENTOS, INSIGNIA_PADRAO, noPeriodo, oQueLibera, TIPOS, useCosmeticos, type ItemCatalogo, type TipoCosmetico } from '~/composables/useCosmeticos'
+import { atualizarCosmeticos, carregarCosmeticos, desenharMiniatura, equipadosDe, equipar, EVENTOS, INSIGNIA_PADRAO, oQueLibera, TIPOS, useCosmeticos, type ItemCatalogo, type TipoCosmetico } from '~/composables/useCosmeticos'
 import { noTauri } from '~/composables/useNucleo'
+import { noPeriodo } from '~/lib/periodo'
 
 const estado = useCosmeticos()
 const contas = useContas()

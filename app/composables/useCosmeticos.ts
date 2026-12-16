@@ -24,10 +24,6 @@ export interface ItemCatalogo {
 /** Nome de cada evento na tela (a traduzir). */
 export const EVENTOS: Record<string, string> = { 'natal-2026': _t('Natal 2026') }
 
-/** Se o item está no período dele. Data ilegível não esconde o item: a API é quem decide. */
-export const noPeriodo = (i: ItemCatalogo, agora = Date.now()) =>
-  !(i.disponivelDe && agora < Date.parse(i.disponivelDe)) && !(i.disponivelAte && agora > Date.parse(i.disponivelAte))
-
 const LIBERA:Record<string, string> = {
   tester: _t('Tester ou maior'),
   participante: _t('Quem jogou no beta'),
