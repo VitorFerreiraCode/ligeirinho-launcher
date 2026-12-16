@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { contaAtiva, useContas } from '~/composables/useContas'
-import { atualizarCosmeticos, carregarCosmeticos, desenharMiniatura, equipadosDe, equipar, INSIGNIA_PADRAO, oQueLibera, TIPOS, useCosmeticos, type ItemCatalogo, type TipoCosmetico } from '~/composables/useCosmeticos'
+import { atualizarCosmeticos, carregarCosmeticos, desenharMiniatura, equipadosDe, equipar, EVENTOS, INSIGNIA_PADRAO, noPeriodo, oQueLibera, TIPOS, useCosmeticos, type ItemCatalogo, type TipoCosmetico } from '~/composables/useCosmeticos'
 import { noTauri } from '~/composables/useNucleo'
 
 const estado = useCosmeticos()
@@ -43,9 +43,29 @@ const equipados = computed(() => equipadosDe(estado.value))
 const meus = computed(() => new Set(estado.value.eu?.itens ?? []))
 /** Sem saber o que a pessoa tem (sem login), nada aparece trancado. */
 const bloqueado = (i: ItemCatalogo) => !!estado.value.eu && !meus.value.has(i.id) && equipados.value[i.tipo] !== i.id
-const daAba = computed(() => estado.value.itens.filter((i) => i.tipo === aba.value))
+/** Item de evento fora do período só aparece para quem já o tem. */
+const visiveis = computed(() => estado.value.itens.filter((i) => noPeriodo(i) || meus.value.has(i.id) || equipados.value[i.tipo] === i.id))
+const daAba = computed(() => visiveis.value.filter((i) => i.tipo === aba.value))
 const porId = computed(() => new Map(estado.value.itens.map((i) => [i.id, i])))
-const contagem = (tipo: TipoCosmetico) => estado.value.itens.filter((i) => i.tipo === tipo).length
+const contagem = (tipo: TipoCosmetico) => visiveis.value.filter((i) => i.tipo === tipo).length
+
+interface Secao { id: string; titulo: string; ate: string; itens: ItemCatalogo[] }
+/** Os eventos abertos vêm primeiro, cada um na sua seção; depois, o resto. */
+const secoes = computed<Secao[]>(() => {
+  const eventos = new Map<string, ItemCatalogo[]>()
+  const resto: ItemCatalogo[] = []
+  for (const i of daAba.value) {
+    if (i.evento && noPeriodo(i)) eventos.set(i.evento, [...(eventos.get(i.evento) ?? []), i])
+    else resto.push(i)
+  }
+  const lista = [...eventos].map(([id, itens]): Secao => {
+    const fim = itens[0]?.disponivelAte
+    const data = fim ? new Date(fim).toLocaleDateString(undefined, { day: '2-digit', month: '2-digit' }) : ''
+    return { id, titulo: t(EVENTOS[id] ?? _t('Evento')), ate: data && t('Até {data}', { data }), itens }
+  })
+  if (resto.length) lista.push({ id: 'todos', titulo: lista.length ? t('Todos os itens') : '', ate: '', itens: resto })
+  return lista
+})
 
 const selecionado = computed(() => {
   const id = previa.value[aba.value] ?? equipados.value[aba.value]
@@ -151,9 +171,11 @@ const rotuloPreview = computed(() => {
 
         <p v-else-if="!daAba.length" class="cartao vazio apagado">{{ t('Ainda não há itens deste tipo. Novos itens chegam com as atualizações.') }}</p>
 
-        <div v-else class="grade">
+        <template v-for="s in secoes" v-else :key="s.id">
+          <h2 v-if="s.titulo" class="secao">{{ s.titulo }}<span v-if="s.ate" class="ate">{{ s.ate }}</span></h2>
+          <div class="grade">
           <button
-            v-for="i in daAba" :key="i.id" type="button" class="card"
+            v-for="i in s.itens":key="i.id" type="button" class="card"
             :class="{ equipado: equipados[i.tipo] === i.id, previa: selecionado?.id === i.id, bloqueado: bloqueado(i) }"
             :aria-pressed="selecionado?.id === i.id" @click="escolher(i)"
           >
@@ -166,7 +188,8 @@ const rotuloPreview = computed(() => {
               {{ equipados[i.tipo] === i.id ? t('Equipado') : t(TIPOS.find((tp) => tp.tipo === i.tipo)?.singular ?? '') }}
             </span>
           </button>
-        </div>
+          </div>
+        </template>
       </div>
 
       <div v-if="noApp && (estado.carregado || !estado.erro)" class="cartao acao">
@@ -219,6 +242,9 @@ const rotuloPreview = computed(() => {
 .aba[aria-selected='true'] { color: var(--texto); border-bottom-color: var(--roxo); }
 .qtd { font-family: var(--corpo); font-style: normal; font-weight: 600; font-size: 12px; color: var(--apagado); background: var(--superficie-2); padding: 1px 7px; }
 
+.secao { display: flex; align-items: baseline; gap: 10px; margin: 0 0 12px; font-size: 18px; }
+.grade + .secao { margin-top: 24px; }
+.ate { font-family: var(--corpo); font-style: normal; font-weight: 600; font-size: 13px; color: var(--lilas-claro); }
 .grade { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .card {
   display: flex; flex-direction: column; padding: 0; text-align: left;
