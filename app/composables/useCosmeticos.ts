@@ -13,7 +13,26 @@ export interface ItemCatalogo {
   /** Nulo nas insígnias, que só têm imagem. */
   modelo: string | null
   textura: string | null
+  /** O que libera o item (`premium`, `tester`, `selo:<id>`…); nulo = todo jogador. */
+  requer?: string | null
+  evento?: string | null
+  /** Período em ISO 8601 com fuso; nulo = sem limite. */
+  disponivelDe?: string | null
+  disponivelAte?: string | null
 }
+
+const LIBERA: Record<string, string> = {
+  tester: _t('Tester ou maior'),
+  participante: _t('Quem jogou no beta'),
+  vitalicia: _t('Premium vitalício'),
+  nunca: _t('Em breve'),
+  'selo:cacador': _t('Conquista: Caçador de bugs'),
+  'selo:tester_ouro': _t('Conquista: Tester de ouro'),
+}
+
+/** O que libera o item (texto a traduzir), para mostrar ao lado do cadeado. */
+export const oQueLibera = (i: ItemCatalogo) =>
+  LIBERA[i.requer ?? ''] ?? (i.requer?.startsWith('selo:') ? _t('Conquista') : _t('Premium'))
 
 export type Equipados = Record<TipoCosmetico, string | null>
 

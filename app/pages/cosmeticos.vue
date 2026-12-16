@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { contaAtiva, useContas } from '~/composables/useContas'
-import { atualizarCosmeticos, carregarCosmeticos, desenharMiniatura, equipadosDe, equipar, INSIGNIA_PADRAO, TIPOS, useCosmeticos, type ItemCatalogo, type TipoCosmetico } from '~/composables/useCosmeticos'
+import { atualizarCosmeticos, carregarCosmeticos, desenharMiniatura, equipadosDe, equipar, INSIGNIA_PADRAO, oQueLibera, TIPOS, useCosmeticos, type ItemCatalogo, type TipoCosmetico } from '~/composables/useCosmeticos'
 import { noTauri } from '~/composables/useNucleo'
 
 const estado = useCosmeticos()
@@ -41,6 +41,8 @@ watch(() => ativa.value?.id, (novo, antigo) => {
 
 const equipados = computed(() => equipadosDe(estado.value))
 const meus = computed(() => new Set(estado.value.eu?.itens ?? []))
+/** Sem saber o que a pessoa tem (sem login), nada aparece trancado. */
+const bloqueado = (i: ItemCatalogo) => !!estado.value.eu && !meus.value.has(i.id) && equipados.value[i.tipo] !== i.id
 const daAba = computed(() => estado.value.itens.filter((i) => i.tipo === aba.value))
 const porId = computed(() => new Map(estado.value.itens.map((i) => [i.id, i])))
 const contagem = (tipo: TipoCosmetico) => estado.value.itens.filter((i) => i.tipo === tipo).length
@@ -156,15 +158,16 @@ const rotuloPreview = computed(() => {
         <div v-else class="grade">
           <button
             v-for="i in daAba" :key="i.id" type="button" class="card"
-            :class="{ equipado: equipados[i.tipo] === i.id, previa: selecionado?.id === i.id }"
+            :class="{ equipado: equipados[i.tipo] === i.id, previa: selecionado?.id === i.id, bloqueado: bloqueado(i) }"
             :aria-pressed="selecionado?.id === i.id" @click="escolher(i)"
           >
             <span class="miniatura" :class="{ esperando: !miniaturas[i.id] && !semMiniatura.has(i.id) }" aria-hidden="true">
               <img v-if="miniaturas[i.id]" :src="miniaturas[i.id]" alt="" :width="i.modelo ? 96 : 64" :height="i.modelo ? 96 : 64">
             </span>
             <span class="nome">{{ i.nome }}</span>
-            <span class="sub" :class="{ lilas: equipados[i.tipo] === i.id }">
-              {{ equipados[i.tipo] === i.id ? t('Equipado') : !estado.eu || meus.has(i.id) ? t(TIPOS.find((tp) => tp.tipo === i.tipo)?.singular ?? '') : t('Bloqueado') }}
+            <span v-if="bloqueado(i)" class="sub trancado" :title="t('Bloqueado')"><Icone nome="cadeado" :tamanho="14" />{{ t(oQueLibera(i)) }}</span>
+            <span v-else class="sub" :class="{ lilas: equipados[i.tipo] === i.id }">
+              {{ equipados[i.tipo] === i.id ? t('Equipado') : t(TIPOS.find((tp) => tp.tipo === i.tipo)?.singular ?? '') }}
             </span>
           </button>
         </div>
@@ -178,7 +181,7 @@ const rotuloPreview = computed(() => {
           </template>
           <template v-else-if="selecionado">
             <span class="forte">{{ selecionado.nome }}</span>
-            <span class="apagado">{{ selecionadoEquipado ? t('Equipado. Seus amigos com o Ligeirinho veem no jogo.') : t('Pré-visualizando. Equipe para usar no jogo.') }}</span>
+            <span class="apagado">{{ selecionadoEquipado ? t('Equipado. Seus amigos com o Ligeirinho veem no jogo.') : bloqueado(selecionado) ? t('Bloqueado. Libera com: {requisito}.', { requisito: t(oQueLibera(selecionado)) }) : t('Pré-visualizando. Equipe para usar no jogo.') }}</span>
           </template>
           <template v-else>
             <span class="forte">{{ t('Nada equipado aqui') }}</span>
@@ -233,6 +236,9 @@ const rotuloPreview = computed(() => {
 .nome { padding: 12px 14px 2px; font-weight: 600; font-size: 14px; }
 .sub { padding: 0 14px 12px; font-size: 13px; color: var(--apagado); }
 .sub.lilas { color: var(--lilas-claro); }
+.sub.trancado { display: flex; align-items: center; gap: 6px; }
+.sub.trancado svg { flex: none; }
+.card.bloqueado .miniatura img { opacity: 0.45; }
 .esqueleto { pointer-events: none; }
 .miniatura.esperando, .esqueleto .miniatura, .esqueleto .nome, .esqueleto .sub { background: var(--superficie-2); }
 .esqueleto .nome { margin: 12px 14px 6px; padding: 0; width: 60%; }

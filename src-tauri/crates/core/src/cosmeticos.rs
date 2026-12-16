@@ -71,6 +71,18 @@ impl Tipo {
     }
 }
 
+/// Quem pode usar o item e quando. A API é quem decide; aqui é só para a tela mostrar.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Regras {
+    /// `premium`, `tester`, `selo:<id>`…; `None` = todo jogador.
+    pub requer: Option<String>,
+    pub evento: Option<String>,
+    /// Período em ISO 8601 com fuso; `None` = sem limite.
+    pub disponivel_de: Option<String>,
+    pub disponivel_ate: Option<String>,
+}
+
 /// Item do catálogo, com `modelo` e `textura` já resolvidos para URLs da API.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Item {
@@ -80,6 +92,8 @@ pub struct Item {
     /// `None` só nas insígnias.
     pub modelo: Option<String>,
     pub textura: Option<String>,
+    #[serde(flatten)]
+    pub regras: Regras,
 }
 
 /// O catálogo do mod inteiro: os `extras` (pets e insígnias desenhados em código) e os `itens`, numa lista só.
@@ -106,6 +120,8 @@ struct ItemCru {
     nome: String,
     modelo: Option<String>,
     textura: Option<String>,
+    #[serde(flatten)]
+    regras: Regras,
 }
 
 /// Item equipado em cada slot; slot ausente no JSON vira `None`.
@@ -215,7 +231,7 @@ pub fn ler_catalogo(base: &str, json: &[u8]) -> Resultado<Catalogo> {
                 Some(t) => Some(resolver_arquivo(base, t)?),
                 None => None,
             };
-            Some(Item { id: i.id, tipo, nome: i.nome, modelo, textura })
+            Some(Item { id: i.id, tipo, nome: i.nome, modelo, textura, regras: i.regras })
         })
         .collect();
     Ok(Catalogo { versao: cru.versao, itens })

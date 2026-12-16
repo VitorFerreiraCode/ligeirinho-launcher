@@ -190,7 +190,7 @@ mod testes {
                 .iter()
                 .map(|id| {
                     let url = |p: &str| Some(format!("{}/v1/arquivos/{p}/{id}", self.base));
-                    Item { id: id.to_string(), tipo: crate::cosmeticos::Tipo::Capa, nome: id.to_string(), modelo: url("m"), textura: url("t") }
+                    Item { id: id.to_string(), tipo: crate::cosmeticos::Tipo::Capa, nome: id.to_string(), modelo: url("m"), textura: url("t"), regras: Default::default() }
                 })
                 .collect();
             Catalogo { versao: 1, itens }
