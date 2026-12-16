@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use crate::contas::Contas;
 use crate::dispositivo::{Bloqueio, RemotoResumo, SessaoApi, MSG_OUTRO_COMPUTADOR};
+use crate::paths::Pastas;
 use crate::sessao::Sessao;
 use crate::{Erro, Resultado};
 
@@ -227,6 +228,27 @@ pub fn corpo_equipar(tipo: Tipo, id: Option<&str>) -> serde_json::Value {
 /// UUID como a API espera: sem hífens e em minúsculas.
 pub fn uuid_api(uuid: &str) -> String {
     uuid.chars().filter(|c| *c != '-').flat_map(|c| c.to_lowercase()).collect()
+}
+
+/// Deixa o equipado em cada instância: o cache do mod (`meus-<uuid>.json`, usado se a API não responder
+/// quando o jogo abrir) e o sinal com a hora, para o jogo aberto reler da API na hora em vez de em 30 s.
+/// A `principal` recebe sempre; as outras, só onde o mod já abriu (ele cria a pasta).
+pub fn avisar_jogo(pastas: &Pastas, principal: &str, uuid: Option<&str>, equipados: &Equipados) {
+    let ids = crate::instancias::listar(pastas).into_iter().map(|i| i.id).filter(|i| i != principal);
+    for id in std::iter::once(principal.to_string()).chain(ids) {
+        let pasta = pastas.instancia(&id).join("ligeirinho");
+        if id != principal && !pasta.is_dir() {
+            continue;
+        }
+        let cache = pasta.join("cache").join("cosmeticos");
+        if std::fs::create_dir_all(&cache).is_err() {
+            continue;
+        }
+        if let (Some(uuid), Ok(json)) = (uuid, serde_json::to_string(equipados)) {
+            let _ = std::fs::write(cache.join(format!("meus-{uuid}.json")), json);
+        }
+        let _ = std::fs::write(pasta.join("cosmeticos-sinal"), Utc::now().timestamp_millis().to_string());
+    }
 }
 
 /// Mensagem para a tela a partir de uma resposta de erro do backend.
@@ -620,6 +642,53 @@ mod testes {
         assert_eq!(c.itens[1].tipo, Tipo::Aura);
         assert_eq!(c.itens[1].textura, None);
         assert_eq!(c.itens[2].tipo, Tipo::Pet);
+    }
+
+    #[test]
+    fn extras_entram_no_catalogo_e_so_insignia_fica_sem_modelo() {
+        let json = r#"{
+            "versao": 2,
+            "itens": [{ "id": "capa-x", "tipo": "capa", "nome": "X", "modelo": "modelos/capa-x.json", "textura": null }],
+            "extras": [
+                { "id": "pet-gato", "tipo": "pet", "nome": "Gato", "modelo": "modelos/pet-gato.json", "textura": "texturas/pet-gato.png" },
+                { "id": "insignia-beta", "tipo": "insignia", "nome": "Beta", "modelo": null, "textura": "texturas/insignia-beta.png", "requer": "participante" },
+                { "id": "pet-sem-modelo", "tipo": "pet", "nome": "x", "modelo": null, "textura": null }
+            ]
+        }"#;
+        let c = ler_catalogo(BASE, json.as_bytes()).unwrap();
+        let ids: Vec<&str> = c.itens.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["pet-gato", "insignia-beta", "capa-x"]);
+        assert_eq!(c.itens[1].tipo, Tipo::Insignia);
+        assert_eq!(c.itens[1].modelo, None);
+        assert_eq!(c.itens[1].textura.as_deref(), Some("http://127.0.0.1:8787/v1/arquivos/texturas/insignia-beta.png"));
+    }
+
+    #[test]
+    fn equipado_vai_para_o_cache_do_mod_de_cada_instancia() {
+        let (_dir, p) = Pastas::temporarias();
+        let com_mod = crate::instancias::criar(&p, "Com mod", "1.21", "fabric", None).unwrap().id;
+        let sem_mod = crate::instancias::criar(&p, "Sem mod", "1.21", "fabric", None).unwrap().id;
+        let cache = |id: &str| p.instancia(id).join("ligeirinho/cache/cosmeticos");
+        std::fs::create_dir_all(cache(&com_mod)).unwrap();
+        std::fs::write(cache(&com_mod).join("meus-abc.json"), r#"{"capa":"capa-velha"}"#).unwrap();
+
+        let eq = Equipados { capa: Some("capa-x".into()), insignia: Some("insignia-beta".into()), ..Default::default() };
+        avisar_jogo(&p, "pvp-classico", Some("abc"), &eq);
+        // A principal recebe mesmo sem nunca ter aberto.
+        for id in ["pvp-classico", com_mod.as_str()] {
+            let lido: Equipados = serde_json::from_slice(&std::fs::read(cache(id).join("meus-abc.json")).unwrap()).unwrap();
+            assert_eq!(lido, eq, "{id}");
+            let sinal = std::fs::read_to_string(p.instancia(id).join("ligeirinho/cosmeticos-sinal")).unwrap();
+            assert!(sinal.parse::<i64>().unwrap() > 0, "{id}");
+        }
+        assert!(!p.instancia(&sem_mod).join("ligeirinho").exists());
+        assert!(!p.instancia("mais-recente").join("ligeirinho").exists());
+
+        // Sem conta: só o sinal, sem inventar um cache de ninguém.
+        avisar_jogo(&p, "pvp-classico", None, &Equipados::default());
+        let lido: Equipados = serde_json::from_slice(&std::fs::read(cache("pvp-classico").join("meus-abc.json")).unwrap()).unwrap();
+        assert_eq!(lido, eq);
+        assert_eq!(std::fs::read_dir(cache("pvp-classico")).unwrap().count(), 1);
     }
 
     #[test]
