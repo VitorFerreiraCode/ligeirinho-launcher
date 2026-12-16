@@ -85,7 +85,8 @@ jobs:
           jq --arg v "$VERSAO" '.version=$v' src-tauri/tauri.conf.json > /tmp/tauri.json && mv /tmp/tauri.json src-tauri/tauri.conf.json
           jq --arg v "$VERSAO" '.version=$v' package.json > /tmp/package.json && mv /tmp/package.json package.json
           sed -i "0,/^version = .*/s//version = \"$VERSAO\"/" src-tauri/Cargo.toml
-          sed -i "0,/^name = \"ligeirinho-launcher\"/{n;s/^version = .*/version = \"$VERSAO\"/;}" src-tauri/Cargo.lock
+          awk -v v="$VERSAO" 'p && /^version = /{print "version = \"" v "\""; p=0; next} {print} /^name = "ligeirinho-launcher"$/{p=1}' src-tauri/Cargo.lock > /tmp/Cargo.lock && mv /tmp/Cargo.lock src-tauri/Cargo.lock
+          [ "$(git diff --numstat src-tauri/Cargo.lock | cut -f1)" = 1 ] || { echo "::error::o Cargo.lock mudou mais de uma linha"; git diff --stat src-tauri/Cargo.lock; exit 1; }
           git add src-tauri/tauri.conf.json package.json src-tauri/Cargo.toml src-tauri/Cargo.lock
           git commit -m "chore: versão de teste $VERSAO"
           cp itens.json /tmp/itens-tag.json
