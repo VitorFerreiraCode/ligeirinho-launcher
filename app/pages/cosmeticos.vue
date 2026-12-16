@@ -47,17 +47,13 @@ const daAba = computed(() => estado.value.itens.filter((i) => i.tipo === aba.val
 const porId = computed(() => new Map(estado.value.itens.map((i) => [i.id, i])))
 const contagem = (tipo: TipoCosmetico) => estado.value.itens.filter((i) => i.tipo === tipo).length
 
-/** O que aparece no boneco: o equipado de cada tipo, trocado pela prévia quando houver. */
-const noBoneco = computed<ItemCatalogo[]>(() =>
-  TIPOS.map(({ tipo }) => porId.value.get(previa.value[tipo] ?? equipados.value[tipo] ?? ''))
-    .filter((i): i is ItemCatalogo => !!i),
-)
-
 const selecionado = computed(() => {
   const id = previa.value[aba.value] ?? equipados.value[aba.value]
   return id ? porId.value.get(id) ?? null : null
 })
-const selecionadoEquipado = computed(() => !!selecionado.value && equipados.value[aba.value] === selecionado.value.id)
+/** No boneco vai só o item selecionado: os outros não atrapalham a prévia nem são carregados. */
+const noBoneco = computed<ItemCatalogo[]>(() => (selecionado.value ? [selecionado.value] : []))
+const selecionadoEquipado =computed(() => !!selecionado.value && equipados.value[aba.value] === selecionado.value.id)
 /** A insígnia padrão não sai: escolha outra para trocar. */
 const fixo = computed(() => selecionadoEquipado.value && selecionado.value?.id === INSIGNIA_PADRAO)
 
