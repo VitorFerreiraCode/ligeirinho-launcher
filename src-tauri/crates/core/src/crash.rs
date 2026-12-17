@@ -104,6 +104,16 @@ pub fn analisar(pastas: &Pastas, instancia: &str, desde: SystemTime, codigo: Opt
     Some(Crash { resumo: cortar(&resumo, 300), arquivo, codigo, memoria_mb: None, java: None })
 }
 
+/// O Java caiu antes de o jogo abrir o log (argumento inválido, por exemplo): o `latest.log` é da
+/// partida anterior, então a causa vira a primeira linha que o Java escreveu nesta.
+pub fn causa_desta_partida<'a>(c: &mut Crash, pastas: &Pastas, instancia: &str, desde: SystemTime, saida: impl Iterator<Item = &'a str>) {
+    let log_novo = std::fs::metadata(pastas.instancia(instancia).join(LOG_DO_JOGO)).and_then(|m| m.modified()).is_ok_and(|m| m >= desde);
+    if c.arquivo == LOG_DO_JOGO && !log_novo {
+        let linha = saida.map(str::trim).find(|l| !l.is_empty() && !l.starts_with("[Ligeirinho]")).unwrap_or_default();
+        c.resumo = cortar(linha, 300);
+    }
+}
+
 /// Monta o campo `json` do relatório.
 pub fn montar(c: &Crash, launcher: &str, minecraft: &str, loader: &str) -> Relatorio {
     Relatorio {

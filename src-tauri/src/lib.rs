@@ -389,6 +389,7 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
         if let (Ok(codigo), Ok(p)) = (&resultado, Pastas::padrao())
             && let Some(mut c) = ligeirinho_core::crash::analisar(&p, &pasta_id, inicio, *codigo)
         {
+            ligeirinho_core::crash::causa_desta_partida(&mut c, &p, &pasta_id, inicio, jogo.log.lock().unwrap().iter().map(String::as_str));
             (c.memoria_mb, c.java) = jogo.usado.lock().unwrap().unzip();
             let aviso = (id_inst, c);
             *jogo.crash.lock().unwrap() = Some(aviso.clone());
