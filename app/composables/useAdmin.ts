@@ -8,6 +8,15 @@ export type NivelAdmin = 'owner' | 'admin' | 'dev'
 export interface AcessoAdmin { nome: string; expiraEm: string | null; nivel: NivelAdmin }
 export const NOMES_NIVEL: Record<NivelAdmin, string> = { owner: _t('Owner'), admin: _t('Admin'), dev: _t('Dev') }
 
+export interface Metricas {
+  jogadoresPorDia: { dia: string; total: number }[]
+  versoes: { versao: string; contas: number }[]
+  crashesPorVersao: { versao: string; total: number }[]
+  keysAtivadas: { dia: string; tipo: string; total: number }[]
+  bugs: { novos: number; confirmados: number; resolvidos: number }
+  relatos: { total: number; uteis: number }
+}
+
 export interface MembroDiscord {
   id: string
   nome: string

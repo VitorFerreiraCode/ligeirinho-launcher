@@ -1908,6 +1908,11 @@ async fn admin_eu() -> Result<admin::Acesso, String> {
 }
 
 #[tauri::command]
+async fn admin_metricas(dias: u32) -> Result<admin::Metricas, String> {
+    no_painel!(metricas(dias))
+}
+
+#[tauri::command]
 async fn admin_membros(busca: String, so_testers: bool) -> Result<Vec<admin::Membro>, String> {
     no_painel!(membros(&busca, so_testers))
 }
@@ -2472,6 +2477,7 @@ pub fn run() {
             admin_entrar,
             admin_sair,
             admin_eu,
+            admin_metricas,
             admin_membros,
             admin_convidar,
             admin_keys,
