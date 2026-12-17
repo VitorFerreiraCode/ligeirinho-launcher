@@ -14,6 +14,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { noTauri } from '~/composables/useNucleo'
 import { validarModelo, type Animacao, type Modelo, type Parte, type Particulas, type Vec3 } from './boneco/modelo'
 import { ehNomeada, ehPonta, poseNomeada, poseParte, posePonta, quadroAtual, RAD } from './boneco/animacao'
+import { AnimacaoPet, especieDoModelo, velocidadeDeMostra } from './boneco/pets'
 import { imagemPeloNucleo, modeloPeloNucleo } from './boneco/origem'
 import { regioesCaixa, type NomeFace } from './boneco/uv'
 
@@ -358,8 +359,10 @@ interface Montagem {
   topo: ParteMontada[]
   /** Antebraços das asas (filhas): dobram atrasados em relação ao bater, como no mod. */
   pontas: ParteMontada[]
-  /** Partes de qualquer nível que as animações de gorro e boneco mexem, pelo nome. */
+  /** Partes de qualquer nível que a animação do gorro mexe, pelo nome. */
   nomeadas: ParteMontada[]
+  /** Todas as partes do osso `pet`: a animação dos pets (./boneco/pets.ts) escolhe pelo nome. */
+  doPet: ParteMontada[]
   geos: THREE.BufferGeometry[]
 }
 
@@ -370,12 +373,13 @@ function montarPartes(modelo: Modelo, material: THREE.Material, ordenar: boolean
   const [texW, texH] = modelo.textura
   const porOsso = { cabeca: new THREE.Group(), corpo: new THREE.Group(), pet: new THREE.Group() }
   porOsso.pet.scale.setScalar(modelo.escala ?? 1)
-  const m: Montagem = { porOsso, topo: [], pontas: [], nomeadas: [], geos: [] }
+  const m: Montagem = { porOsso, topo: [], pontas: [], nomeadas: [], doPet: [], geos: [] }
   let ordem = 0
   const montar = (p: Parte, pai: THREE.Object3D, pivoPai: THREE.Vector3) => {
     const ancora = new THREE.Group()
     ancora.position.set(p.pivo[0] - pivoPai.x, p.pivo[1] - pivoPai.y, p.pivo[2] - pivoPai.z)
     girar(ancora, p.rotacao)
+    if (p.osso === 'pet') m.doPet.push(montada(p.nome, ancora, p.rotacao))
     for (const c of p.caixas) {
       const geo = geometriaCaixa(c.de, c.tamanho, c.uv, { texW, texH, inflar: c.inflar, espelhar: c.espelhar })
       m.geos.push(geo)
@@ -405,7 +409,6 @@ function animarPartes(animacao: Animacao, m: Montagem, t: number) {
     const pose = poseParte(animacao, p.nome, p.rotacao, t)
     if (!pose) continue
     if (pose.deslocamentoY !== undefined) p.ancora.position.y = p.yBase + pose.deslocamentoY
-    if (pose.escala) p.ancora.scale.set(...pose.escala)
     girar(p.ancora, pose.rotacao)
   }
   for (const p of m.nomeadas) {
@@ -414,6 +417,25 @@ function animarPartes(animacao: Animacao, m: Montagem, t: number) {
   }
   if (animacao !== 'asas') return
   for (const p of m.pontas) girar(p.ancora, posePonta(p.nome, p.rotacao, t))
+}
+
+/** Pet na prévia: alterna entre parado, andando, correndo e descansando, com relógio próprio desde que foi posto. */
+function animadorDePet(modelo: Modelo, partes: ParteMontada[]) {
+  const animacao = new AnimacaoPet(especieDoModelo(modelo))
+  let t = 0
+  return (dt: number) => {
+    t += dt
+    animacao.avancar(dt, velocidadeDeMostra(t))
+    const pose = animacao.posar()
+    for (const p of partes) {
+      const m = pose.parte(p.nome)
+      if (!m) continue
+      const [rx, ry, rz] = p.rotacao
+      p.ancora.position.y = p.yBase + m.y
+      p.ancora.scale.set(m.largura, m.altura, m.largura)
+      p.ancora.rotation.set((rx + m.x) * RAD, (ry + m.giro) * RAD, (rz + m.z) * RAD, 'ZYX')
+    }
+  }
 }
 
 /** Troca o quadro da textura animada (faixa vertical de `quadros` quadros) só quando ele muda. */
@@ -448,6 +470,7 @@ export function montarCosmetico(modelo: Modelo, imagem: HTMLImageElement | HTMLC
     transparent: ehPet,
   })
   const montagem = montarPartes(modelo, material, ehPet)
+  const animarPet = ehPet ? animadorDePet(modelo, montagem.doPet) : null
   const particulas = modelo.particulas ? new Aura(modelo.particulas) : null
   if (particulas && ehPet) montagem.porOsso.pet.add(particulas.grupo)
 
@@ -456,7 +479,8 @@ export function montarCosmetico(modelo: Modelo, imagem: HTMLImageElement | HTMLC
     particulas: ehPet ? null : (particulas?.grupo ?? null),
     animar(t, dt) {
       animarQuadros?.(t)
-      animarPartes(modelo.animacao, montagem, t)
+      if (animarPet) animarPet(dt)
+      else animarPartes(modelo.animacao, montagem, t)
       particulas?.animar(t, dt)
     },
     descartar() {
