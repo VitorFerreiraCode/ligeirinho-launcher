@@ -68,7 +68,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("[comando] {} {}", preparada.java.display(), iniciar::argumentos(&preparada, &pastas, &sessao, &op).join(" "));
         return Ok(());
     }
-    let mut jogo = iniciar::iniciar(&preparada, &pastas, &sessao, &op, Arc::new(|l| println!("[jogo] {l}")))?;
+    let (mut jogo, _leitores) = iniciar::iniciar(&preparada, &pastas, &sessao, &op, Arc::new(|l| println!("[jogo] {l}")))?;
     let status = jogo.wait().await?;
     println!("[fim] o jogo saiu com {status}");
     Ok(())
