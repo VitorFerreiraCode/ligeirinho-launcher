@@ -22,6 +22,7 @@ use crate::{Erro, Resultado};
 const AVISO_MAX: usize = 1800;
 const NOTA_MAX: usize = 200;
 const MOTIVO_MAX: usize = 1000;
+const MENSAGEM_MINIMA_MAX: usize = 300;
 const KEYS_MAX: u32 = 50;
 const TIPOS_KEY: [&str; 6] = ["tester", "dev", "admin", "owner", "premium_beta", "premium_vitalicio"];
 const TEMPO_MAX: Duration = Duration::from_secs(30);
@@ -245,6 +246,15 @@ pub struct CargosDiscord {
     pub beta: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tester: Option<String>,
+}
+
+/// Versão mínima do launcher e o que aparece para quem está abaixo dela.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VersaoMinima {
+    #[serde(default, deserialize_with = "nulo")]
+    pub minima: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub mensagem: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -778,6 +788,19 @@ fn na_url(texto: &str) -> String {
     url::form_urlencoded::byte_serialize(texto.trim().as_bytes()).collect()
 }
 
+/// Versão no formato `1.2.3` ou `1.2.3-tester.4`.
+fn conferir_versao(versao: &str) -> Resultado<&str> {
+    let versao = versao.trim();
+    let (base, extra) = versao.split_once('-').map_or((versao, None), |(b, e)| (b, Some(e)));
+    let numeros: Vec<&str> = base.split('.').collect();
+    let base_ok = numeros.len() == 3 && numeros.iter().all(|n| n.parse::<u32>().is_ok());
+    let extra_ok = extra.is_none_or(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_alphanumeric() || c == '.'));
+    if !base_ok || !extra_ok {
+        return Err(Erro::Validacao("Escreva a versão no formato 1.2.3.".into()));
+    }
+    Ok(versao)
+}
+
 fn conferir_nota(nota: &str) -> Resultado<&str> {
     let nota = nota.trim();
     if nota.chars().count() > NOTA_MAX {
@@ -938,6 +961,19 @@ impl Painel<'_> {
             return Err(Erro::Validacao("Escolha o cargo de tester.".into()));
         }
         self.mandar(Method::PUT, "/v1/admin/cargos-discord", Some(json!(cargos))).await.map(drop)
+    }
+
+    pub async fn versao_minima(&self) -> Resultado<VersaoMinima> {
+        self.ler("/v1/launcher/minima").await
+    }
+
+    pub async fn salvar_versao_minima(&self, minima: &str, mensagem: &str) -> Resultado<()> {
+        let mensagem = mensagem.trim();
+        if mensagem.chars().count() > MENSAGEM_MINIMA_MAX {
+            return Err(Erro::Validacao(format!("A mensagem passou de {MENSAGEM_MINIMA_MAX} caracteres.")));
+        }
+        let dados = json!({ "minima": conferir_versao(minima)?, "mensagem": mensagem });
+        self.mandar(Method::PUT, "/v1/admin/launcher/minima", Some(dados)).await.map(drop)
     }
 
     pub async fn online(&self) -> Resultado<Online> {
@@ -1500,6 +1536,37 @@ mod testes {
         painel.reprovar_item("5", "9", " Trava ").await.unwrap();
         let req = h.await.unwrap();
         assert!(req.starts_with("POST /v1/admin/testes/5/itens/9/reprovar ") && req.contains(r#"{"motivo":"Trava"}"#), "{req}");
+    }
+
+    #[tokio::test]
+    async fn le_e_salva_a_versao_minima() {
+        let (_d, p) = com_sessao();
+        let http = reqwest::Client::new();
+        let (api, h) = servidor_em_ordem(vec![
+            ("200 OK", r#"{"minima":"1.0.3","mensagem":"Atualize."}"#),
+            ("200 OK", r#"{"minima":null,"mensagem":null}"#),
+            ("200 OK", "{}"),
+        ])
+        .await;
+        let painel = Painel { http: &http, api: &api, pastas: &p };
+        let v = painel.versao_minima().await.unwrap();
+        assert_eq!((v.minima.as_str(), v.mensagem.as_str()), ("1.0.3", "Atualize."));
+        let v = painel.versao_minima().await.unwrap();
+        assert!(v.minima.is_empty() && v.mensagem.is_empty(), "nenhuma versão definida");
+        painel.salvar_versao_minima(" 1.0.4-tester.2 ", " Correção importante. ").await.unwrap();
+        let pedidos = h.await.unwrap();
+        assert!(pedidos[0].starts_with("GET /v1/launcher/minima "), "{}", pedidos[0]);
+        assert!(pedidos[2].starts_with("PUT /v1/admin/launcher/minima "), "{}", pedidos[2]);
+        let enviado: Value = serde_json::from_str(pedidos[2].split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(enviado, json!({ "minima": "1.0.4-tester.2", "mensagem": "Correção importante." }));
+
+        // Pedido inválido nem sai daqui.
+        let painel = Painel { http: &http, api: "http://127.0.0.1:9", pastas: &p };
+        for ruim in ["", "abc", "1.0", "1.0.0.0", "1..3", "1.0.3-", "1.0.3-a b", "v1.0.3"] {
+            assert!(matches!(painel.salvar_versao_minima(ruim, "").await, Err(Erro::Validacao(_))), "{ruim}");
+        }
+        let longa = "a".repeat(MENSAGEM_MINIMA_MAX + 1);
+        assert!(matches!(painel.salvar_versao_minima("1.0.3", &longa).await, Err(Erro::Validacao(_))));
     }
 
     #[tokio::test]

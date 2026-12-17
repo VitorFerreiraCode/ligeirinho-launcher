@@ -10,6 +10,7 @@ const ABAS = [
   { id: 'bugs', rotulo: _t('Bugs') },
   { id: 'online', rotulo: _t('Online') },
   { id: 'discord', rotulo: _t('Discord') },
+  { id: 'configuracoes', rotulo: _t('Configurações') },
 ] as const
 type Aba = (typeof ABAS)[number]['id']
 
@@ -60,6 +61,7 @@ function tecla(e: KeyboardEvent) {
       <AdminKeys v-else-if="aba === 'keys'" />
       <AdminBugs v-else-if="aba === 'bugs'" />
       <AdminOnline v-else-if="aba === 'online'" />
+      <AdminVersaoMinima v-else-if="aba === 'configuracoes'" />
       <AdminDiscord v-else />
     </div>
   </div>
