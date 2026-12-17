@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { contaAtiva, useContas } from '~/composables/useContas'
-import { atualizarCosmeticos, carregarCosmeticos, desenharMiniatura, equipadosDe, equipar, EVENTOS, INSIGNIA_PADRAO, oQueLibera, TIPOS, useCosmeticos, type ItemCatalogo, type TipoCosmetico } from '~/composables/useCosmeticos'
+import { atualizarCosmeticos, carregarCosmeticos, desenharMiniatura, equipadosDe, equipar, INSIGNIA_PADRAO, nomeEvento, oQueLibera, TIPOS, useCosmeticos, type ItemCatalogo, type TipoCosmetico } from '~/composables/useCosmeticos'
+import { localidade } from '~/composables/useIdioma'
 import { noTauri } from '~/composables/useNucleo'
-import { noPeriodo } from '~/lib/periodo'
+import { eventosAnteriores, noPeriodo } from '~/lib/periodo'
 
 const estado = useCosmeticos()
 const contas = useContas()
@@ -62,11 +63,19 @@ const secoes = computed<Secao[]>(() => {
   const lista = [...eventos].map(([id, itens]): Secao => {
     const fim = itens[0]?.disponivelAte
     const data = fim ? new Date(fim).toLocaleDateString(undefined, { day: '2-digit', month: '2-digit' }) : ''
-    return { id, titulo: t(EVENTOS[id] ?? _t('Evento')), ate: data && t('Até {data}', { data }), itens }
+    return { id, titulo: t(nomeEvento(id)), ate: data && t('Até {data}', { data }), itens }
   })
   if (resto.length) lista.push({ id: 'todos', titulo: lista.length ? t('Todos os itens') : '', ate: '', itens: resto })
   return lista
 })
+
+/** Itens de eventos que já acabaram e a pessoa não tem: só para ver que existiram. */
+const anteriores = computed(() => eventosAnteriores(estado.value.itens, (i) => !meus.value.has(i.id) && equipados.value[i.tipo] !== i.id))
+const anterioresAbertos = ref(false)
+function periodoDe(e: { de: string; ate: string }) {
+  const dia = (iso: string) => new Date(iso).toLocaleDateString(localidade(), { day: '2-digit', month: '2-digit', year: 'numeric' })
+  return e.de ? t('{de} a {ate}', { de: dia(e.de), ate: dia(e.ate) }) : t('Até {data}', { data: dia(e.ate) })
+}
 
 const selecionado = computed(() => {
   const id = previa.value[aba.value] ?? equipados.value[aba.value]
@@ -103,10 +112,11 @@ async function alternar() {
   }
 }
 
-// Só a aba aberta desenha o que ainda não tem miniatura salva; o núcleo limita os downloads juntos.
+// Só a aba aberta (e os eventos anteriores, se abertos) desenha o que ainda não tem miniatura salva;
+// o núcleo limita os downloads juntos.
 const desenhando = new Set<string>()
 watch(
-  () => daAba.value.filter((i) => !miniaturas.value[i.id] && !semMiniatura.value.has(i.id)),
+  () => [...daAba.value, ...(anterioresAbertos.value ? anteriores.value.flatMap((e) => e.itens) : [])].filter((i) => !miniaturas.value[i.id] && !semMiniatura.value.has(i.id)),
   (faltam) => {
     for (const i of faltam) {
       if (desenhando.has(i.id)) continue
@@ -191,6 +201,24 @@ const rotuloPreview = computed(() => {
           </button>
           </div>
         </template>
+
+        <details v-if="noApp && anteriores.length" class="anteriores" :open="anterioresAbertos" @toggle="anterioresAbertos = ($event.target as HTMLDetailsElement).open">
+          <summary>{{ t('Eventos anteriores') }}</summary>
+          <template v-if="anterioresAbertos">
+            <section v-for="e in anteriores" :key="e.id" class="anterior">
+              <h3>{{ t(nomeEvento(e.id)) }}<span class="apagado">{{ periodoDe(e) }}</span></h3>
+              <ul>
+                <li v-for="i in e.itens" :key="i.id">
+                  <span class="miniatura" :class="{ esperando: !miniaturas[i.id] && !semMiniatura.has(i.id) }" aria-hidden="true">
+                    <img v-if="miniaturas[i.id]" :src="miniaturas[i.id]" alt="" width="48" height="48">
+                  </span>
+                  <span class="nome">{{ i.nome }}</span>
+                </li>
+              </ul>
+              <p class="apagado">{{ t('Disponível só durante o evento') }}</p>
+            </section>
+          </template>
+        </details>
       </div>
 
       <div v-if="noApp && (estado.carregado || !estado.erro)" class="cartao acao">
@@ -262,6 +290,20 @@ const rotuloPreview = computed(() => {
 .sub.trancado { display: flex; align-items: center; gap: 6px; }
 .sub.trancado svg { flex: none; }
 .card.bloqueado .miniatura img { opacity: 0.45; }
+
+.anteriores { margin-top: 20px; border-top: 1px solid var(--borda); }
+.anteriores summary { padding: 12px 0; cursor: pointer; font-size: 14px; color: var(--apagado); }
+.anteriores summary:hover, .anteriores[open] summary { color: var(--texto); }
+.anterior { padding: 8px 0 16px; }
+.anterior + .anterior { border-top: 1px solid var(--borda); padding-top: 16px; }
+.anterior h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 10px; font-size: 15px; }
+.anterior h3 .apagado { font-family: var(--corpo); font-style: normal; font-weight: 400; font-size: 13px; }
+.anterior ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.anterior .miniatura { height: 64px; }
+.anterior .miniatura img { object-fit: contain; filter: grayscale(1); opacity: 0.55; }
+.anterior .nome { display: block; padding: 6px 0 0; font-weight: 400; font-size: 12px; color: var(--apagado); overflow-wrap: anywhere; }
+.anterior p { margin: 10px 0 0; font-size: 13px; }
+
 .esqueleto { pointer-events: none; }
 .miniatura.esperando, .esqueleto .miniatura, .esqueleto .nome, .esqueleto .sub { background: var(--superficie-2); }
 .esqueleto .nome { margin: 12px 14px 6px; padding: 0; width: 60%; }
