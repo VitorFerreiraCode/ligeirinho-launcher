@@ -19,8 +19,34 @@ permissions:
   actions: write
 
 jobs:
+  # Só o dono publica. Quem reexecuta uma execução também é conferido.
+  # As tags de promover.yml e versao-teste.yml vão com o token do dono e, por isso, disparam o evento push. Como
+  # esses workflows já chamam este arquivo com a tag, o push de commit do bot é ignorado para não publicar em dobro.
+  # Apagar uma tag também gera push e não publica nada.
+  guarda:
+    if: github.event_name != 'push' || (!github.event.deleted && github.event.head_commit.committer.name != 'github-actions[bot]')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Conferir quem disparou
+        env:
+          ATOR: ${{ github.actor }}
+          DISPAROU: ${{ github.triggering_actor }}
+        run: |
+          for quem in "$ATOR" "$DISPAROU"; do
+            case "$quem" in
+              VitorFerreiraCode|'github-actions[bot]') ;;
+              *) echo "::error::só o dono (VitorFerreiraCode) pode rodar este workflow; disparado por $quem"; exit 1 ;;
+            esac
+          done
+      - name: Conferir o token de publicação
+        env:
+          PUBLICAR_TOKEN: ${{ secrets.PUBLICAR_TOKEN }}
+        run: |
+          [ -n "$PUBLICAR_TOKEN" ] || { echo '::error::falta o segredo PUBLICAR_TOKEN (token do dono; permissões em docs/fluxo-de-testes.md)'; exit 1; }
+
   # Descrição da release: a de teste sai da tag anotada; a estável aponta para as novidades.
   notas:
+    needs: guarda
     runs-on: ubuntu-latest
     outputs:
       corpo: ${{ steps.notas.outputs.corpo }}
@@ -150,6 +176,8 @@ jobs:
         run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
       # O publish feito com o GITHUB_TOKEN não dispara o evento release: o anúncio é chamado aqui, uma vez.
       - name: Anunciar no Discord
+        env:
+          GH_TOKEN: ${{ secrets.PUBLICAR_TOKEN }}
         run: gh workflow run discord-anuncio.yml --repo "$GITHUB_REPOSITORY" --ref main -f versao="${TAG#v}"
 
   avisar-testers:
@@ -163,9 +191,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # Criar a tag canal-tester é só do dono, por isso o token dele.
       - name: Publicar latest.json no canal de testes
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.PUBLICAR_TOKEN }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir .
@@ -200,7 +229,8 @@ jobs:
           itens="$(printf '%s\n' "$corpo" | sed -n 's/^ITENS_JSON_BASE64://p' | base64 -d 2>/dev/null || true)"
           # Sem a linha na tag, o base64 termina bem com a saída vazia.
           [ -n "$itens" ] || itens='{"itens":[]}'
-          itens_json="$(jq -c '.itens // []' <<< "$itens" || true)"
+          # A linha de atribuição no fim do corpo do PR não interessa ao tester.
+          itens_json="$(jq -c '.itens // [] | map(.descricao = ((.descricao // "") | split("\n") | map(select(test("^\\s*🤖 Generated with") | not)) | join("\n") | sub("\\s+$"; "")))' <<< "$itens" || true)"
           [ -n "$itens_json" ] || itens_json='[]'
           jq -n --arg versao "$versao" --arg release "$release_url" --arg manifesto "$manifesto_url" --arg resumo "$resumo" --arg minecraft "$minecraft" --arg testar "$o_que_testar" --argjson itens "$itens_json" \
             '{produto:"launcher",avisar:false,versao:$versao,titulo:("Ligeirinho Launcher v"+$versao+" para teste"),resumo:$resumo,minecraft:($minecraft|split(",")|map(gsub("^ *| *$";""))|map(select(length>0))),oQueTestar:($testar|split("\n")|map(select(length>0))),notas:$resumo,instrucoes:(if ($testar|length)>0 then $testar else "Instale esta versão em um ambiente de teste e aprove ou reporte no canal de testers." end),downloads:{releaseUrl:$release,manifestoUrl:$manifesto},itens:$itens}' > aviso.json
@@ -210,7 +240,7 @@ jobs:
       # Só a versão de teste atual fica pública. canal-tester, ligeirinho-client e estáveis não casam com o filtro.
       - name: Apagar as releases de teste anteriores
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.PUBLICAR_TOKEN }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           tags="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName | select(test("^v[0-9A-Za-z.+-]+-tester[.][0-9]+$"))')"

@@ -14,7 +14,24 @@ on:
 permissions: {}
 
 jobs:
+  # Só o dono publica. Quem reexecuta uma execução também é conferido.
+  guarda:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Conferir quem disparou
+        env:
+          ATOR: ${{ github.actor }}
+          DISPAROU: ${{ github.triggering_actor }}
+        run: |
+          for quem in "$ATOR" "$DISPAROU"; do
+            case "$quem" in
+              VitorFerreiraCode|'github-actions[bot]') ;;
+              *) echo "::error::só o dono (VitorFerreiraCode) pode rodar este workflow; disparado por $quem"; exit 1 ;;
+            esac
+          done
+
   limpar:
+    needs: guarda
     if: inputs.acao == 'limpar'
     runs-on: ubuntu-latest
     steps:
