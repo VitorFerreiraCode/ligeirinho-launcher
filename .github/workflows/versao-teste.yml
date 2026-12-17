@@ -16,7 +16,7 @@ on:
         required: true
         type: string
       itens_extras:
-        description: 'Itens sem PR, um por linha (ou separados por \n): Título | o que conferir'
+        description: 'Itens sem PR, um por linha (ou separados por \n): Título | o que conferir | detalhes (opcional)'
         required: false
         default: ''
         type: string
@@ -74,6 +74,8 @@ jobs:
           MINECRAFT: ${{ inputs.minecraft }}
           ITENS_EXTRAS: ${{ inputs.itens_extras }}
         run: |
+          # Itens sem PR (já estão na main). Antes dos merges, para rodar o script da main e não o de um PR.
+          node .github/scripts/itens-teste.mjs > /tmp/extras.json
           gh pr list --state open --label teste --limit 1000 --json number,title,body,headRefName,url,labels > /tmp/prs.json
           jq '[.[] | select(([.labels[].name] | index("precisa-corrigir")) == null)]' /tmp/prs.json > /tmp/incluir.json
           echo '[]' > /tmp/itens.json
@@ -91,13 +93,6 @@ jobs:
               mv /tmp/conflitos-novo.json /tmp/conflitos.json
             fi
           done < <(jq -c '.[]' /tmp/incluir.json)
-          # Itens sem PR (já estão na main): um por linha, 'Título | o que conferir'. O formulário do
-          # GitHub tem uma linha só, então \n escrito no texto também separa.
-          jq -n --arg texto "$ITENS_EXTRAS" '
-            def aparar: sub("^\\s+"; "") | sub("\\s+$"; "");
-            $texto | gsub("\r"; "") | gsub("\\\\n"; "\n") | split("\n")
-            | map(split("|") | {titulo: ((.[0] // "") | aparar | .[:256]), descricao: ((.[1:] // []) | join("|") | aparar), repo: "", pr: null, branch: "", url: ""})
-            | map(select(.titulo != ""))' > /tmp/extras.json
           jq -s '.[0] + .[1]' /tmp/itens.json /tmp/extras.json > /tmp/itens-novo.json
           mv /tmp/itens-novo.json /tmp/itens.json
           jq -n --arg resumo "$RESUMO" --arg mc "$MINECRAFT" --argjson itens "$(cat /tmp/itens.json)" '{resumo:$resumo,minecraft:$mc,itens:$itens}' > itens.json

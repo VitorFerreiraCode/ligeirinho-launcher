@@ -1,17 +1,47 @@
 <script setup lang="ts">
-// Um item do checklist de teste: três opções e, se não estiver funcionando, o relato com print.
-import { haQuanto } from '~/composables/useInstancias'
+// Um item do checklist de teste: três opções, o relato com print se não estiver funcionando e a
+// explicação de "Não entendi".
+import { _t } from '~/composables/useIdioma'
 import { lerPrint, PRINT_TIPOS } from '~/composables/useSuporte'
-import { OPCOES_RELATO, type ItemDoTeste, type RascunhoItem, type StatusRelato } from '~/composables/useTester'
+import { enviarDuvida, OPCOES_RELATO, type ItemDoTeste, type RascunhoItem, type StatusRelato } from '~/composables/useTester'
 
-const props = defineProps<{ item: ItemDoTeste; desativado?: boolean; erro?: string }>()
+const props = defineProps<{ teste: string; item: ItemDoTeste; desativado?: boolean; erro?: string; salvo?: boolean }>()
 const rascunho = defineModel<RascunhoItem>({ required: true })
 
 const id = useId()
 const arquivo = ref<HTMLInputElement | null>(null)
 const erroPrint = ref('')
 const pergunta = computed(() => OPCOES_RELATO.find((o) => o.id === rascunho.value.status)?.pergunta)
-const enviado = computed(() => OPCOES_RELATO.find((o) => o.id === props.item.meuRelato?.status))
+
+// --- Não entendi ------------------------------------------------------------
+const explicando = ref(false)
+const explicacao = computed(() => {
+  const d = props.item.detalhes
+  const partes = [
+    { titulo: _t('O que foi feito'), texto: d?.feito },
+    { titulo: _t('Para que serve'), texto: d?.objetivo },
+    { titulo: _t('O que testar'), texto: d?.oQueTestar },
+  ].filter((p) => p.texto)
+  if (partes.length || d?.passos.length) return partes
+  return [{ titulo: _t('O que conferir'), texto: props.item.descricao || t('Confira se funciona como o título descreve.') }]
+})
+const duvida = ref('')
+const pedindo = ref(false)
+const pedido = ref(false)
+const erroDuvida = ref('')
+
+async function pedirAjuda() {
+  erroDuvida.value = ''
+  pedindo.value = true
+  try {
+    await enviarDuvida(props.teste, props.item.id, duvida.value.trim())
+    pedido.value = true
+  } catch (e) {
+    erroDuvida.value = String(e)
+  } finally {
+    pedindo.value = false
+  }
+}
 
 const mudar = (m: Partial<RascunhoItem>) => (rascunho.value = { ...rascunho.value, ...m })
 
@@ -39,6 +69,34 @@ function removerPrint() {
     <div class="cabeca">
       <h4 :id="`${id}-titulo`">{{ item.titulo }}</h4>
       <p v-if="item.descricao" class="apagado descricao">{{ item.descricao }}</p>
+      <button type="button" class="botao-2 auto" :aria-expanded="explicando" :aria-controls="`${id}-explicacao`" @click="explicando = !explicando">
+        {{ explicando ? t('Fechar explicação') : t('Não entendi') }}
+      </button>
+    </div>
+
+    <div v-show="explicando" :id="`${id}-explicacao`" class="explicacao">
+      <section v-for="p in explicacao" :key="p.titulo">
+        <h5>{{ t(p.titulo) }}</h5>
+        <p class="descricao">{{ p.texto }}</p>
+      </section>
+      <section v-if="item.detalhes?.passos.length">
+        <h5>{{ t('Como testar') }}</h5>
+        <ol class="passos">
+          <li v-for="(passo, i) in item.detalhes.passos" :key="i">{{ passo }}</li>
+        </ol>
+      </section>
+      <div class="duvida">
+        <p v-if="pedido" class="ok" role="status">{{ t('Enviado, a equipe vai te explicar no canal.') }}</p>
+        <template v-else>
+          <label class="campo-form">
+            <span>{{ t('O que ficou confuso? (opcional)') }}</span>
+            <textarea v-model="duvida" class="texto" rows="2" maxlength="1000" :disabled="pedindo" />
+          </label>
+          <button type="button" class="botao-2 auto" :disabled="pedindo" @click="pedirAjuda">{{ pedindo ? t('Enviando…') : t('Ainda não entendi') }}</button>
+          <small class="apagado">{{ t('A equipe recebe o seu pedido no canal de testes do Discord.') }}</small>
+          <p v-if="erroDuvida" class="erro" role="alert">{{ erroDuvida }}</p>
+        </template>
+      </div>
     </div>
 
     <div class="opcoes">
@@ -69,12 +127,7 @@ function removerPrint() {
       <p v-if="erroPrint" class="erro" role="alert">{{ erroPrint }}</p>
     </template>
 
-    <div v-if="enviado" class="enviado">
-      <p class="apagado pequeno">
-        {{ t('Você enviou: {resposta}', { resposta: t(enviado.rotulo) }) }}<template v-if="item.meuRelato?.em"> · {{ haQuanto(item.meuRelato.em) }}</template>
-      </p>
-      <p v-if="item.meuRelato?.mensagem" class="texto-enviado">{{ item.meuRelato.mensagem }}</p>
-    </div>
+    <p v-if="salvo" class="rascunho pequeno">{{ t('Rascunho salvo, ainda não enviado') }}</p>
   </fieldset>
 </template>
 
@@ -87,8 +140,14 @@ p { margin: 0; }
 .cabeca { display: flex; flex-direction: column; gap: 8px; }
 h4 { margin: 0; font-size: 18px; line-height: 1.35; font-weight: 700; overflow-wrap: anywhere; }
 .descricao { white-space: pre-line; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
-.enviado { display: flex; flex-direction: column; gap: 6px; }
-.texto-enviado { padding: 10px 12px; background: var(--fundo); font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.explicacao { display: flex; flex-direction: column; gap: 16px; padding: 16px; background: var(--fundo); }
+h5 { margin: 0 0 4px; font-size: 14px; font-weight: 700; color: var(--lilas-claro); }
+.passos { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.duvida { display: flex; flex-direction: column; gap: 8px; padding-top: 16px; border-top: 1px solid var(--borda); }
+.duvida .texto { background: var(--superficie-2); }
+.duvida small { font-size: 13px; }
+.rascunho { color: #fcd34d; }
+.ok { color: #4ade80; }
 .pequeno { font-size: 13px; }
 .opcoes { display: flex; flex-wrap: wrap; gap: 8px; }
 .opcao { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border: 1px solid var(--borda-forte); font-size: 14px; cursor: pointer; }

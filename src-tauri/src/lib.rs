@@ -1857,6 +1857,11 @@ async fn tester_relatar(jogo: State<'_, Arc<Jogo>>, id: String, itens: Vec<teste
     tester::relatar(&net::cliente(), client_mod::api(), &p, envio, itens).await.texto()
 }
 
+#[tauri::command]
+async fn tester_duvida(id: String, item: String, mensagem: String) -> Result<(), String> {
+    tester::duvida(&net::cliente(), client_mod::api(), &pastas()?, &id, &item, &mensagem).await.texto()
+}
+
 /// Instala a versão de teste do mod (manifesto do teste, mesmo formato com `variantes`).
 #[tauri::command]
 async fn tester_instalar_mod(instancia: String, manifesto: String) -> Result<Instancia, String> {
@@ -2466,6 +2471,7 @@ pub fn run() {
             tester_sair,
             tester_testes,
             tester_relatar,
+            tester_duvida,
             bug_relatar,
             tester_instalar_mod,
             admin_estado,
