@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.4
+
+### Novo
+- Launcher todo em inglês: escolha o idioma em Configurações.
+- Desempenho automático: memória e Java ajustados ao seu computador, com os perfis Leve, Equilibrado e Máximo. Também dá para escolher um perfil por instância.
+- Aviso quando o jogo fecha com erro, com os botões Enviar ao suporte, Abrir pasta e Fechar. Nada é enviado sem o seu clique.
+- Botão Relatar um bug na barra lateral, com print e log opcionais.
+- Cosméticos bloqueados aparecem com cadeado e mostram o que libera cada um. A prévia 3D gira só com o item escolhido, e os eventos ganham uma seção própria.
+- Os cosméticos do Ligeirinho Client aparecem no launcher e carregam mais rápido.
+
+### Mudou
+- Barra lateral mais enxuta, com botões menores.
+- Ajustes visuais nas telas.
+- Launcher muito antigo pede para atualizar antes de continuar.
+
 ## 1.0.3
 
 ### Novo
