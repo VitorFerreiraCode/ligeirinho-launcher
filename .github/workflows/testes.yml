@@ -1,0 +1,71 @@
+# Testes de todo PR e da main. O único check exigido no ruleset é o agregador "testes-ok".
+# Sem segredos: PRs de fork rodam igual.
+name: Testes
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Um push novo no PR cancela a execução anterior; na main, cada commit termina a sua.
+concurrency:
+  group: testes-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  nucleo:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependências do Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Testes do núcleo
+        working-directory: src-tauri
+        run: cargo test -p ligeirinho-core
+      # O Tauri exige a pasta da tela na compilação; aqui basta ela existir (a tela tem job próprio).
+      - name: Conferir o app
+        working-directory: src-tauri
+        run: |
+          mkdir -p ../.output/public
+          cargo check
+
+  tela:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.15.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm generate
+
+  testes-ok:
+    if: always()
+    needs: [nucleo, tela]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Conferir os resultados
+        env:
+          RESULTADOS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Resultados: $RESULTADOS"
+          for r in $RESULTADOS; do
+            [ "$r" = success ] || { echo "::error::um job terminou como $r"; exit 1; }
+          done

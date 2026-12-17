@@ -5,3 +5,14 @@
 - Nunca trabalhe diretamente na `main`.
 - Gere versões de teste pelo workflow `versao-teste.yml`.
 - Avisos de teste saem somente no canal e quando o dono pedir.
+
+## Colaboradores
+
+- A `main` só muda por PR aprovado pelo dono (@VitorFerreiraCode), com squash.
+- Uma branch por item: `teste/<slug>`, `fix/<slug>`, `ci/<slug>` ou `docs/<slug>`.
+- Preencha o modelo de PR. "Como o tester confere" vai para a release pública.
+- Só o dono mescla, cria tags e publica (versão de teste, oficial e anúncios).
+  Colaboradores não rodam os workflows de publicação.
+- Commits e PRs em pt-BR. Nunca cole keys, tokens ou dados de jogadores.
+- Workflow que faz push na `main`, mexe em tags ou dispara outro workflow usa o
+  segredo `PUBLICAR_TOKEN`, e o primeiro job confere quem disparou.
