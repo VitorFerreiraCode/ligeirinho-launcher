@@ -410,7 +410,7 @@ fn data<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
 }
 
 fn caminho(pastas: &Pastas) -> PathBuf {
-    pastas.raiz.join("admin.json")
+    pastas.raiz.join(crate::client_mod::arquivo_de_acesso("admin"))
 }
 
 fn ler(pastas: &Pastas) -> Option<Guardado> {
