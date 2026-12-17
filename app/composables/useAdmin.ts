@@ -1,12 +1,21 @@
 // Painel de admin: a sessão fica cifrada no núcleo; aqui só o nome e os dados das telas.
 import { invoke } from '@tauri-apps/api/core'
 import { haQuanto } from '~/composables/useInstancias'
-import { _t } from '~/composables/useIdioma'
+import { _t, t } from '~/composables/useIdioma'
 import { noTauri } from '~/composables/useNucleo'
 
 export type NivelAdmin = 'owner' | 'admin' | 'dev'
 export interface AcessoAdmin { nome: string; expiraEm: string | null; nivel: NivelAdmin }
 export const NOMES_NIVEL: Record<NivelAdmin, string> = { owner: _t('Owner'), admin: _t('Admin'), dev: _t('Dev') }
+
+export interface Metricas {
+  jogadoresPorDia: { dia: string; total: number }[]
+  versoes: { versao: string; contas: number }[]
+  crashesPorVersao: { versao: string; total: number }[]
+  keysAtivadas: { dia: string; tipo: string; total: number }[]
+  bugs: { novos: number; confirmados: number; resolvidos: number }
+  relatos: { total: number; uteis: number }
+}
 
 export interface MembroDiscord {
   id: string
@@ -45,6 +54,23 @@ export interface ContaAdmin {
   selos: string[]
   primeiroLoginEm: string | null
   discordId: string | null
+}
+
+export interface FichaConta {
+  uuid: string
+  nome: string
+  nivel: string
+  selos: string[]
+  premium: ContaAdmin['premium']
+  discordId: string | null
+  primeiroLoginEm: string | null
+  ultimoAcesso: string | null
+  keys: { tipo: string; resgatadaEm: string | null; expiraEm: string | null; revogada: boolean }[]
+  dispositivos: { id: string; nome: string; so: string; ultimoUso: string | null; ativo: boolean }[]
+  /** `ate` null = sem prazo. */
+  suspensa: { motivo: string; ate: string | null } | null
+  bugs: number
+  relatosUteis: number
 }
 
 export interface KeyAdmin {
@@ -98,7 +124,28 @@ export interface ItemAdmin {
   relatos: RelatoTeste[]
 }
 
+/** Dados soltos da API: texto ou objeto com um valor por campo. */
+export type Detalhes = string | Record<string, string | number | null> | null
+
+export interface BugAdmin {
+  id: string
+  titulo: string
+  descricao: string
+  onde: string
+  conta: { nome: string; uuid: string | null; discordId: string | null } | null
+  versoes: Detalhes
+  sistema: Detalhes
+  printUrl: string | null
+  logUrl: string | null
+  status: string
+  util: boolean
+  em: string | null
+}
+
 export interface RelatoTeste {
+  /** null = a API não mandou: não dá para marcar como útil. */
+  id: string | null
+  util: boolean
   tester: string
   status: 'funcionando' | 'com_bug' | 'nao_funciona'
   mensagem: string
@@ -223,6 +270,13 @@ export function useBuscaAdmin<T>(fontes: Ref<unknown>[], ativa: () => boolean, b
 
 /** "01/01/2027", ou "—" sem data válida. */
 export const diaAdmin = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString(localidade()) : '—')
+
+/** "Vitalício", "Até 01/01/2027", "Ativo" ou "—". */
+export function premiumAdmin(p: ContaAdmin['premium']) {
+  if (!p.ativo) return '—'
+  if (p.vitalicio) return t('Vitalício')
+  return p.ate ? t('Até {data}', { data: diaAdmin(p.ate) }) : t('Ativo')
+}
 
 /** "há 5 min", ou "—" sem data válida. */
 export const quandoAdmin = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse(iso)) ? haQuanto(iso) : '—')

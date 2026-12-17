@@ -1908,6 +1908,11 @@ async fn admin_eu() -> Result<admin::Acesso, String> {
 }
 
 #[tauri::command]
+async fn admin_metricas(dias: u32) -> Result<admin::Metricas, String> {
+    no_painel!(metricas(dias))
+}
+
+#[tauri::command]
 async fn admin_membros(busca: String, so_testers: bool) -> Result<Vec<admin::Membro>, String> {
     no_painel!(membros(&busca, so_testers))
 }
@@ -1933,6 +1938,26 @@ async fn admin_contas(busca: String) -> Result<Vec<admin::ContaAdmin>, String> {
 }
 
 #[tauri::command]
+async fn admin_conta(uuid: String) -> Result<admin::FichaConta, String> {
+    no_painel!(conta(&uuid))
+}
+
+#[tauri::command]
+async fn admin_suspender_conta(uuid: String, motivo: String, ate: Option<String>) -> Result<(), String> {
+    no_painel!(suspender_conta(&uuid, &motivo, ate.as_deref()))
+}
+
+#[tauri::command]
+async fn admin_reativar_conta(uuid: String) -> Result<(), String> {
+    no_painel!(reativar_conta(&uuid))
+}
+
+#[tauri::command]
+async fn admin_remover_dispositivo(uuid: String, id: String) -> Result<(), String> {
+    no_painel!(remover_dispositivo(&uuid, &id))
+}
+
+#[tauri::command]
 async fn admin_cargos() -> Result<Vec<admin::CargoDiscord>, String> {
     no_painel!(cargos())
 }
@@ -1948,6 +1973,16 @@ async fn admin_salvar_cargos_discord(cargos: admin::CargosDiscord) -> Result<(),
 }
 
 #[tauri::command]
+async fn admin_versao_minima() -> Result<admin::VersaoMinima, String> {
+    no_painel!(versao_minima())
+}
+
+#[tauri::command]
+async fn admin_salvar_versao_minima(minima: String, mensagem: String) -> Result<(), String> {
+    no_painel!(salvar_versao_minima(&minima, &mensagem))
+}
+
+#[tauri::command]
 async fn admin_revogar_key(id: String) -> Result<(), String> {
     no_painel!(revogar_key(&id))
 }
@@ -1955,6 +1990,26 @@ async fn admin_revogar_key(id: String) -> Result<(), String> {
 #[tauri::command]
 async fn admin_online() -> Result<admin::Online, String> {
     no_painel!(online())
+}
+
+#[tauri::command]
+async fn admin_bugs(status: String) -> Result<Vec<admin::Bug>, String> {
+    no_painel!(bugs(&status))
+}
+
+#[tauri::command]
+async fn admin_mudar_bug(id: String, status: String) -> Result<(), String> {
+    no_painel!(mudar_bug(&id, &status))
+}
+
+#[tauri::command]
+async fn admin_bug_util(id: String) -> Result<(), String> {
+    no_painel!(bug_util(&id))
+}
+
+#[tauri::command]
+async fn admin_relato_util(teste: String, item: String, relato: String) -> Result<(), String> {
+    no_painel!(relato_util(&teste, &item, &relato))
 }
 
 #[tauri::command]
@@ -2472,18 +2527,29 @@ pub fn run() {
             admin_entrar,
             admin_sair,
             admin_eu,
+            admin_metricas,
             admin_membros,
             admin_convidar,
             admin_keys,
             admin_criar_keys,
             admin_contas,
+            admin_conta,
+            admin_suspender_conta,
+            admin_reativar_conta,
+            admin_remover_dispositivo,
             admin_cargos,
             admin_cargos_discord,
             admin_salvar_cargos_discord,
+            admin_versao_minima,
+            admin_salvar_versao_minima,
             admin_aprovar_item,
             admin_reprovar_item,
             admin_revogar_key,
             admin_online,
+            admin_bugs,
+            admin_mudar_bug,
+            admin_bug_util,
+            admin_relato_util,
             admin_testes,
             admin_teste,
             admin_encerrar_teste,
