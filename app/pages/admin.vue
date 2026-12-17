@@ -7,6 +7,7 @@ const ABAS = [
   { id: 'inicio', rotulo: _t('Início') },
   { id: 'testes', rotulo: _t('Testes') },
   { id: 'keys', rotulo: _t('Keys') },
+  { id: 'bugs', rotulo: _t('Bugs') },
   { id: 'online', rotulo: _t('Online') },
   { id: 'discord', rotulo: _t('Discord') },
 ] as const
@@ -57,6 +58,7 @@ function tecla(e: KeyboardEvent) {
       <AdminInicio v-if="aba === 'inicio'" />
       <AdminTestes v-else-if="aba === 'testes'" />
       <AdminKeys v-else-if="aba === 'keys'" />
+      <AdminBugs v-else-if="aba === 'bugs'" />
       <AdminOnline v-else-if="aba === 'online'" />
       <AdminDiscord v-else />
     </div>

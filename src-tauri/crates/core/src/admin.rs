@@ -453,6 +453,11 @@ pub struct Resumo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Relato {
+    /// `None` numa API antiga: sem id não dá para marcar como útil.
+    #[serde(default, deserialize_with = "texto_ou_nada")]
+    pub id: Option<String>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub util: bool,
     #[serde(deserialize_with = "texto")]
     pub tester: String,
     /// `funcionando`, `com_bug` ou `nao_funciona`.
@@ -478,6 +483,39 @@ pub struct Veredito {
     pub status: String,
     #[serde(default, deserialize_with = "nulo")]
     pub mensagem: String,
+    #[serde(default, deserialize_with = "data")]
+    pub em: Option<String>,
+}
+
+/// Bug relatado por um jogador, pelo launcher ou pelo jogo.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bug {
+    #[serde(deserialize_with = "texto")]
+    pub id: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub titulo: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub descricao: String,
+    /// `launcher` ou `jogo`.
+    #[serde(default, deserialize_with = "nulo")]
+    pub onde: String,
+    #[serde(default)]
+    pub conta: Option<Pessoa>,
+    /// Texto ou objeto `{launcher, minecraft…}`: a tela mostra os dois.
+    #[serde(default)]
+    pub versoes: Option<Value>,
+    #[serde(default)]
+    pub sistema: Option<Value>,
+    #[serde(default)]
+    pub print_url: Option<String>,
+    #[serde(default)]
+    pub log_url: Option<String>,
+    /// `novo`, `confirmado` ou `resolvido`.
+    #[serde(default, deserialize_with = "nulo")]
+    pub status: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub util: bool,
     #[serde(default, deserialize_with = "data")]
     pub em: Option<String>,
 }
@@ -523,6 +561,21 @@ struct ErroApi {
 /// `null` vira o valor padrão.
 fn nulo<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) -> Result<T, D::Error> {
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
+/// Como [`texto`], mas pode faltar.
+fn texto_ou_nada<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match Option::<Value>::deserialize(d)? {
+        Some(v) => Some(texto(v).map_err(serde::de::Error::custom)?),
+        None => None,
+    })
+}
+
+fn conferir_status_bug(status: &str) -> Resultado<&str> {
+    if !matches!(status, "novo" | "confirmado" | "resolvido") {
+        return Err(Erro::Validacao("Status do bug inválido.".into()));
+    }
+    Ok(status)
 }
 
 /// Texto que pode vir como número (ids do banco) ou como `{nome}`.
@@ -889,6 +942,30 @@ impl Painel<'_> {
 
     pub async fn online(&self) -> Resultado<Online> {
         self.ler("/v1/admin/online").await
+    }
+
+    /// Bugs de um status, ou todos com `status` vazio.
+    pub async fn bugs(&self, status: &str) -> Resultado<Vec<Bug>> {
+        match status {
+            "" => self.ler("/v1/admin/bugs").await,
+            _ => self.ler(&format!("/v1/admin/bugs?status={}", conferir_status_bug(status)?)).await,
+        }
+    }
+
+    pub async fn mudar_bug(&self, id: &str, status: &str) -> Resultado<()> {
+        let dados = json!({ "status": conferir_status_bug(status)? });
+        self.mandar(Method::PATCH, &format!("/v1/admin/bugs/{}", conferir_id(id)?), Some(dados)).await.map(drop)
+    }
+
+    /// Marca o bug como útil: conta para a recompensa de quem relatou.
+    pub async fn bug_util(&self, id: &str) -> Resultado<()> {
+        self.mandar(Method::POST, &format!("/v1/admin/bugs/{}/util", conferir_id(id)?), None).await.map(drop)
+    }
+
+    /// Marca o relato de um item de teste como útil.
+    pub async fn relato_util(&self, teste: &str, item: &str, relato: &str) -> Resultado<()> {
+        let caminho = format!("/v1/admin/testes/{}/itens/{}/relatos/{}/util", conferir_id(teste)?, conferir_id(item)?, conferir_id(relato)?);
+        self.mandar(Method::POST, &caminho, None).await.map(drop)
     }
 
     pub async fn testes(&self) -> Resultado<Vec<Teste>> {
@@ -1346,6 +1423,61 @@ mod testes {
         // A tela lê em camelCase.
         let tela = serde_json::to_string(a).unwrap();
         assert!(["\"comBug\":1", "\"naoFunciona\":0", "\"printUrl\"", "\"logUrl\""].iter().all(|c| tela.contains(c)), "{tela}");
+    }
+
+    #[tokio::test]
+    async fn le_filtra_e_muda_bugs() {
+        let (_d, p) = com_sessao();
+        let http = reqwest::Client::new();
+        let (api, h) = servidor(
+            "200 OK",
+            r#"[{"id":3,"titulo":"Trava","descricao":"Ao abrir","onde":"jogo","conta":{"uuid":"u-1","nome":"Ana","discordId":"42"},
+                 "versoes":{"launcher":"1.0.3"},"sistema":"linux","printUrl":"https://x/p.png","logUrl":"https://x/l.gz","status":"novo","util":true,"em":1764547200000},
+                {"id":"b-4","titulo":"Sem nada","descricao":null,"conta":null,"versoes":null,"sistema":null,"printUrl":null,"status":"resolvido","util":null}]"#,
+        )
+        .await;
+        let b = Painel { http: &http, api: &api, pastas: &p }.bugs("").await.unwrap();
+        assert!(h.await.unwrap().starts_with("GET /v1/admin/bugs "));
+        assert_eq!((b[0].id.as_str(), b[0].onde.as_str(), b[0].status.as_str(), b[0].util), ("3", "jogo", "novo", true));
+        assert_eq!(b[0].conta.as_ref().unwrap().discord_id.as_deref(), Some("42"));
+        assert_eq!((b[0].versoes.as_ref().unwrap()["launcher"].as_str(), b[0].sistema.clone()), (Some("1.0.3"), Some(json!("linux"))));
+        assert_eq!(b[0].em.as_deref(), Some("2025-12-01T00:00:00+00:00"));
+        assert!(b[1].conta.is_none() && b[1].print_url.is_none() && b[1].log_url.is_none() && !b[1].util && b[1].descricao.is_empty());
+        let tela = serde_json::to_string(&b[0]).unwrap();
+        assert!(tela.contains("\"printUrl\"") && tela.contains("\"logUrl\""), "{tela}");
+
+        let (api, h) = servidor_em_ordem(vec![("200 OK", "[]"), ("200 OK", "{}"), ("200 OK", "{}")]).await;
+        let painel = Painel { http: &http, api: &api, pastas: &p };
+        assert!(painel.bugs("confirmado").await.unwrap().is_empty());
+        painel.mudar_bug("3", "resolvido").await.unwrap();
+        painel.bug_util("3").await.unwrap();
+        let pedidos = h.await.unwrap();
+        assert!(pedidos[0].starts_with("GET /v1/admin/bugs?status=confirmado "), "{}", pedidos[0]);
+        assert!(pedidos[1].starts_with("PATCH /v1/admin/bugs/3 ") && pedidos[1].ends_with(r#"{"status":"resolvido"}"#), "{}", pedidos[1]);
+        assert!(pedidos[2].starts_with("POST /v1/admin/bugs/3/util "), "{}", pedidos[2]);
+
+        // Pedido inválido nem sai daqui.
+        let painel = Painel { http: &http, api: "http://127.0.0.1:9", pastas: &p };
+        assert!(matches!(painel.bugs("novo&x=1").await, Err(Erro::Validacao(_))));
+        assert!(matches!(painel.mudar_bug("3", "").await, Err(Erro::Validacao(_))));
+        assert!(matches!(painel.mudar_bug("../3", "novo").await, Err(Erro::Validacao(_))));
+        assert!(matches!(painel.bug_util("").await, Err(Erro::Validacao(_))));
+    }
+
+    #[tokio::test]
+    async fn marca_o_relato_como_util() {
+        let r: Vec<Relato> = serde_json::from_str(r#"[{"id":8,"util":true,"tester":"Ana"},{"id":"r-9","util":null,"tester":"Bia"},{"id":null,"tester":"Caio"},{"tester":"Duda"}]"#).unwrap();
+        assert_eq!((r[0].id.as_deref(), r[0].util), (Some("8"), true));
+        assert_eq!((r[1].id.as_deref(), r[1].util), (Some("r-9"), false));
+        assert!(r[2].id.is_none() && r[3].id.is_none() && !r[3].util, "API antiga não manda o id");
+
+        let (_d, p) = com_sessao();
+        let http = reqwest::Client::new();
+        let (api, h) = servidor("200 OK", "{}").await;
+        let painel = Painel { http: &http, api: &api, pastas: &p };
+        assert!(matches!(painel.relato_util("5", "9", "../8").await, Err(Erro::Validacao(_))));
+        painel.relato_util("5", "9", "8").await.unwrap();
+        assert!(h.await.unwrap().starts_with("POST /v1/admin/testes/5/itens/9/relatos/8/util "));
     }
 
     #[tokio::test]

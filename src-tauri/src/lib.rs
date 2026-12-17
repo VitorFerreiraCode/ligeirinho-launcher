@@ -1983,6 +1983,26 @@ async fn admin_online() -> Result<admin::Online, String> {
 }
 
 #[tauri::command]
+async fn admin_bugs(status: String) -> Result<Vec<admin::Bug>, String> {
+    no_painel!(bugs(&status))
+}
+
+#[tauri::command]
+async fn admin_mudar_bug(id: String, status: String) -> Result<(), String> {
+    no_painel!(mudar_bug(&id, &status))
+}
+
+#[tauri::command]
+async fn admin_bug_util(id: String) -> Result<(), String> {
+    no_painel!(bug_util(&id))
+}
+
+#[tauri::command]
+async fn admin_relato_util(teste: String, item: String, relato: String) -> Result<(), String> {
+    no_painel!(relato_util(&teste, &item, &relato))
+}
+
+#[tauri::command]
 async fn admin_testes() -> Result<Vec<admin::Teste>, String> {
     no_painel!(testes())
 }
@@ -2514,6 +2534,10 @@ pub fn run() {
             admin_reprovar_item,
             admin_revogar_key,
             admin_online,
+            admin_bugs,
+            admin_mudar_bug,
+            admin_bug_util,
+            admin_relato_util,
             admin_testes,
             admin_teste,
             admin_encerrar_teste,
