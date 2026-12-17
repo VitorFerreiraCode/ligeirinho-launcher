@@ -276,6 +276,76 @@ pub struct ContaAdmin {
     pub discord_id: Option<String>,
 }
 
+/// Tudo o que o painel mostra de um jogador.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FichaConta {
+    pub uuid: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub nome: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub nivel: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub selos: Vec<String>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub premium: PremiumConta,
+    #[serde(default)]
+    pub discord_id: Option<String>,
+    #[serde(default, deserialize_with = "data")]
+    pub primeiro_login_em: Option<String>,
+    #[serde(default, deserialize_with = "data")]
+    pub ultimo_acesso: Option<String>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub keys: Vec<KeyConta>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub dispositivos: Vec<Dispositivo>,
+    #[serde(default)]
+    pub suspensa: Option<Suspensao>,
+    #[serde(default, deserialize_with = "quantos")]
+    pub bugs: u64,
+    #[serde(default, deserialize_with = "quantos")]
+    pub relatos_uteis: u64,
+}
+
+/// Key resgatada pela conta: só o que a ficha mostra.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyConta {
+    #[serde(default, deserialize_with = "nulo")]
+    pub tipo: String,
+    #[serde(default, deserialize_with = "data")]
+    pub resgatada_em: Option<String>,
+    #[serde(default, deserialize_with = "data")]
+    pub expira_em: Option<String>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub revogada: bool,
+}
+
+/// Computador em que a conta entrou.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Dispositivo {
+    #[serde(deserialize_with = "texto")]
+    pub id: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub nome: String,
+    #[serde(default, deserialize_with = "nulo")]
+    pub so: String,
+    #[serde(default, deserialize_with = "data")]
+    pub ultimo_uso: Option<String>,
+    #[serde(default, deserialize_with = "nulo")]
+    pub ativo: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Suspensao {
+    #[serde(default, deserialize_with = "nulo")]
+    pub motivo: String,
+    /// `None` = sem prazo.
+    #[serde(default, deserialize_with = "data")]
+    pub ate: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Online {
@@ -463,6 +533,14 @@ fn texto<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
         Value::Object(o) if o.get("nome").is_some_and(Value::is_string) => Ok(o["nome"].as_str().unwrap_or_default().to_string()),
         _ => Err(serde::de::Error::custom("esperava um texto")),
     }
+}
+
+/// Quantidade, ou a lista inteira: a ficha só mostra quantos são.
+fn quantos<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Array(lista) => lista.len() as u64,
+        v => v.as_u64().unwrap_or_default(),
+    })
 }
 
 /// Data em texto (ISO) ou em milissegundos; a tela recebe sempre texto.
@@ -759,6 +837,38 @@ impl Painel<'_> {
 
     pub async fn contas(&self, busca: &str) -> Resultado<Vec<ContaAdmin>> {
         self.ler(&format!("/v1/admin/contas?busca={}", na_url(busca))).await
+    }
+
+    pub async fn conta(&self, uuid: &str) -> Resultado<FichaConta> {
+        self.ler(&format!("/v1/admin/contas/{}", conferir_id(uuid)?)).await
+    }
+
+    /// Suspende a conta até `ate` (ISO), ou sem prazo.
+    pub async fn suspender_conta(&self, uuid: &str, motivo: &str, ate: Option<&str>) -> Resultado<()> {
+        let motivo = motivo.trim();
+        if motivo.is_empty() {
+            return Err(Erro::Validacao("Conte o motivo da suspensão.".into()));
+        }
+        if motivo.chars().count() > MOTIVO_MAX {
+            return Err(Erro::Validacao(format!("O motivo passou de {MOTIVO_MAX} caracteres.")));
+        }
+        let mut dados = json!({ "motivo": motivo });
+        if let Some(quando) = ate.filter(|q| !q.is_empty()) {
+            if !chrono::DateTime::parse_from_rfc3339(quando).is_ok_and(|q| q > chrono::Utc::now()) {
+                return Err(Erro::Validacao("O prazo da suspensão precisa ser uma data futura.".into()));
+            }
+            dados["ate"] = quando.into();
+        }
+        self.mandar(Method::POST, &format!("/v1/admin/contas/{}/suspender", conferir_id(uuid)?), Some(dados)).await.map(drop)
+    }
+
+    pub async fn reativar_conta(&self, uuid: &str) -> Resultado<()> {
+        self.mandar(Method::DELETE, &format!("/v1/admin/contas/{}/suspensao", conferir_id(uuid)?), None).await.map(drop)
+    }
+
+    pub async fn remover_dispositivo(&self, uuid: &str, id: &str) -> Resultado<()> {
+        let caminho = format!("/v1/admin/contas/{}/dispositivos/{}", conferir_id(uuid)?, conferir_id(id)?);
+        self.mandar(Method::DELETE, &caminho, None).await.map(drop)
     }
 
     /// Cargos que existem no servidor do Discord.
@@ -1326,6 +1436,76 @@ mod testes {
         painel.salvar_cargos_discord(&atuais).await.unwrap();
         let req = h.await.unwrap();
         assert!(req.starts_with("PUT /v1/admin/cargos-discord ") && req.ends_with(r#"{"tester":"10"}"#), "{req}");
+    }
+
+    #[tokio::test]
+    async fn le_a_ficha_do_jogador() {
+        let (_d, p) = com_sessao();
+        let http = reqwest::Client::new();
+        let (api, h) = servidor(
+            "200 OK",
+            r#"{"uuid":"u-1","nome":"Ana","nivel":"tester","selos":["beta"],"premium":{"ativo":true,"vitalicio":true},"discordId":"42",
+                "primeiroLoginEm":1764547200000,"ultimoAcesso":"2026-12-16T00:00:00Z",
+                "keys":[{"id":1,"tipo":"tester","resgatadaEm":"2026-12-01T00:00:00Z","expiraEm":null,"revogada":true}],
+                "dispositivos":[{"id":7,"nome":"PC","so":"linux","ultimoUso":1764547200000,"ativo":true},{"id":"d-8","nome":null,"so":null}],
+                "suspensa":{"motivo":"Trapaça","ate":"2027-01-01T00:00:00Z"},"bugs":3,"relatosUteis":[{"id":1},{"id":2}]}"#,
+        )
+        .await;
+        let f = Painel { http: &http, api: &api, pastas: &p }.conta("u-1").await.unwrap();
+        assert!(h.await.unwrap().starts_with("GET /v1/admin/contas/u-1 "));
+        assert_eq!((f.nome.as_str(), f.nivel.as_str(), f.selos[0].as_str(), f.discord_id.as_deref()), ("Ana", "tester", "beta", Some("42")));
+        assert!(f.premium.vitalicio && f.keys[0].revogada && f.keys[0].resgatada_em.is_some());
+        assert_eq!(f.primeiro_login_em.as_deref(), Some("2025-12-01T00:00:00+00:00"));
+        assert_eq!((f.dispositivos[0].id.as_str(), f.dispositivos[0].ativo), ("7", true));
+        assert!(f.dispositivos[1].nome.is_empty() && !f.dispositivos[1].ativo);
+        let s = f.suspensa.as_ref().unwrap();
+        assert_eq!((s.motivo.as_str(), s.ate.as_deref()), ("Trapaça", Some("2027-01-01T00:00:00Z")));
+        assert_eq!((f.bugs, f.relatos_uteis), (3, 2), "número ou lista");
+        let tela = serde_json::to_string(&f).unwrap();
+        assert!(["\"ultimoAcesso\"", "\"ultimoUso\"", "\"resgatadaEm\"", "\"relatosUteis\":2"].iter().all(|c| tela.contains(c)), "{tela}");
+
+        // Conta nova, quase tudo vazio.
+        let (api, _h) = servidor("200 OK", r#"{"uuid":"u-2","nome":"Bia","nivel":null,"selos":null,"premium":null,"keys":null,"dispositivos":null,"suspensa":null,"bugs":null}"#).await;
+        let f = Painel { http: &http, api: &api, pastas: &p }.conta("u-2").await.unwrap();
+        assert!(f.suspensa.is_none() && f.keys.is_empty() && f.dispositivos.is_empty() && !f.premium.ativo);
+        assert_eq!((f.bugs, f.relatos_uteis), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn suspende_reativa_e_remove_computador() {
+        let (_d, p) = com_sessao();
+        let http = reqwest::Client::new();
+        let ok = ("200 OK", r#"{"ok":true}"#);
+        let (api, h) = servidor_em_ordem(vec![ok, ok, ok, ok]).await;
+        let painel = Painel { http: &http, api: &api, pastas: &p };
+        let ate = (chrono::Utc::now() + chrono::Duration::days(7)).to_rfc3339();
+        painel.suspender_conta("u-1", " Trapaça ", Some(&ate)).await.unwrap();
+        painel.suspender_conta("u-1", "Trapaça", None).await.unwrap();
+        painel.reativar_conta("u-1").await.unwrap();
+        painel.remover_dispositivo("u-1", "7").await.unwrap();
+        let pedidos = h.await.unwrap();
+        let enviado = |i: usize| serde_json::from_str::<Value>(pedidos[i].split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert!(pedidos[0].starts_with("POST /v1/admin/contas/u-1/suspender "), "{}", pedidos[0]);
+        assert_eq!(enviado(0), json!({ "motivo": "Trapaça", "ate": ate }));
+        assert_eq!(enviado(1), json!({ "motivo": "Trapaça" }), "sem prazo não manda a data");
+        assert!(pedidos[2].starts_with("DELETE /v1/admin/contas/u-1/suspensao "), "{}", pedidos[2]);
+        assert!(pedidos[3].starts_with("DELETE /v1/admin/contas/u-1/dispositivos/7 "), "{}", pedidos[3]);
+
+        // Pedido inválido nem sai daqui.
+        let painel = Painel { http: &http, api: "http://127.0.0.1:9", pastas: &p };
+        let longo = "a".repeat(MOTIVO_MAX + 1);
+        for (uuid, motivo, ate) in [
+            ("u-1", "  ", None),
+            ("u-1", longo.as_str(), None),
+            ("u-1", "x", Some("amanhã")),
+            ("u-1", "x", Some("2020-01-01T00:00:00Z")),
+            ("../u-1", "x", None),
+        ] {
+            assert!(matches!(painel.suspender_conta(uuid, motivo, ate).await, Err(Erro::Validacao(_))), "{uuid} {ate:?}");
+        }
+        assert!(matches!(painel.conta("a/b").await, Err(Erro::Validacao(_))));
+        assert!(matches!(painel.reativar_conta("").await, Err(Erro::Validacao(_))));
+        assert!(matches!(painel.remover_dispositivo("u-1", "../7").await, Err(Erro::Validacao(_))));
     }
 
     #[tokio::test]

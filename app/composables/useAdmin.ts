@@ -1,7 +1,7 @@
 // Painel de admin: a sessão fica cifrada no núcleo; aqui só o nome e os dados das telas.
 import { invoke } from '@tauri-apps/api/core'
 import { haQuanto } from '~/composables/useInstancias'
-import { _t } from '~/composables/useIdioma'
+import { _t, t } from '~/composables/useIdioma'
 import { noTauri } from '~/composables/useNucleo'
 
 export type NivelAdmin = 'owner' | 'admin' | 'dev'
@@ -54,6 +54,23 @@ export interface ContaAdmin {
   selos: string[]
   primeiroLoginEm: string | null
   discordId: string | null
+}
+
+export interface FichaConta {
+  uuid: string
+  nome: string
+  nivel: string
+  selos: string[]
+  premium: ContaAdmin['premium']
+  discordId: string | null
+  primeiroLoginEm: string | null
+  ultimoAcesso: string | null
+  keys: { tipo: string; resgatadaEm: string | null; expiraEm: string | null; revogada: boolean }[]
+  dispositivos: { id: string; nome: string; so: string; ultimoUso: string | null; ativo: boolean }[]
+  /** `ate` null = sem prazo. */
+  suspensa: { motivo: string; ate: string | null } | null
+  bugs: number
+  relatosUteis: number
 }
 
 export interface KeyAdmin {
@@ -232,6 +249,13 @@ export function useBuscaAdmin<T>(fontes: Ref<unknown>[], ativa: () => boolean, b
 
 /** "01/01/2027", ou "—" sem data válida. */
 export const diaAdmin = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString(localidade()) : '—')
+
+/** "Vitalício", "Até 01/01/2027", "Ativo" ou "—". */
+export function premiumAdmin(p: ContaAdmin['premium']) {
+  if (!p.ativo) return '—'
+  if (p.vitalicio) return t('Vitalício')
+  return p.ate ? t('Até {data}', { data: diaAdmin(p.ate) }) : t('Ativo')
+}
 
 /** "há 5 min", ou "—" sem data válida. */
 export const quandoAdmin = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse(iso)) ? haQuanto(iso) : '—')
