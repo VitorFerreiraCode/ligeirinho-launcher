@@ -282,7 +282,7 @@ fn conferir_minima(app: &AppHandle, recusado: bool) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let achada = versao::minima(&net::cliente(), client_mod::API).await.ok();
+        let achada = versao::minima(&net::cliente(), client_mod::api()).await.ok();
         let velho = recusado || achada.as_ref().is_some_and(|m| m.desatualizado(versao::ATUAL));
         if velho {
             let m = achada.unwrap_or_default();
@@ -1679,7 +1679,7 @@ async fn conta_entrar(forcar: bool, contas: State<'_, Arc<Contas>>) -> Result<Op
         let _vez = ENTRANDO.lock().await;
         let p = pastas()?;
         conta::manter_so(&p.raiz, &ativa.id);
-        if let Some(c) = conta::eu(&net::cliente(), client_mod::API, &p.raiz).await.texto()? {
+        if let Some(c) = conta::eu(&net::cliente(), client_mod::api(), &p.raiz).await.texto()? {
             return Ok(Some(c));
         }
     }
@@ -2169,7 +2169,7 @@ pub fn run() {
             // Versão mínima: a cada 426 da API e uma vez depois de a tela montar, sem atrasar a abertura.
             let recusado = app.handle().clone();
             versao::ao_recusar(move || conferir_minima(&recusado, true));
-            if client_mod::API.starts_with("https://") {
+            if client_mod::api().starts_with("https://") {
                 depois(app.handle(), 3000, |app| conferir_minima(&app, false));
             }
             iniciar_presenca(jogo.clone(), contas.clone(), api_amigos.clone());
