@@ -26,16 +26,45 @@ fn guardar<V>(cache: &Cache<V>, chave: String, valor: V) {
 }
 
 /// UUID com ou sem hífens → 32 hex minúsculos.
-fn uuid_limpo(uuid: &str) -> Option<String> {
+pub(crate) fn uuid_limpo(uuid: &str) -> Option<String> {
     let u: String = uuid.chars().filter(|c| *c != '-').collect::<String>().to_ascii_lowercase();
     (u.len() == 32 && u.chars().all(|c| c.is_ascii_hexdigit())).then_some(u)
 }
 
-/// URL da textura da skin dentro do `textures` (base64 de um JSON) do perfil.
-fn url_da_skin(perfil: &serde_json::Value) -> Option<String> {
+/// `textures` (base64 de um JSON) do perfil.
+fn texturas(perfil: &serde_json::Value) -> Option<serde_json::Value> {
     let valor = perfil.get("properties")?.as_array()?.iter().find(|p| p.get("name").and_then(|n| n.as_str()) == Some("textures"))?.get("value")?.as_str()?;
-    let json: serde_json::Value = serde_json::from_slice(&base64::engine::general_purpose::STANDARD.decode(valor).ok()?).ok()?;
-    crate::contas::microsoft::skin_segura(json.pointer("/textures/SKIN/url")?.as_str()?)
+    serde_json::from_slice(&base64::engine::general_purpose::STANDARD.decode(valor).ok()?).ok()
+}
+
+/// URL da textura da skin do perfil.
+fn url_da_skin(perfil: &serde_json::Value) -> Option<String> {
+    crate::contas::microsoft::skin_segura(texturas(perfil)?.pointer("/textures/SKIN/url")?.as_str()?)
+}
+
+/// Skin da conta como está na Mojang.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DaMojang {
+    pub url: String,
+    pub slim: bool,
+}
+
+/// Skin do perfil: `Ok(None)` é a padrão; perfil que não dá para entender é erro, para não ser
+/// confundido com "sem skin".
+fn ler_do_perfil(perfil: &serde_json::Value) -> crate::Resultado<Option<DaMojang>> {
+    let ruim = || crate::Erro::ForaDoAr("A Mojang mandou um perfil que não deu para ler.".into());
+    let t = texturas(perfil).ok_or_else(ruim)?;
+    if t.pointer("/textures/SKIN").is_none() {
+        return Ok(None);
+    }
+    let slim = t.pointer("/textures/SKIN/metadata/model").and_then(|m| m.as_str()) == Some("slim");
+    Ok(Some(DaMojang { url: url_da_skin(perfil).ok_or_else(ruim)?, slim }))
+}
+
+/// Skin atual da conta no perfil público da Mojang, sem cache e sem precisar do token.
+pub async fn do_perfil(http: &reqwest::Client, uuid: &str) -> crate::Resultado<Option<DaMojang>> {
+    let u = uuid_limpo(uuid).ok_or_else(|| crate::Erro::Validacao("Jogador inválido.".into()))?;
+    ler_do_perfil(&crate::net::json(http, &format!("{PERFIL}/{u}")).await?)
 }
 
 /// Skin do jogador (`https://textures.minecraft.net/...`), ou `None` (sem skin própria, UUID que
@@ -54,6 +83,16 @@ pub async fn de(http: &reqwest::Client, uuid: &str) -> Option<String> {
     url
 }
 
+/// PNG da textura, só do servidor da Mojang e até 64 KB.
+pub(crate) async fn baixar(http: &reqwest::Client, url: &str) -> Option<Vec<u8>> {
+    let r = http.get(crate::contas::microsoft::skin_segura(url)?).send().await.ok()?;
+    if !r.status().is_success() {
+        return None;
+    }
+    let bytes = r.bytes().await.ok()?;
+    (bytes.len() <= 64 * 1024 && bytes.starts_with(b"\x89PNG")).then(|| bytes.to_vec())
+}
+
 /// PNG da skin como data URL, para o boneco 3D do launcher. Buscar pelo núcleo evita o cache do
 /// webview, que pode servir a mesma imagem sem CORS (já usada pela cabeça) e estragar a textura.
 /// Só aceita `https://textures.minecraft.net/texture/...`; guarda em memória por 6 horas.
@@ -63,14 +102,7 @@ pub async fn imagem(http: &reqwest::Client, url: &str) -> Option<String> {
     if let Some(dados) = do_cache(&IMAGENS, &url) {
         return Some(dados);
     }
-    let r = http.get(&url).send().await.ok()?;
-    if !r.status().is_success() {
-        return None;
-    }
-    let bytes = r.bytes().await.ok()?;
-    if bytes.len() > 64 * 1024 || !bytes.starts_with(b"\x89PNG") {
-        return None;
-    }
+    let bytes = baixar(http, &url).await?;
     let dados = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes));
     guardar(&IMAGENS, url, dados.clone());
     Some(dados)
@@ -100,8 +132,16 @@ pub fn validar_png(png: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Endereço da skin ativa na resposta da troca (o perfil já atualizado).
+fn url_ativa(perfil: &serde_json::Value) -> Option<String> {
+    let ativa = perfil.get("skins")?.as_array()?.iter().find(|s| s.get("state").and_then(|e| e.as_str()) == Some("ACTIVE"))?;
+    crate::contas::microsoft::skin_segura(ativa.get("url")?.as_str()?)
+}
+
 /// Troca a skin. `slim` = braços finos (3 px, modelo "Alex"); senão, clássico (4 px, "Steve").
-pub async fn trocar(http: &reqwest::Client, token_minecraft: &str, png: Vec<u8>, slim: bool) -> crate::Resultado<()> {
+/// Devolve o endereço novo, se a Mojang disser. `Erro::Validacao` é recusa da imagem: não adianta
+/// tentar de novo.
+pub async fn trocar(http: &reqwest::Client, token_minecraft: &str, png: Vec<u8>, slim: bool) -> crate::Resultado<Option<String>> {
     validar_png(&png).map_err(|e| crate::Erro::Validacao(e.into()))?;
     let arquivo = reqwest::multipart::Part::bytes(png)
         .file_name("skin.png")
@@ -118,10 +158,10 @@ pub async fn trocar(http: &reqwest::Client, token_minecraft: &str, png: Vec<u8>,
     match r.status().as_u16() {
         200..=299 => {
             limpar_cache();
-            Ok(())
+            Ok(r.json::<serde_json::Value>().await.ok().as_ref().and_then(url_ativa))
         }
         401 => Err(crate::Erro::Api("A Mojang não aceitou a sessão da conta. Entre de novo na tela Contas.".into())),
-        400 => Err(crate::Erro::Api("A Mojang recusou essa imagem. Confira se é uma skin de 64×64.".into())),
+        400 => Err(crate::Erro::Validacao("A Mojang recusou essa imagem. Confira se é uma skin de 64×64.".into())),
         429 => Err(crate::Erro::Api("Muitas trocas em pouco tempo. Espere um minuto e tente de novo.".into())),
         s => Err(crate::Erro::Api(format!("A Mojang respondeu com erro {s}. Tente de novo daqui a pouco."))),
     }
@@ -163,6 +203,22 @@ mod testes {
         grande[20..24].copy_from_slice(&128u32.to_be_bytes());
         assert!(validar_png(&grande).is_err());
         assert!(validar_png(b"GIF89a................").is_err());
+    }
+
+    #[test]
+    fn skin_padrao_nao_se_confunde_com_perfil_ruim() {
+        let perfil = |t: serde_json::Value| {
+            let valor = base64::engine::general_purpose::STANDARD.encode(t.to_string());
+            serde_json::json!({ "properties": [{ "name": "textures", "value": valor }] })
+        };
+        let url = "http://textures.minecraft.net/texture/abc";
+        let slim = perfil(serde_json::json!({ "textures": { "SKIN": { "url": url, "metadata": { "model": "slim" } } } }));
+        assert_eq!(ler_do_perfil(&slim).unwrap(), Some(DaMojang { url: "https://textures.minecraft.net/texture/abc".into(), slim: true }));
+        assert_eq!(ler_do_perfil(&perfil(serde_json::json!({ "textures": {} }))).unwrap(), None);
+        assert!(ler_do_perfil(&serde_json::json!({ "id": "x" })).is_err());
+
+        let troca = serde_json::json!({ "skins": [{ "state": "INACTIVE", "url": "http://x/y" }, { "state": "ACTIVE", "url": url }] });
+        assert_eq!(url_ativa(&troca).as_deref(), Some("https://textures.minecraft.net/texture/abc"));
     }
 
     #[test]
