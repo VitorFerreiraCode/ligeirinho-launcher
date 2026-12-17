@@ -4,13 +4,13 @@ import { invoke } from '@tauri-apps/api/core'
 import { instalarAtualizacao, useAtualizacao, type Atualizacao } from '~/composables/useClient'
 import { carregarInstancias, haQuanto, rotuloInstancia, useInstancias } from '~/composables/useInstancias'
 import { infoApp, noTauri } from '~/composables/useNucleo'
-import { carregarTester, enviarRelato, instalarModDeTeste, listarTestes, useTester, type ItemDoTeste, type RascunhoItem, type RespostaItem, type Teste } from '~/composables/useTester'
+import { carregarTester, enviarRelato, instalarModDeTeste, listarTestes, testeAberto as aberto, useTester, useTestes, type ItemDoTeste, type RascunhoItem, type RespostaItem, type Teste } from '~/composables/useTester'
 
 const tester = useTester()
 const instancias = useInstancias()
 const atualizacao = useAtualizacao()
 
-const testes = ref<Teste[]>([])
+const testes = useTestes()
 const carregando = ref(true)
 const erro = ref('')
 const versaoAtual = ref('')
@@ -20,6 +20,8 @@ const escolhida = reactive<Record<string, string>>({})
 /** Respostas em andamento, por teste e por item. */
 const rascunhos = reactive<Record<string, Record<string, RascunhoItem>>>({})
 const errosItem = reactive<Record<string, Record<string, string>>>({})
+/** "Anexar o log do jogo", por teste. Começa marcado. */
+const comLog = reactive<Record<string, boolean>>({})
 /** Mensagens por teste (ok ou erro de uma ação). */
 const avisoOk = reactive<Record<string, string>>({})
 const avisoErro = reactive<Record<string, string>>({})
@@ -36,6 +38,7 @@ async function carregar() {
     for (const teste of lista) {
       rascunhos[teste.id] = Object.fromEntries(teste.itens.map((i) => [i.id, doRelato(i)]))
       errosItem[teste.id] = {}
+      comLog[teste.id] ??= true
     }
     testes.value = lista
   } catch (e) {
@@ -52,7 +55,7 @@ onMounted(async () => {
     carregando.value = false
     return
   }
-  await carregarTester().catch(() => {})
+  await carregarTester(false).catch(() => {})
   if (!tester.value) return navigateTo(SEM_ACESSO, { replace: true })
   void carregarInstancias().catch(() => {})
   void infoApp().then((i) => (versaoAtual.value = i.versao)).catch(() => {})
@@ -113,8 +116,6 @@ async function atualizarLauncher(teste: Teste) {
 }
 
 // --- Relato -----------------------------------------------------------------
-const aberto = (teste: Teste) => !teste.status || teste.status === 'aberto'
-
 /** Só o que ainda não foi enviado ou mudou: reenviar igual perderia o print que já está lá. */
 function mudancas(teste: Teste): RespostaItem[] {
   return teste.itens.flatMap((i) => {
@@ -140,7 +141,7 @@ async function enviar(teste: Teste) {
   }
   enviando.value = teste.id
   try {
-    await enviarRelato(teste.id, itens, escolhida[teste.id] ?? null)
+    await enviarRelato(teste.id, itens, escolhida[teste.id] ?? null, comLog[teste.id] ?? true)
     const em = new Date().toISOString()
     for (const r of itens) {
       const item = teste.itens.find((i) => i.id === r.itemId)!
@@ -216,7 +217,14 @@ const opcoesInstancia = computed(() => instancias.value.map((i) => ({ valor: i.i
           :desativado="!aberto(teste) || enviando === teste.id" :erro="errosItem[teste.id]?.[item.id]"
         />
         <template v-if="aberto(teste)">
-          <p class="apagado pequeno">{{ t('Vão junto o log do último jogo (sem tokens, IPs nem a sua pasta de usuário), o seu sistema e as versões do launcher e do Minecraft.') }}</p>
+          <label class="anexar-log">
+            <input v-model="comLog[teste.id]" type="checkbox" :disabled="enviando === teste.id">
+            <span>
+              {{ t('Anexar o log do jogo (opcional)') }}
+              <small class="apagado">{{ t('O log do último jogo ajuda a achar o problema. Vai sem tokens, IPs nem a sua pasta de usuário.') }}</small>
+            </span>
+          </label>
+          <p class="apagado pequeno">{{ t('Vão junto o seu sistema e as versões do launcher e do Minecraft.') }}</p>
           <div class="enviar">
             <button type="submit" class="botao" :disabled="enviando === teste.id || !mudancas(teste).length">
               {{ enviando === teste.id ? t('Enviando…') : t('Enviar respostas') }}
@@ -252,7 +260,10 @@ p { margin: 0; }
 .quando { margin-left: auto; }
 .instalar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .instalar a { color: var(--lilas-claro); font-size: 14px; }
-.checklist { display: flex; flex-direction: column; gap: 12px; padding-top: 16px; border-top: 1px solid var(--borda); }
+.anexar-log { display: flex; align-items: flex-start; gap: 10px; margin-top: 4px; cursor: pointer; }
+.anexar-log input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--roxo); }
+.anexar-log small { display: block; margin-top: 2px; font-size: 13px; }
+.checklist { display: flex; flex-direction: column; gap: 16px; padding-top: 16px; border-top: 1px solid var(--borda); }
 .cabeca-checklist { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .cabeca-checklist h3 { margin: 0; font-size: 15px; }
 .enviar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }

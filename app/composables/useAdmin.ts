@@ -222,7 +222,7 @@ export function useBuscaAdmin<T>(fontes: Ref<unknown>[], ativa: () => boolean, b
 }
 
 /** "01/01/2027", ou "—" sem data válida. */
-export const diaAdmin = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString('pt-BR') : '—')
+export const diaAdmin = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString(localidade()) : '—')
 
 /** "há 5 min", ou "—" sem data válida. */
 export const quandoAdmin = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse(iso)) ? haQuanto(iso) : '—')

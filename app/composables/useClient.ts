@@ -14,6 +14,9 @@ export interface Atualizacao {
   notas: string | null
 }
 
+/** Preenchida quando a API não aceita mais esta versão do launcher. */
+export const useVersaoMinima = () => useState<{ minima: string; mensagem: string } | null>('versao-minima', () => null)
+
 export const useAtualizacao = () =>
   useState<{
     disponivel: Atualizacao | null
@@ -58,7 +61,9 @@ export async function instalarAtualizacao() {
   a.value.baixando = true
   a.value.erro = ''
   try {
+    // Instalou, o launcher reabre; voltar daqui quer dizer que não havia nada para baixar.
     await invoke('atualizacao_instalar')
+    a.value.baixando = false
   } catch (e) {
     a.value.erro = String(e)
     a.value.baixando = false

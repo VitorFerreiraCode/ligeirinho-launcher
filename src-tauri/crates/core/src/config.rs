@@ -47,8 +47,10 @@ pub struct VinculoDiscord {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Config {
-    /// None = automático (pelo tamanho do modpack e pela RAM do PC).
+    /// None = automático (pelo perfil, pelos mods e pela RAM do PC).
     pub memoria_mb: Option<u32>,
+    /// Perfil de desempenho: "leve", "equilibrado" ou "maximo" (`desempenho.rs`).
+    pub perfil: String,
     pub largura: u32,
     pub altura: u32,
     pub tela_cheia: bool,
@@ -68,7 +70,7 @@ pub struct Config {
     pub guia_concluido: bool,
     /// Antigo: a placa agora é escolhida sozinha. Fica só para ler configs velhas sem erro.
     pub gpu_dedicada: bool,
-    /// Mandar relatório anônimo quando o jogo fecha com erro. Desligado até o jogador ligar.
+    /// Antigo: o relatório de crash só vai com o clique do jogador. Fica só para ler configs velhas.
     pub relatorio_crash: bool,
     /// Amigos e presença na nuvem do Ligeirinho. Desliga sozinho ao apagar os dados da nuvem,
     /// para o launcher não recriar a conta na volta seguinte da presença.
@@ -87,6 +89,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             memoria_mb: None,
+            perfil: "equilibrado".into(),
             largura: 1280,
             altura: 720,
             tela_cheia: false,
@@ -115,8 +118,11 @@ const PROIBIDOS: [&str; 6] = ["-Xmx", "-Xms", "-Djava.library.path", "-cp", "-cl
 impl Config {
     /// Corrige valores fora do lugar (arquivo editado à mão).
     pub fn normalizar(mut self, memoria_total_mb: u64) -> Self {
-        let teto = (memoria_total_mb.saturating_sub(1024)).max(1024) as u32;
+        let teto = crate::desempenho::limite_manual_mb(memoria_total_mb) as u32;
         self.memoria_mb = self.memoria_mb.map(|m| m.clamp(1024, teto));
+        if crate::desempenho::Perfil::de_texto(&self.perfil).is_none() {
+            self.perfil = "equilibrado".into();
+        }
         self.largura = self.largura.clamp(640, 7680);
         self.altura = self.altura.clamp(480, 4320);
         if !matches!(self.ao_jogar.as_str(), "manter" | "minimizar" | "esconder") {
@@ -159,11 +165,13 @@ mod testes {
             largura: 10,
             altura: 10,
             ao_jogar: "explodir".into(),
+            perfil: "turbo".into(),
             jvm_extra: "-XX:+UseG1GC -Xmx64G -javaagent:x.jar lixo -Dfoo=1".into(),
             ..Default::default()
         }
         .normalizar(8192);
-        assert_eq!(c.memoria_mb, Some(7168));
+        assert_eq!(c.memoria_mb, Some(6144));
+        assert_eq!(c.perfil, "equilibrado");
         assert_eq!((c.largura, c.altura), (640, 480));
         assert_eq!(c.ao_jogar, "esconder");
         assert_eq!(c.argumentos_jvm(), vec!["-XX:+UseG1GC", "-Dfoo=1"]);

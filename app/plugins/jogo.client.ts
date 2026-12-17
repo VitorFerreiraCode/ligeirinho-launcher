@@ -13,9 +13,12 @@ export default defineNuxtPlugin(async () => {
 
   // A janela pode ter sido recriada no meio de uma partida (voltou da bandeja): o núcleo
   // guarda a fase, a instância e o log.
-  const agora = await invoke<{ fase: 'parado' | 'preparando' | 'rodando'; instancia: string | null; log: string[] }>('jogo_agora').catch(() => null)
+  const agora = await invoke<{ fase: 'parado' | 'preparando' | 'rodando'; instancia: string | null; log: string[]; crash: [string, Crash] | null }>('jogo_agora').catch(() => null)
   if (agora && agora.fase !== 'parado') {
     jogo.value = { ...jogo.value, fase: agora.fase, instancia: agora.instancia ?? jogo.value.instancia, log: agora.log }
+  } else if (agora?.crash) {
+    // O jogo caiu com a janela escondida: o aviso espera aqui.
+    jogo.value = { ...jogo.value, log: agora.log, crash: { instancia: agora.crash[0], crash: agora.crash[1] } }
   }
 
   await listen<{ etapa: EtapaPreparo; feitos: number; total: number }>('jogo-progresso', ({ payload }) => {
@@ -61,7 +64,7 @@ export default defineNuxtPlugin(async () => {
     } else {
       jogo.value.fase = 'parado'
       jogo.value.etapa = null
-      jogo.value.mensagem = payload.codigo && payload.codigo !== 0 ? `O jogo fechou com o código ${payload.codigo}. Veja o log abaixo.` : ''
+      jogo.value.mensagem = payload.codigo && payload.codigo !== 0 ? t('O jogo fechou com o código {codigo}. Veja o log abaixo.', { codigo: payload.codigo }) : ''
       // Atualiza "jogado há…" e o tempo total.
       void carregarInstancias().catch(() => {})
     }

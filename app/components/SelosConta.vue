@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// Selos da conta (Beta, Premium, Tester, Dev, Admin, Owner). Selo que o launcher não conhece não aparece.
-import { SELOS } from '~/composables/useConta'
+// Selos da conta: o maior nível e o Beta. Selo que o launcher não conhece não aparece.
+import { reduzirSelos, SELOS } from '~/composables/useConta'
 
 const props = defineProps<{ selos: string[] }>()
-const conhecidos = computed(() => props.selos.filter((s) => s in SELOS))
+const conhecidos = computed(() => reduzirSelos(props.selos))
 </script>
 
 <template>

@@ -11,7 +11,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
 use crate::contas::cofre;
+use crate::dispositivo;
 use crate::sessao::Sessao;
+use crate::versao::EnviarApi;
 use crate::{Erro, Resultado};
 
 const TEMPO_MAX: Duration = Duration::from_secs(20);
@@ -25,6 +27,21 @@ pub struct Premium {
     pub vitalicio: bool,
     #[serde(default, deserialize_with = "data")]
     pub ate: Option<String>,
+}
+
+/// Situação deste computador na lista da conta.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DispositivoConta {
+    /// `false` = saiu da lista porque a conta entrou em computadores demais.
+    #[serde(default = "sim")]
+    pub ativo: bool,
+    #[serde(default, deserialize_with = "data")]
+    pub removido_em: Option<String>,
+}
+
+fn sim() -> bool {
+    true
 }
 
 /// O que a tela vê: nunca o token.
@@ -42,6 +59,11 @@ pub struct Conta {
     pub selos: Vec<String>,
     #[serde(default)]
     pub discord_id: Option<String>,
+    /// Maior nível da conta (ausente em API antiga).
+    #[serde(default)]
+    pub nivel: Option<String>,
+    #[serde(default)]
+    pub dispositivo: Option<DispositivoConta>,
 }
 
 impl Conta {
@@ -123,11 +145,13 @@ pub fn token(dados: &Path) -> Option<String> {
 }
 
 fn guardar(dados: &Path, token: &str, conta: &Conta) -> Resultado<()> {
+    crate::salvos::marcar(false);
     crate::arquivos::gravar_json(&caminho(dados), &Guardado { token: cofre::proteger(token)?, conta: conta.clone() })
 }
 
 /// Troca só os dados da conta, sem mexer no token cifrado.
 fn atualizar(dados: &Path, conta: &Conta) -> Resultado<()> {
+    crate::salvos::marcar(false);
     match ler(dados) {
         Some(g) => crate::arquivos::gravar_json(&caminho(dados), &Guardado { token: g.token, conta: conta.clone() }),
         None => Ok(()),
@@ -152,7 +176,8 @@ fn url(api: &str, caminho: &str) -> String {
 }
 
 fn sem_conexao(e: reqwest::Error) -> Erro {
-    Erro::Api(format!("Não consegui falar com o servidor do Ligeirinho: {e}"))
+    crate::salvos::marcar(true);
+    Erro::ForaDoAr(format!("Não consegui falar com o servidor do Ligeirinho: {e}"))
 }
 
 fn invalida(e: reqwest::Error) -> Erro {
@@ -166,6 +191,11 @@ async fn erro_da_api(resp: reqwest::Response) -> Erro {
         Some("token_minecraft_invalido" | "perfil_minecraft_invalido") => "O servidor não confirmou a sua conta do Minecraft. Entre de novo em Contas.".into(),
         Some("minecraft_indisponivel") => "O Minecraft não respondeu agora. Tente de novo daqui a pouco.".into(),
         Some(e) => e.to_string(),
+        // 5xx sem explicação da API: ela caiu (ou o proxy na frente dela respondeu).
+        None if status.is_server_error() => {
+            crate::salvos::marcar(true);
+            return Erro::ForaDoAr(format!("O servidor respondeu {status}."));
+        }
         None => format!("O servidor respondeu {status}."),
     })
 }
@@ -174,9 +204,10 @@ async fn erro_da_api(resp: reqwest::Response) -> Erro {
 pub async fn entrar(http: &reqwest::Client, api: &str, dados: &Path, sessao: &Sessao) -> Resultado<Conta> {
     let resp = http
         .post(url(api, "/v1/conta/entrar"))
+        .header(dispositivo::CABECALHO, dispositivo::deste(dados).id)
         .timeout(TEMPO_MAX)
         .json(&json!({ "minecraftToken": sessao.token }))
-        .send()
+        .enviar_api()
         .await
         .map_err(sem_conexao)?;
     if !resp.status().is_success() {
@@ -197,7 +228,7 @@ pub async fn entrar(http: &reqwest::Client, api: &str, dados: &Path, sessao: &Se
 /// Confere a conta na API e guarda a resposta. Só o 401 (token vencido) esquece a conta.
 pub async fn eu(http: &reqwest::Client, api: &str, dados: &Path) -> Resultado<Option<Conta>> {
     let Some(token) = token(dados) else { return Ok(None) };
-    let resp = http.get(url(api, "/v1/conta/eu")).bearer_auth(token).timeout(TEMPO_MAX).send().await.map_err(sem_conexao)?;
+    let resp = http.get(url(api, "/v1/conta/eu")).header(dispositivo::CABECALHO, dispositivo::deste(dados).id).bearer_auth(token).timeout(TEMPO_MAX).enviar_api().await.map_err(sem_conexao)?;
     if resp.status().as_u16() == 401 {
         sair(dados);
         return Ok(None);
@@ -223,7 +254,7 @@ pub async fn ativar(http: &reqwest::Client, api: &str, dados: &Path, key: &str, 
     if let Some(d) = discord_id.filter(|d| !d.is_empty()) {
         corpo["discordId"] = d.into();
     }
-    let resp = http.post(url(api, "/v1/keys/ativar")).bearer_auth(token).timeout(TEMPO_MAX).json(&corpo).send().await.map_err(sem_conexao)?;
+    let resp = http.post(url(api, "/v1/keys/ativar")).header(dispositivo::CABECALHO, dispositivo::deste(dados).id).bearer_auth(token).timeout(TEMPO_MAX).json(&corpo).enviar_api().await.map_err(sem_conexao)?;
     if resp.status().as_u16() == 401 {
         sair(dados);
         return Ok(None);

@@ -10,13 +10,15 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 
 use std::sync::Arc;
 
 use crate::contas::Contas;
 use crate::dispositivo::{Bloqueio, RemotoResumo, SessaoApi, MSG_OUTRO_COMPUTADOR};
+use crate::paths::Pastas;
 use crate::sessao::Sessao;
+use crate::versao::EnviarApi;
 use crate::{Erro, Resultado};
 
 /// Endereço da API: o mesmo do client (`client_mod::API`), com a de produção como padrão no release.
@@ -31,6 +33,9 @@ const NOME_DEV: &str = "LigeirinhoDev";
 /// Renova o token do backend com esta folga antes de vencer.
 const FOLGA_TOKEN: i64 = 60 * 60;
 
+/// Modelos e texturas baixados ao mesmo tempo, no máximo.
+pub(crate) const DOWNLOADS: usize = 6;
+
 const FORA_DO_AR: &str = "Não foi possível falar com o servidor de cosméticos. Ele pode estar fora do ar ou você pode estar sem internet. Tente de novo em alguns minutos.";
 
 // --- Tipos da API -----------------------------------------------------------------------------
@@ -44,9 +49,18 @@ pub enum Tipo {
     Aura,
     /// Do catálogo (modelo + textura) ou um dos quatro feitos em código no mod (`pet-gato`…).
     Pet,
+    /// Ao lado do nick; só tem imagem, sem modelo.
+    Insignia,
 }
 
-const TIPOS: [(&str, Tipo); 5] = [("capa", Tipo::Capa), ("asas", Tipo::Asas), ("cabeca", Tipo::Cabeca), ("aura", Tipo::Aura), ("pet", Tipo::Pet)];
+const TIPOS: [(&str, Tipo); 6] = [
+    ("capa", Tipo::Capa),
+    ("asas", Tipo::Asas),
+    ("cabeca", Tipo::Cabeca),
+    ("aura", Tipo::Aura),
+    ("pet", Tipo::Pet),
+    ("insignia", Tipo::Insignia),
+];
 
 impl Tipo {
     pub fn chave(self) -> &'static str {
@@ -58,16 +72,32 @@ impl Tipo {
     }
 }
 
+/// Quem pode usar o item e quando. A API é quem decide; aqui é só para a tela mostrar.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Regras {
+    /// `premium`, `tester`, `selo:<id>`…; `None` = todo jogador.
+    pub requer: Option<String>,
+    pub evento: Option<String>,
+    /// Período em ISO 8601 com fuso; `None` = sem limite.
+    pub disponivel_de: Option<String>,
+    pub disponivel_ate: Option<String>,
+}
+
 /// Item do catálogo, com `modelo` e `textura` já resolvidos para URLs da API.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Item {
     pub id: String,
     pub tipo: Tipo,
     pub nome: String,
-    pub modelo: String,
+    /// `None` só nas insígnias.
+    pub modelo: Option<String>,
     pub textura: Option<String>,
+    #[serde(flatten)]
+    pub regras: Regras,
 }
 
+/// O catálogo do mod inteiro: os `extras` (pets e insígnias desenhados em código) e os `itens`, numa lista só.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Catalogo {
     pub versao: u32,
@@ -80,6 +110,8 @@ pub struct Catalogo {
 struct CatalogoCru {
     versao: u32,
     itens: Vec<ItemCru>,
+    #[serde(default)]
+    extras: Vec<ItemCru>,
 }
 
 #[derive(Deserialize)]
@@ -87,8 +119,10 @@ struct ItemCru {
     id: String,
     tipo: String,
     nome: String,
-    modelo: String,
+    modelo: Option<String>,
     textura: Option<String>,
+    #[serde(flatten)]
+    regras: Regras,
 }
 
 /// Item equipado em cada slot; slot ausente no JSON vira `None`.
@@ -99,6 +133,7 @@ pub struct Equipados {
     pub cabeca: Option<String>,
     pub aura: Option<String>,
     pub pet: Option<String>,
+    pub insignia: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -180,19 +215,24 @@ pub fn ler_catalogo(base: &str, json: &[u8]) -> Resultado<Catalogo> {
     let cru: CatalogoCru = serde_json::from_slice(json)
         .map_err(|e| Erro::Api(format!("O servidor de cosméticos mandou um catálogo inválido ({e}).")))?;
     let itens = cru
-        .itens
+        .extras
         .into_iter()
+        .chain(cru.itens)
         .filter_map(|i| {
             let tipo = Tipo::de_texto(&i.tipo)?;
             if !id_valido(&i.id) {
                 return None;
             }
-            let modelo = resolver_arquivo(base, &i.modelo)?;
+            let modelo = match i.modelo.as_deref() {
+                Some(m) => Some(resolver_arquivo(base, m)?),
+                None if tipo == Tipo::Insignia => None,
+                None => return None,
+            };
             let textura = match i.textura.as_deref() {
                 Some(t) => Some(resolver_arquivo(base, t)?),
                 None => None,
             };
-            Some(Item { id: i.id, tipo, nome: i.nome, modelo, textura })
+            Some(Item { id: i.id, tipo, nome: i.nome, modelo, textura, regras: i.regras })
         })
         .collect();
     Ok(Catalogo { versao: cru.versao, itens })
@@ -208,6 +248,49 @@ pub fn corpo_equipar(tipo: Tipo, id: Option<&str>) -> serde_json::Value {
 /// UUID como a API espera: sem hífens e em minúsculas.
 pub fn uuid_api(uuid: &str) -> String {
     uuid.chars().filter(|c| *c != '-').flat_map(|c| c.to_lowercase()).collect()
+}
+
+/// Pasta do mod (`ligeirinho`) em cada instância: a `principal` sempre; as outras, só onde o mod já
+/// abriu (ele cria a pasta).
+fn pastas_do_mod(pastas: &Pastas, principal: &str) -> Vec<std::path::PathBuf> {
+    let outras = crate::instancias::listar(pastas).into_iter().map(|i| i.id).filter(|i| i != principal);
+    let outras = outras.map(|id| pastas.instancia(&id).join("ligeirinho")).filter(|p| p.is_dir());
+    std::iter::once(pastas.instancia(principal).join("ligeirinho")).chain(outras).collect()
+}
+
+/// Deixa os equipados no cache do mod (`cache/cosmeticos/meus-<uuid>.json`) de cada instância: com a
+/// API fora do ar, o jogo abre com eles. Os campos que só o mod conhece ficam como estão. Uma
+/// instância que falha não impede as outras; o erro devolvido é o último.
+pub fn guardar_para_o_jogo(pastas: &Pastas, principal: &str, uuid: &str, equipados: &Equipados) -> Resultado<()> {
+    let uuid = uuid_api(uuid);
+    if uuid.is_empty() || !uuid.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(Erro::Validacao("Jogador inválido.".into()));
+    }
+    let mut resultado = Ok(());
+    for pasta in pastas_do_mod(pastas, principal) {
+        let arquivo = pasta.join("cache").join("cosmeticos").join(format!("meus-{uuid}.json"));
+        let mut dados: serde_json::Map<String, serde_json::Value> = crate::arquivos::ler_json_ou_padrao(&arquivo);
+        if let Ok(serde_json::Value::Object(novos)) = serde_json::to_value(equipados) {
+            dados.extend(novos);
+        }
+        if let Err(e) = crate::arquivos::criar_pai(&arquivo).and_then(|_| crate::arquivos::gravar_json(&arquivo, &dados)) {
+            resultado = Err(e);
+        }
+    }
+    resultado
+}
+
+/// O equipado mudou no launcher: guarda no cache do mod (se houver conta) e deixa o sinal com a hora,
+/// para o jogo aberto reler da API na hora em vez de em 30 s.
+pub fn avisar_jogo(pastas: &Pastas, principal: &str, uuid: Option<&str>, equipados: &Equipados) {
+    if let Some(Err(e)) = uuid.map(|u| guardar_para_o_jogo(pastas, principal, u, equipados)) {
+        eprintln!("[cosméticos] não deixou os equipados para o jogo: {e}");
+    }
+    for pasta in pastas_do_mod(pastas, principal) {
+        if std::fs::create_dir_all(&pasta).is_ok() {
+            let _ = std::fs::write(pasta.join("cosmeticos-sinal"), Utc::now().timestamp_millis().to_string());
+        }
+    }
 }
 
 /// Mensagem para a tela a partir de uma resposta de erro do backend.
@@ -237,7 +320,11 @@ pub fn mensagem_erro(status: u16, corpo: &[u8]) -> String {
 
 /// Resposta 2xx passa; as outras viram erro com a mensagem do backend.
 fn checar_status(status: u16, corpo: &[u8]) -> Resultado<()> {
-    if (200..300).contains(&status) { Ok(()) } else { Err(Erro::Api(mensagem_erro(status, corpo))) }
+    match status {
+        200..=299 => Ok(()),
+        500..=599 => Err(Erro::ForaDoAr(mensagem_erro(status, corpo))),
+        _ => Err(Erro::Api(mensagem_erro(status, corpo))),
+    }
 }
 
 /// Lê o JSON da resposta; `servidor` entra na mensagem de erro.
@@ -269,11 +356,18 @@ pub struct Cosmeticos {
     token: Mutex<Option<TokenApi>>,
     /// Computador e bloqueio (2 computadores, um ativo), compartilhado com o outro cliente.
     sessao: Arc<SessaoApi>,
+    downloads: Semaphore,
+}
+
+/// Modelo ou textura que veio do servidor.
+pub struct Baixado {
+    pub etag: Option<String>,
+    pub valor: String,
 }
 
 impl Cosmeticos {
     pub fn new(base: impl Into<String>, http: reqwest::Client) -> Self {
-        Self { base: base.into(), http, token: Mutex::new(None), sessao: Arc::new(SessaoApi::default()) }
+        Self { base: base.into(), http, token: Mutex::new(None), sessao: Arc::new(SessaoApi::default()), downloads: Semaphore::new(DOWNLOADS) }
     }
 
     /// Usa o estado de login compartilhado (com o computador deste launcher).
@@ -306,9 +400,9 @@ impl Cosmeticos {
 
     /// Envia e devolve o corpo, transformando falhas em mensagens para a tela.
     async fn enviar(&self, pedido: reqwest::RequestBuilder) -> Resultado<(u16, Vec<u8>)> {
-        let resposta = pedido.send().await.map_err(|_| Erro::Api(FORA_DO_AR.into()))?;
+        let resposta = pedido.enviar_api().await.map_err(|_| Erro::ForaDoAr(FORA_DO_AR.into()))?;
         let status = resposta.status().as_u16();
-        let corpo = resposta.bytes().await.map_err(|_| Erro::Api(FORA_DO_AR.into()))?.to_vec();
+        let corpo = resposta.bytes().await.map_err(|_| Erro::ForaDoAr(FORA_DO_AR.into()))?.to_vec();
         Ok((status, corpo))
     }
 
@@ -326,23 +420,38 @@ impl Cosmeticos {
     }
 
     /// Baixa um arquivo de cosmético (`{API}/v1/arquivos/...`) pelo núcleo, sem CORS: PNG vira data URL,
-    /// JSON volta como texto. Recusa URL fora desse prefixo e arquivos acima de 4 MiB.
-    pub async fn arquivo(&self, url: &str) -> Resultado<String> {
+    /// JSON volta como texto. Recusa URL fora desse prefixo e arquivos acima de 4 MiB. Com a `etag` do
+    /// que já está guardado, `None` diz que não mudou (304). No máximo `DOWNLOADS` de cada vez.
+    pub async fn arquivo(&self, url: &str, etag: Option<&str>) -> Resultado<Option<Baixado>> {
         const MAX: usize = 4 * 1024 * 1024;
         let prefixo = self.url("/v1/arquivos/")?;
         let valida = url::Url::parse(url).ok().map(|u| u.to_string()).filter(|u| u.starts_with(&prefixo) && !u.contains("/../"));
         let Some(url) = valida else {
             return Err(Erro::Validacao("Arquivo de cosmético fora do servidor de cosméticos.".into()));
         };
-        let corpo = self.obter(&url).await?;
+        let _vaga = self.downloads.acquire().await;
+        let mut pedido = self.http.get(&url);
+        if let Some(e) = etag {
+            pedido = pedido.header(reqwest::header::IF_NONE_MATCH, e);
+        }
+        let resposta = pedido.enviar_api().await.map_err(|_| Erro::ForaDoAr(FORA_DO_AR.into()))?;
+        let status = resposta.status().as_u16();
+        if status == 304 && etag.is_some() {
+            return Ok(None);
+        }
+        let etag = resposta.headers().get(reqwest::header::ETAG).and_then(|v| v.to_str().ok()).map(str::to_string);
+        let corpo = resposta.bytes().await.map_err(|_| Erro::ForaDoAr(FORA_DO_AR.into()))?.to_vec();
+        checar_status(status, &corpo)?;
         if corpo.len() > MAX {
             return Err(Erro::Api("Arquivo de cosmético grande demais.".into()));
         }
-        if corpo.starts_with(b"\x89PNG") {
+        let valor = if corpo.starts_with(b"\x89PNG") {
             use base64::Engine;
-            return Ok(format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&corpo)));
-        }
-        String::from_utf8(corpo).map_err(|_| Erro::Api("Arquivo de cosmético inválido.".into()))
+            format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&corpo))
+        } else {
+            String::from_utf8(corpo).map_err(|_| Erro::Api("Arquivo de cosmético inválido.".into()))?
+        };
+        Ok(Some(Baixado { etag, valor }))
     }
 
     /// Catálogo público.
@@ -489,7 +598,7 @@ impl Cosmeticos {
             .json(&corpo)
             .send()
             .await
-            .map_err(|_| Erro::Api("Não foi possível falar com a Mojang para confirmar sua conta. Verifique a internet.".into()))?;
+            .map_err(|_| Erro::ForaDoAr("Não foi possível falar com a Mojang para confirmar sua conta. Verifique a internet.".into()))?;
         if !resposta.status().is_success() {
             return Err(Erro::Api(format!(
                 "A Mojang recusou a sessão da sua conta ({}). Entre de novo na tela Contas.",
@@ -601,6 +710,87 @@ mod testes {
         assert_eq!(c.itens[1].tipo, Tipo::Aura);
         assert_eq!(c.itens[1].textura, None);
         assert_eq!(c.itens[2].tipo, Tipo::Pet);
+    }
+
+    #[test]
+    fn extras_entram_no_catalogo_e_so_insignia_fica_sem_modelo() {
+        let json = r#"{
+            "versao": 2,
+            "itens": [{ "id": "capa-x", "tipo": "capa", "nome": "X", "modelo": "modelos/capa-x.json", "textura": null }],
+            "extras": [
+                { "id": "pet-gato", "tipo": "pet", "nome": "Gato", "modelo": "modelos/pet-gato.json", "textura": "texturas/pet-gato.png" },
+                { "id": "insignia-beta", "tipo": "insignia", "nome": "Beta", "modelo": null, "textura": "texturas/insignia-beta.png", "requer": "participante" },
+                { "id": "pet-sem-modelo", "tipo": "pet", "nome": "x", "modelo": null, "textura": null }
+            ]
+        }"#;
+        let c = ler_catalogo(BASE, json.as_bytes()).unwrap();
+        let ids: Vec<&str> = c.itens.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["pet-gato", "insignia-beta", "capa-x"]);
+        assert_eq!(c.itens[1].tipo, Tipo::Insignia);
+        assert_eq!(c.itens[1].modelo, None);
+        assert_eq!(c.itens[1].textura.as_deref(), Some("http://127.0.0.1:8787/v1/arquivos/texturas/insignia-beta.png"));
+    }
+
+    #[test]
+    fn regras_do_catalogo_chegam_na_tela_e_voltam_do_cache() {
+        let json = r#"{
+            "versao": 1,
+            "itens": [
+                { "id": "capa-livre", "tipo": "capa", "nome": "Livre", "modelo": "modelos/x.json" },
+                { "id": "capa-natal", "tipo": "capa", "nome": "Natal", "modelo": "modelos/x.json", "requer": "tester", "evento": "natal-2026",
+                  "disponivelDe": "2026-12-01T00:00:00-03:00", "disponivelAte": "2027-01-06T23:59:59-03:00" }
+            ],
+            "extras": [
+                { "id": "insignia-gato", "tipo": "insignia", "nome": "Gato", "modelo": null, "requer": null },
+                { "id": "insignia-cacador", "tipo": "insignia", "nome": "Caçador", "modelo": null, "requer": "selo:cacador" }
+            ]
+        }"#;
+        let c = ler_catalogo(BASE, json.as_bytes()).unwrap();
+        let regras = |id: &str| c.itens.iter().find(|i| i.id == id).unwrap().regras.clone();
+        assert_eq!(regras("capa-livre"), Regras::default());
+        assert_eq!(regras("insignia-gato"), Regras::default());
+        assert_eq!(regras("insignia-cacador").requer.as_deref(), Some("selo:cacador"));
+        assert_eq!(regras("capa-natal").evento.as_deref(), Some("natal-2026"));
+
+        // A tela lê os campos no próprio item, com os nomes da API.
+        let natal = serde_json::to_value(c.itens.iter().find(|i| i.id == "capa-natal").unwrap()).unwrap();
+        assert_eq!(natal["requer"], "tester");
+        assert_eq!(natal["disponivelDe"], "2026-12-01T00:00:00-03:00");
+        assert_eq!(natal["disponivelAte"], "2027-01-06T23:59:59-03:00");
+        let relido: Catalogo = serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
+        assert_eq!(relido, c);
+
+        // O catálogo salvo por um launcher antigo não tem esses campos.
+        let antigo: Item = serde_json::from_str(r#"{"id":"capa-x","tipo":"capa","nome":"X","modelo":null,"textura":null}"#).unwrap();
+        assert_eq!(antigo.regras, Regras::default());
+    }
+
+    #[test]
+    fn equipado_vai_para_o_cache_do_mod_de_cada_instancia() {
+        let (_dir, p) = Pastas::temporarias();
+        let com_mod = crate::instancias::criar(&p, "Com mod", "1.21", "fabric", None).unwrap().id;
+        let sem_mod = crate::instancias::criar(&p, "Sem mod", "1.21", "fabric", None).unwrap().id;
+        let cache = |id: &str| p.instancia(id).join("ligeirinho/cache/cosmeticos");
+        std::fs::create_dir_all(cache(&com_mod)).unwrap();
+        std::fs::write(cache(&com_mod).join("meus-abc.json"), r#"{"capa":"capa-velha"}"#).unwrap();
+
+        let eq = Equipados { capa: Some("capa-x".into()), insignia: Some("insignia-beta".into()), ..Default::default() };
+        avisar_jogo(&p, "pvp-classico", Some("abc"), &eq);
+        // A principal recebe mesmo sem nunca ter aberto.
+        for id in ["pvp-classico", com_mod.as_str()] {
+            let lido: Equipados = serde_json::from_slice(&std::fs::read(cache(id).join("meus-abc.json")).unwrap()).unwrap();
+            assert_eq!(lido, eq, "{id}");
+            let sinal = std::fs::read_to_string(p.instancia(id).join("ligeirinho/cosmeticos-sinal")).unwrap();
+            assert!(sinal.parse::<i64>().unwrap() > 0, "{id}");
+        }
+        assert!(!p.instancia(&sem_mod).join("ligeirinho").exists());
+        assert!(!p.instancia("mais-recente").join("ligeirinho").exists());
+
+        // Sem conta: só o sinal, sem inventar um cache de ninguém.
+        avisar_jogo(&p, "pvp-classico", None, &Equipados::default());
+        let lido: Equipados = serde_json::from_slice(&std::fs::read(cache("pvp-classico").join("meus-abc.json")).unwrap()).unwrap();
+        assert_eq!(lido, eq);
+        assert_eq!(std::fs::read_dir(cache("pvp-classico")).unwrap().count(), 1);
     }
 
     #[test]

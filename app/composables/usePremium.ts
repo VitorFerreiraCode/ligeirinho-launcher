@@ -11,13 +11,13 @@ export interface Premium {
 }
 export type TipoPremium = 'beta' | 'vitalicia' | 'dev' | 'admin' | 'owner'
 
-/** Do menor para o maior: só dá para trocar por uma key mais à direita. */
-export const NIVEIS: { tipo: TipoPremium; nome: string; texto: string }[] = [
-  { tipo: 'beta', nome: _t('Premium Beta'), texto: _t('Para quem testa o Ligeirinho antes de todo mundo.') },
-  { tipo: 'vitalicia', nome: _t('Premium Vitalício'), texto: _t('Todos os benefícios do Premium, para sempre.') },
-  { tipo: 'dev', nome: _t('Dev'), texto: _t('Equipe de desenvolvimento.') },
-  { tipo: 'admin', nome: _t('Admin'), texto: _t('Administração: gera e revoga keys até Dev.') },
-  { tipo: 'owner', nome: _t('Owner'), texto: _t('Dono do Ligeirinho.') },
+/** Do menor para o maior: só dá para trocar por uma key mais à direita. `selo` é a tag do nível. */
+export const NIVEIS: { tipo: TipoPremium; selo: string; nome: string; texto: string }[] = [
+  { tipo: 'beta', selo: 'beta', nome: _t('Premium Beta'), texto: _t('Para quem testa o Ligeirinho antes de todo mundo.') },
+  { tipo: 'vitalicia', selo: 'premium', nome: _t('Premium Vitalício'), texto: _t('Todos os benefícios do Premium, para sempre.') },
+  { tipo: 'dev', selo: 'dev', nome: _t('Dev'), texto: _t('Equipe de desenvolvimento.') },
+  { tipo: 'admin', selo: 'admin', nome: _t('Admin'), texto: _t('Administração: gera e revoga keys até Dev.') },
+  { tipo: 'owner', selo: 'owner', nome: _t('Owner'), texto: _t('Dono do Ligeirinho.') },
 ]
 export const nivelDe = (t: TipoPremium | null) => (t ? NIVEIS.findIndex((n) => n.tipo === t) : -1)
 

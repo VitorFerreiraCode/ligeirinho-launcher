@@ -6,8 +6,8 @@ const modelo = defineModel<number | null>({ required: true })
 
 const MIN = 1024
 const PASSO = 512
-/** Deixa 1 GB para o sistema, sem passar de 32 GB (mais que isso só atrapalha o coletor). */
-const max = computed(() => Math.min(32768, Math.max(2048, Math.floor((props.totalMb - 1024) / PASSO) * PASSO)))
+/** Deixa 2 GB para o sistema (como o núcleo), sem passar de 32 GB (mais que isso só atrapalha o coletor). */
+const max = computed(() => Math.min(32768, Math.max(1536, Math.floor((props.totalMb - 2048) / PASSO) * PASSO)))
 const valor = computed(() => modelo.value ?? props.recomendadoMb)
 const automatico = computed(() => modelo.value == null)
 const pos = (mb: number) => `${((Math.min(mb, max.value) - MIN) / (max.value - MIN)) * 100}%`
@@ -30,7 +30,7 @@ function mover(e: Event) {
   <div class="memoria" :class="{ automatico }">
     <div class="topo">
       <strong class="numero">{{ gb(valor) }}</strong>
-      <span v-if="automatico" class="apagado">{{ t('automático, pelo número de mods') }}</span>
+      <span v-if="automatico" class="apagado">{{ t('automático; cresce com os mods') }}</span>
       <button v-else type="button" class="link" @click="modelo = null">{{ t('Voltar para o automático') }}</button>
     </div>
     <div class="trilho-caixa">

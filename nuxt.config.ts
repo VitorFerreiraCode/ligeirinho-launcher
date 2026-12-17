@@ -8,7 +8,7 @@ export default defineNuxtConfig({
   css: ['~/assets/css/main.css'],
   app: {
     head: {
-      title: 'Ligeirinho Launcher',
+      title: 'Ligeirinho Client',
       htmlAttrs: { lang: 'pt-BR' },
       link: [{ rel: 'icon', type: 'image/svg+xml', href: '/mascote-cabeca.svg' }],
     },

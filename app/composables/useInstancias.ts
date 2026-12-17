@@ -2,6 +2,7 @@
 // pela tela Instâncias e pela tela Mods e conteúdo.
 import { invoke } from '@tauri-apps/api/core'
 import { noTauri } from '~/composables/useNucleo'
+import type { Perfil } from '~/composables/useConfig'
 import type { Pagina } from '~/composables/useConteudo'
 
 export type Loader = 'vanilla' | 'fabric' | 'forge'
@@ -21,6 +22,8 @@ export interface Instancia {
   /** Última vez que o jogo abriu (ISO), para o "continuar jogando". */
   ultimoJogo?: string | null
   tempoJogadoS?: number
+  /** Perfil de desempenho só desta instância; sem ele, vale o das Configurações. */
+  perfil?: Perfil | null
 }
 
 /** Mais recentes primeiro; as nunca jogadas mantêm a ordem (prontas primeiro). */
@@ -108,6 +111,11 @@ export async function removerInstancia(id: string) {
 }
 export async function definirIcone(id: string, icone: string, imagem?: string) {
   await invoke<Instancia>('instancias_icone', { id, icone, imagem: imagem ?? null })
+  await carregarInstancias()
+}
+/** Perfil de desempenho só desta instância; null volta a seguir as Configurações. */
+export async function definirPerfil(id: string, perfil: Perfil | null) {
+  await invoke<Instancia>('instancias_perfil', { id, perfil })
   await carregarInstancias()
 }
 export const abrirPastaInstancia = (id: string) => invoke<void>('instancias_abrir_pasta', { id })
