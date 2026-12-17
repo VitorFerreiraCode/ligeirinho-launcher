@@ -37,11 +37,27 @@ export async function carregarContas() {
   const e = useContas()
   if (!noTauri()) return
   try {
-    e.value.lista = await invoke<Conta[]>('listar_contas')
+    await relerContas()
   } catch (err) {
     e.value.erro = String(err)
   }
   e.value.carregada = true
+  void sincronizarSkin()
+}
+
+/** Só a lista, com a skin guardada no computador (sem rede). */
+export async function relerContas() {
+  const e = useContas()
+  e.value.lista = await invoke<Conta[]>('listar_contas')
+}
+
+/** Em segundo plano: guarda a skin que mudou na conta. Sem internet, fica a guardada. */
+async function sincronizarSkin() {
+  try {
+    if (await invoke<boolean>('skin_sincronizar')) await relerContas()
+  } catch {
+    // Sem internet ou Mojang fora do ar: tenta de novo na próxima vez.
+  }
 }
 
 /** Login pelo navegador (padrão) ou por código. Cancelar não conta como erro. */
