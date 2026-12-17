@@ -13,6 +13,33 @@ não escreva nada reservado. Ex.:
 2. Confira se os amigos online aparecem primeiro.
 -->
 
+## Detalhes para o tester
+
+<!--
+Aparece no launcher quando o tester clica em "Não entendi". Explique para quem nunca
+viu a mudança, sem termos técnicos. Também não escreva nada reservado aqui.
+-->
+
+### O que foi feito
+
+<!-- A mudança, em uma ou duas frases. -->
+
+### Para que serve
+
+<!-- O que melhora para o jogador. -->
+
+### O que testar
+
+<!-- O que precisa funcionar e o que seria um erro. -->
+
+### Como testar
+
+<!--
+Passo a passo numerado, do começo ao fim. Ex.:
+1. Abra o launcher e clique em Amigos, na barra lateral.
+2. Peça para um amigo abrir o launcher dele.
+-->
+
 ## Checklist
 
 - [ ] Os testes estão rodando e passando.

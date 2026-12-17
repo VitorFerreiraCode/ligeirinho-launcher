@@ -16,10 +16,19 @@ export const OPCOES_RELATO: { id: StatusRelato; rotulo: string; pergunta?: strin
   { id: 'nao_funciona', rotulo: _t('Não funciona'), pergunta: _t('O que está acontecendo?') },
 ]
 
+/** Explicação do botão "Não entendi". Parte vazia não aparece. */
+export interface DetalhesItem {
+  feito: string
+  objetivo: string
+  oQueTestar: string
+  passos: string[]
+}
+
 export interface ItemDoTeste {
   id: string
   titulo: string
   descricao: string
+  detalhes?: DetalhesItem | null
   pr?: { url?: string | null } | null
   status: string
   meuRelato?: { status: StatusRelato; mensagem: string; em?: string | null } | null
@@ -98,7 +107,14 @@ async function comAcesso<T>(pedido: Promise<T>): Promise<T> {
   }
 }
 
-export const listarTestes = () => comAcesso(invoke<Teste[]>('tester_testes'))
+/** Testes com o que falta responder. O item já enviado sai aqui também: a lista salva para o modo offline pode ser antiga. */
+export async function listarTestes() {
+  const lista = await comAcesso(invoke<Teste[]>('tester_testes'))
+  return lista.map((teste) => ({ ...teste, itens: teste.itens.filter((i) => !i.meuRelato) })).filter((teste) => teste.itens.length)
+}
+
+/** "Ainda não entendi": a equipe recebe o pedido no canal de testes. */
+export const enviarDuvida = (id: string, item: string, mensagem: string) => comAcesso(invoke<void>('tester_duvida', { id, item, mensagem }))
 
 /** Manda as respostas. O núcleo anexa o sistema, as versões e, com `anexarLog`, o log (da instância ou da última jogada). */
 export const enviarRelato = (id: string, itens: RespostaItem[], instancia: string | null, anexarLog: boolean) =>

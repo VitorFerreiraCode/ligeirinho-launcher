@@ -11,7 +11,13 @@
 
 O tester ativa a key no launcher, baixa a versão indicada e abre o checklist.
 Para cada item, marca **Funcionando**, **Com bug** ou **Não funciona**. Pode
-anexar um print; o launcher inclui o log automaticamente.
+anexar um print; o launcher inclui o log automaticamente. O que ele marca e
+escreve fica salvo no computador até enviar. Depois de enviado, o item some da
+lista dele e continua na dos outros testers.
+
+**Não entendi** abre a explicação do item, que vem da seção "Detalhes para o
+tester" do PR. Se ainda ficar dúvida, **Ainda não entendi** pede ajuda no canal
+de testes (até 3 vezes por hora).
 
 ## Uma mudança por PR
 
@@ -30,9 +36,12 @@ ficam de fora e aparecem no resumo do job. A tag anotada lista o resumo,
 Minecraft e os títulos dos itens incluídos.
 
 Para testar algo que já está na `main`, sem PR, use o campo `itens_extras`: um
-item por linha, no formato `Título | o que conferir`. No formulário do GitHub,
-que tem uma linha só, separe os itens com `\n`. Aprovar um item desses só muda
-o status dele.
+item por linha, no formato `Título | o que conferir | detalhes`. No formulário do
+GitHub, que tem uma linha só, separe os itens com `\n`. Os detalhes são opcionais
+e também aceitam `\n`: a linha sem `|` continua os detalhes do item anterior, e as
+linhas numeradas viram o passo a passo. Para separar as partes, escreva
+`O que foi feito:`, `Para que serve:`, `O que testar:` e `Como testar:`. Aprovar
+um item desses só muda o status dele.
 
 O release é publicado e o painel registra os itens, sem enviar aviso. O aviso
 sai só no canal e só quando o dono pedir pelo painel.
@@ -41,7 +50,13 @@ sai só no canal e só quando o dono pedir pelo painel.
 
 No painel, aprove ou reprove cada item. Reprovar aplica
 `precisa-corrigir` e registra um comentário; o PR deixa de entrar na próxima
-versão até a label ser removida. Aprovar faz merge squash na `main`.
+versão até a label ser removida. Aprovar faz merge squash na `main`; se o PR já
+foi mesclado ou fechado, só marca o item como aprovado.
+
+Para aprovar de uma vez tudo o que os testers disseram que funciona, rode
+**Actions → Administrar testes** com a ação `aprovar-funcionando`. Ela aprova, nos
+testes abertos, os itens com pelo menos um relato e todos **Funcionando**, sem
+postar nada no canal. Os PRs desses itens que ainda estiverem abertos são mesclados.
 
 Depois de aprovados os itens, use **Publicar versão estável** no painel e
 informe a versão sem `-tester`. O workflow ajusta os arquivos de versão na

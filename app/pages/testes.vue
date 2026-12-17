@@ -5,6 +5,7 @@ import { instalarAtualizacao, useAtualizacao, type Atualizacao } from '~/composa
 import { carregarInstancias, haQuanto, rotuloInstancia, useInstancias } from '~/composables/useInstancias'
 import { infoApp, noTauri } from '~/composables/useNucleo'
 import { carregarTester, enviarRelato, instalarModDeTeste, listarTestes, testeAberto as aberto, useTester, useTestes, type ItemDoTeste, type RascunhoItem, type RespostaItem, type Teste } from '~/composables/useTester'
+import { apagarRascunhos, chaveDoTeste, guardarComLog, guardarItem, guardarPrint, lerRascunhos, rascunhoVazio } from '~/lib/rascunhos'
 
 const tester = useTester()
 const instancias = useInstancias()
@@ -17,8 +18,10 @@ const versaoAtual = ref('')
 
 /** Instância escolhida por teste de mod. */
 const escolhida = reactive<Record<string, string>>({})
-/** Respostas em andamento, por teste e por item. */
+/** Respostas em andamento, por teste e por item. Ficam salvas no computador até enviar. */
 const rascunhos = reactive<Record<string, Record<string, RascunhoItem>>>({})
+/** Itens com o rascunho já gravado. */
+const salvos = reactive<Record<string, Record<string, boolean>>>({})
 const errosItem = reactive<Record<string, Record<string, string>>>({})
 /** "Anexar o log do jogo", por teste. Começa marcado. */
 const comLog = reactive<Record<string, boolean>>({})
@@ -27,8 +30,21 @@ const avisoOk = reactive<Record<string, string>>({})
 const avisoErro = reactive<Record<string, string>>({})
 const ocupado = ref('')
 const enviando = ref('')
+/** Agradecimento quando o teste inteiro sai da lista. */
+const concluido = ref('')
 
-const doRelato = (i: ItemDoTeste): RascunhoItem => ({ status: i.meuRelato?.status ?? null, mensagem: i.meuRelato?.mensagem ?? '', print: null, nomePrint: '' })
+async function mudarRascunho(teste: Teste, item: ItemDoTeste, novo: RascunhoItem) {
+  const antes = rascunhos[teste.id]![item.id]!
+  rascunhos[teste.id]![item.id] = novo
+  const chave = chaveDoTeste(teste)
+  salvos[teste.id]![item.id] = guardarItem(chave, item.id, novo) && !rascunhoVazio(novo)
+  if (novo.print !== antes.print && !(await guardarPrint(chave, item.id, novo.print))) salvos[teste.id]![item.id] = false
+}
+
+function mudarLog(teste: Teste, anexar: boolean) {
+  comLog[teste.id] = anexar
+  guardarComLog(chaveDoTeste(teste), anexar)
+}
 
 async function carregar() {
   carregando.value = true
@@ -36,9 +52,11 @@ async function carregar() {
   try {
     const lista = await listarTestes()
     for (const teste of lista) {
-      rascunhos[teste.id] = Object.fromEntries(teste.itens.map((i) => [i.id, doRelato(i)]))
+      const salvo = await lerRascunhos(chaveDoTeste(teste))
+      rascunhos[teste.id] = Object.fromEntries(teste.itens.map((i) => [i.id, salvo.itens[i.id] ?? { status: null, mensagem: '', print: null, nomePrint: '' }]))
+      salvos[teste.id] = Object.fromEntries(teste.itens.map((i) => [i.id, i.id in salvo.itens]))
       errosItem[teste.id] = {}
-      comLog[teste.id] ??= true
+      comLog[teste.id] = salvo.comLog
     }
     testes.value = lista
   } catch (e) {
@@ -116,21 +134,20 @@ async function atualizarLauncher(teste: Teste) {
 }
 
 // --- Relato -----------------------------------------------------------------
-/** Só o que ainda não foi enviado ou mudou: reenviar igual perderia o print que já está lá. */
-function mudancas(teste: Teste): RespostaItem[] {
+/** Os itens marcados. */
+function respostas(teste: Teste): RespostaItem[] {
   return teste.itens.flatMap((i) => {
     const r = rascunhos[teste.id]?.[i.id]
     if (!r?.status) return []
     const funciona = r.status === 'funcionando'
-    const nova = { itemId: i.id, status: r.status, mensagem: funciona ? '' : r.mensagem.trim(), print: funciona ? null : r.print }
-    const igual = !nova.print && nova.status === i.meuRelato?.status && nova.mensagem === (i.meuRelato.mensagem ?? '')
-    return igual ? [] : [nova]
+    return [{ itemId: i.id, status: r.status, mensagem: funciona ? '' : r.mensagem.trim(), print: funciona ? null : r.print }]
   })
 }
 
 async function enviar(teste: Teste) {
   limparAvisos(teste.id)
-  const itens = mudancas(teste)
+  concluido.value = ''
+  const itens = respostas(teste)
   errosItem[teste.id] = Object.fromEntries(
     itens.filter((r) => r.status !== 'funcionando' && !r.mensagem).map((r) => [r.itemId, t('Preencha este campo para enviar.')]),
   )
@@ -142,13 +159,18 @@ async function enviar(teste: Teste) {
   enviando.value = teste.id
   try {
     await enviarRelato(teste.id, itens, escolhida[teste.id] ?? null, comLog[teste.id] ?? true)
-    const em = new Date().toISOString()
-    for (const r of itens) {
-      const item = teste.itens.find((i) => i.id === r.itemId)!
-      item.meuRelato = { status: r.status, mensagem: r.mensagem, em }
-      rascunhos[teste.id]![item.id] = doRelato(item)
+    // O que foi enviado sai da lista deste tester, com o rascunho.
+    const enviados = itens.map((r) => r.itemId)
+    void apagarRascunhos(chaveDoTeste(teste), enviados)
+    teste.itens = teste.itens.filter((i) => !enviados.includes(i.id))
+    const obrigado = t('Respostas enviadas. Valeu por ajudar!')
+    if (teste.itens.length) avisoOk[teste.id] = obrigado
+    else {
+      testes.value = testes.value.filter((outro) => outro.id !== teste.id)
+      concluido.value = obrigado
     }
-    avisoOk[teste.id] = t('Respostas enviadas. Valeu por ajudar!')
+    // Só renova a lista salva para o modo offline; a tela já está certa.
+    void listarTestes().catch(() => {})
   } catch (e) {
     avisoErro[teste.id] = String(e)
   } finally {
@@ -156,12 +178,12 @@ async function enviar(teste: Teste) {
   }
 }
 
-const respondidos = (teste: Teste) => teste.itens.filter((i) => i.meuRelato).length
 const opcoesInstancia = computed(() => instancias.value.map((i) => ({ valor: i.id, rotulo: rotuloInstancia(i) })))
 </script>
 
 <template>
   <Cabecalho :titulo="t('Testes')" :sub="t('Versões novas para você testar antes de todo mundo. Teste cada item e conte como foi.')" />
+  <p v-if="concluido" class="ok concluido" role="status">{{ concluido }}</p>
   <p v-if="!noTauri()" class="apagado">{{ t('Abra pelo app (pnpm app:dev) para ver os testes.') }}</p>
 
   <div v-else-if="carregando" class="estado" role="status" aria-live="polite">
@@ -210,15 +232,16 @@ const opcoesInstancia = computed(() => instancias.value.map((i) => ({ valor: i.i
       <form v-if="teste.itens.length" class="checklist" novalidate @submit.prevent="enviar(teste)">
         <div class="cabeca-checklist">
           <h3>{{ t('O que testar') }}</h3>
-          <span class="apagado pequeno">{{ t('{n} de {total} respondidos', { n: respondidos(teste), total: teste.itens.length }) }}</span>
+          <span class="apagado pequeno">{{ t('{n} de {total} respondidos', { n: respostas(teste).length, total: teste.itens.length }) }}</span>
         </div>
         <ItemChecklist
-          v-for="item in teste.itens" :key="item.id" v-model="rascunhos[teste.id]![item.id]!" :item="item"
+          v-for="item in teste.itens" :key="item.id" :model-value="rascunhos[teste.id]![item.id]!" :teste="teste.id" :item="item"
+          :salvo="salvos[teste.id]?.[item.id]" @update:model-value="mudarRascunho(teste, item, $event)"
           :desativado="!aberto(teste) || enviando === teste.id" :erro="errosItem[teste.id]?.[item.id]"
         />
         <template v-if="aberto(teste)">
           <label class="anexar-log">
-            <input v-model="comLog[teste.id]" type="checkbox" :disabled="enviando === teste.id">
+            <input type="checkbox" :checked="comLog[teste.id]" :disabled="enviando === teste.id" @change="mudarLog(teste, ($event.target as HTMLInputElement).checked)">
             <span>
               {{ t('Anexar o log do jogo (opcional)') }}
               <small class="apagado">{{ t('O log do último jogo ajuda a achar o problema. Vai sem tokens, IPs nem a sua pasta de usuário.') }}</small>
@@ -226,10 +249,10 @@ const opcoesInstancia = computed(() => instancias.value.map((i) => ({ valor: i.i
           </label>
           <p class="apagado pequeno">{{ t('Vão junto o seu sistema e as versões do launcher e do Minecraft.') }}</p>
           <div class="enviar">
-            <button type="submit" class="botao" :disabled="enviando === teste.id || !mudancas(teste).length">
+            <button type="submit" class="botao" :disabled="enviando === teste.id || !respostas(teste).length">
               {{ enviando === teste.id ? t('Enviando…') : t('Enviar respostas') }}
             </button>
-            <small v-if="respondidos(teste)" class="apagado">{{ t('Dá para mudar uma resposta e enviar de novo; vale a última.') }}</small>
+            <small class="apagado">{{ t('O item enviado sai da sua lista. Confira antes de enviar.') }}</small>
           </div>
         </template>
       </form>
@@ -268,5 +291,6 @@ p { margin: 0; }
 .cabeca-checklist h3 { margin: 0; font-size: 15px; }
 .enviar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .ok { color: #4ade80; }
+.concluido { margin-bottom: 16px; }
 .erro { color: #fca5a5; }
 </style>

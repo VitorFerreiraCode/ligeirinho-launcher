@@ -25,6 +25,7 @@ pub const TAG_CANAL_TESTER: &str = "canal-tester";
 /// Endpoint estável (o mesmo do `tauri.conf.json`), para quando a config não traz um.
 pub const ENDPOINT_ESTAVEL: &str = "https://github.com/VitorFerreiraCode/ligeirinho-launcher/releases/latest/download/latest.json";
 const MENSAGEM_MAX: usize = 2000;
+const DUVIDA_MAX: usize = 1000;
 const PRINT_MAX: usize = 8 * 1024 * 1024;
 const LOG_MAX: usize = 2 * 1024 * 1024;
 /// Lê no máximo isto do fim do log antes de limpar e comprimir.
@@ -76,6 +77,16 @@ pub struct Pr {
     pub url: Option<String>,
 }
 
+/// Explicação do item para o botão "Não entendi".
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Detalhes {
+    pub feito: String,
+    pub objetivo: String,
+    pub o_que_testar: String,
+    pub passos: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
@@ -85,6 +96,8 @@ pub struct Item {
     pub titulo: String,
     #[serde(default, deserialize_with = "nulo")]
     pub descricao: String,
+    #[serde(default)]
+    pub detalhes: Option<Detalhes>,
     #[serde(default)]
     pub pr: Option<Pr>,
     #[serde(default, deserialize_with = "nulo")]
@@ -460,6 +473,20 @@ pub async fn relatar(http: &reqwest::Client, api: &str, pastas: &Pastas, envio: 
     Ok(())
 }
 
+/// "Ainda não entendi": pede ajuda da equipe no canal de testes. A mensagem é opcional.
+pub async fn duvida(http: &reqwest::Client, api: &str, pastas: &Pastas, teste: &str, item: &str, mensagem: &str) -> Resultado<()> {
+    if !id_valido(teste) || !id_valido(item) {
+        return Err(Erro::Validacao("Item inválido.".into()));
+    }
+    let mensagem = mensagem.trim();
+    if mensagem.chars().count() > DUVIDA_MAX {
+        return Err(Erro::Validacao(format!("A mensagem passou de {DUVIDA_MAX} caracteres.")));
+    }
+    let corpo = serde_json::json!({ "mensagem": mensagem });
+    pedido(http, api, pastas, Method::POST, &format!("/v1/tester/testes/{teste}/itens/{item}/duvida"), |r| r.json(&corpo)).await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;
@@ -560,6 +587,20 @@ mod testes {
         }
     }
 
+    #[tokio::test]
+    async fn duvida_vai_para_o_item() {
+        cofre::chave_de_teste();
+        let (_d, p) = Pastas::temporarias();
+        guardar(&p, "tok-xyz", &Acesso { nome: "Ana".into(), desde: None }).unwrap();
+        let http = reqwest::Client::new();
+        let (api, h) = servidor("200 OK", "{}").await;
+        duvida(&http, &api, &p, "7", "3", " Onde fica? ").await.unwrap();
+        let req = String::from_utf8_lossy(&h.await.unwrap()).into_owned();
+        assert!(req.starts_with("POST /v1/tester/testes/7/itens/3/duvida ") && req.contains(r#"{"mensagem":"Onde fica?"}"#), "{req}");
+        assert!(duvida(&http, &api, &p, "7", "../3", "").await.is_err());
+        assert!(duvida(&http, &api, &p, "7", "3", &"ã".repeat(1001)).await.is_err());
+    }
+
     #[test]
     fn token_fica_cifrado_e_sai_apaga() {
         cofre::chave_de_teste();
@@ -598,9 +639,10 @@ mod testes {
     #[test]
     fn le_a_lista_de_testes() {
         let l = ler_testes(
-            br#"[{"id":7,"produto":"mod","versao":"1.2.0-beta.1","titulo":"Novo HUD","criadoEm":"2026-12-01T00:00:00Z","status":"aberto","downloads":{"manifestoUrl":"https://x/m.json"},
-                  "itens":[{"id":3,"titulo":"HUD","descricao":null,"pr":{"url":"https://x/pr/1"},"status":"aberto","meuRelato":{"status":"com_bug","mensagem":"caiu","em":"2026-12-02T00:00:00Z"}}]},
-                 {"id":"t2","produto":"launcher","versao":"1.0.3","titulo":null,"status":"aberto","downloads":{"releaseUrl":"https://x/r"}}]"#,
+            r#"[{"id":7,"produto":"mod","versao":"1.2.0-beta.1","titulo":"Novo HUD","criadoEm":"2026-12-01T00:00:00Z","status":"aberto","downloads":{"manifestoUrl":"https://x/m.json"},
+                  "itens":[{"id":3,"titulo":"HUD","descricao":null,"detalhes":{"feito":"HUD nova","oQueTestar":"O relógio","passos":["Abra","Olhe"]},"pr":{"url":"https://x/pr/1"},"status":"aberto","meuRelato":{"status":"com_bug","mensagem":"caiu","em":"2026-12-02T00:00:00Z"}}]},
+                 {"id":"t2","produto":"launcher","versao":"1.0.3","titulo":null,"status":"aberto","downloads":{"releaseUrl":"https://x/r"}}]"#
+                .as_bytes(),
         )
         .unwrap();
         assert_eq!(l.len(), 2);
@@ -609,6 +651,7 @@ mod testes {
         assert_eq!(l[0].itens[0].meu_relato.as_ref().unwrap().status, "com_bug");
         assert!(l[1].itens.is_empty() && l[1].produto == "launcher");
         let tela = serde_json::to_string(&l[0]).unwrap();
+        assert!(tela.contains(r#""detalhes":{"feito":"HUD nova","objetivo":"","oQueTestar":"O relógio","passos":["Abra","Olhe"]}"#), "{tela}");
         assert!(tela.contains("\"meuRelato\"") && tela.contains("\"manifestoUrl\""));
         assert!(ler_testes(b"{}").is_err());
     }

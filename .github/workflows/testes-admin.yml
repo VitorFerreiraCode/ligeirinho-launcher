@@ -1,15 +1,17 @@
 # Manutenção dos testes registrados na API (launcher e mod).
 # limpar: encerra todos os testes abertos em modo silencioso, sem postar nada no Discord.
+# aprovar-funcionando: aprova os itens em teste em que todos os relatos dizem "Funcionando" (pelo menos um),
+# também sem postar nada. Como no painel, aprovar mescla o PR que ainda estiver aberto.
 name: Administrar testes
 
 on:
   workflow_dispatch:
     inputs:
       acao:
-        description: 'limpar: encerra todos os testes abertos'
+        description: 'limpar: encerra todos os testes abertos. aprovar-funcionando: aprova (e mescla) os itens só com relatos "Funcionando"'
         required: true
         type: choice
-        options: [limpar]
+        options: [limpar, aprovar-funcionando]
 
 permissions: {}
 
@@ -62,4 +64,45 @@ jobs:
               cat resposta.json 2>/dev/null || true
             fi
           done <<< "$abertos"
+          [ "$falhas" -eq 0 ]
+
+  aprovar-funcionando:
+    needs: guarda
+    if: inputs.acao == 'aprovar-funcionando'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Aprovar os itens que estão funcionando
+        env:
+          API_URL: ${{ vars.LIGEIRINHO_API_URL }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+        run: |
+          [ -n "$API_URL" ] || { echo '::error::falta a variável LIGEIRINHO_API_URL'; exit 1; }
+          [ -n "$ADMIN_TOKEN" ] || { echo '::error::falta o segredo ADMIN_TOKEN'; exit 1; }
+          api="${API_URL%/}/v1/admin/testes"
+          ler() {
+            # A API no Render dorme e leva até 1 min para acordar.
+            curl --fail-with-body -sS --retry 5 --retry-delay 10 --retry-all-errors --max-time 90 \
+              -H "Authorization: Bearer $ADMIN_TOKEN" -o "$2" "$1"
+          }
+          ler "$api" testes.json
+          aprovados=0
+          falhas=0
+          for id in $(jq -r '.[] | select(.status == "aberto") | .id' testes.json); do
+            ler "$api/$id" teste.json
+            versao="$(jq -r '"\(.produto) \(.versao)"' teste.json)"
+            itens="$(jq -r '.itens[] | select(.status == "em_teste" and (.relatos | length) > 0 and all(.relatos[]; .status == "funcionando")) | [.id, .titulo] | @tsv' teste.json)"
+            [ -n "$itens" ] || continue
+            while IFS=$'\t' read -r item titulo; do
+              if curl --fail-with-body -sS --max-time 90 -X POST "$api/$id/itens/$item/aprovar" -o resposta.json \
+                -H "Authorization: Bearer $ADMIN_TOKEN"; then
+                aprovados=$((aprovados + 1))
+                echo "- Aprovado: $titulo ($versao)" | tee -a "$GITHUB_STEP_SUMMARY"
+              else
+                falhas=$((falhas + 1))
+                echo "::error::não foi possível aprovar $titulo ($versao, item $item)"
+                cat resposta.json 2>/dev/null || true
+              fi
+            done <<< "$itens"
+          done
+          [ "$aprovados" -gt 0 ] || echo 'Nenhum item aprovado.' | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$falhas" -eq 0 ]
