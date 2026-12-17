@@ -2555,6 +2555,7 @@ dependencies = [
  "hickory-resolver",
  "keyring",
  "md-5",
+ "png",
  "reqwest",
  "serde",
  "serde_json",
