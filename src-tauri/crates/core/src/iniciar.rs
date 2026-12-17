@@ -354,26 +354,30 @@ fn variaveis(p: &Preparada, pastas: &Pastas, sessao: &Sessao, op: &Opcoes) -> Ha
     vars
 }
 
+/// Quem lê a saída do jogo: termina quando ele fecha e a última linha já passou por `ao_logar`.
+pub type Leitores = Vec<tokio::task::JoinHandle<()>>;
+
 /// Inicia o jogo. Cada linha do log chega em `ao_logar`; o processo segue independente do launcher.
-pub fn iniciar(p: &Preparada, pastas: &Pastas, sessao: &Sessao, op: &Opcoes, ao_logar: Arc<dyn Fn(String) + Send + Sync>) -> Resultado<Child> {
+pub fn iniciar(p: &Preparada, pastas: &Pastas, sessao: &Sessao, op: &Opcoes, ao_logar: Arc<dyn Fn(String) + Send + Sync>) -> Resultado<(Child, Leitores)> {
     std::fs::create_dir_all(&op.pasta_jogo).map_err(|e| Erro::io(&op.pasta_jogo, e))?;
     let mut cmd = Command::new(&p.java);
     cmd.args(argumentos(p, pastas, sessao, op)).current_dir(&op.pasta_jogo).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
     cmd.envs(op.ambiente.iter().map(|(k, v)| (k, v)));
     let mut filho = cmd.spawn().map_err(|e| Erro::Inicio(format!("{}: {e}", p.java.display())))?;
+    let mut leitores = Leitores::new();
     for leitor in [filho.stdout.take().map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>), filho.stderr.take().map(|s| Box::new(s) as _)]
         .into_iter()
         .flatten()
     {
         let f = ao_logar.clone();
-        tokio::spawn(async move {
+        leitores.push(tokio::spawn(async move {
             let mut linhas = BufReader::new(leitor).lines();
             while let Ok(Some(l)) = linhas.next_line().await {
                 f(l);
             }
-        });
+        }));
     }
-    Ok(filho)
+    Ok((filho, leitores))
 }
 
 #[cfg(test)]

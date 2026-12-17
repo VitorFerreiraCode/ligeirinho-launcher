@@ -2,6 +2,8 @@
 // Camada Tauri fina: a lógica fica em `ligeirinho-core`, e o webview só fala com ela por comandos e eventos.
 
 mod bandeja;
+#[cfg(all(test, target_os = "linux"))]
+mod crash_testes;
 mod navegador;
 mod presenca;
 
@@ -72,7 +74,7 @@ struct Jogo {
 const LIMITE_LOG: usize = 1000;
 
 /// Uma linha do log do jogo: guarda no núcleo e manda para a tela (se ela estiver aberta).
-fn log_jogo(app: &AppHandle, linha: impl Into<String>) -> tauri::Result<()> {
+fn log_jogo<R: tauri::Runtime>(app: &AppHandle<R>, linha: impl Into<String>) -> tauri::Result<()> {
     let linha = linha.into();
     if let Some(j) = app.try_state::<Arc<Jogo>>() {
         let mut log = j.log.lock().unwrap();
@@ -385,15 +387,8 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
             app.exit(0);
             return;
         }
-        // Fechou com erro: a tela mostra a causa. O relatório só vai se o jogador clicar em enviar.
-        if let (Ok(codigo), Ok(p)) = (&resultado, Pastas::padrao())
-            && let Some(mut c) = ligeirinho_core::crash::analisar(&p, &pasta_id, inicio, *codigo)
-        {
-            ligeirinho_core::crash::causa_desta_partida(&mut c, &p, &pasta_id, inicio, jogo.log.lock().unwrap().iter().map(String::as_str));
-            (c.memoria_mb, c.java) = jogo.usado.lock().unwrap().unzip();
-            let aviso = (id_inst, c);
-            *jogo.crash.lock().unwrap() = Some(aviso.clone());
-            let _ = app.emit("jogo-crash", aviso);
+        if let (Ok(codigo), Ok(p)) = (&resultado, Pastas::padrao()) {
+            avisar_crash(&app, &jogo, &p, &pasta_id, id_inst, inicio, *codigo);
         }
         match resultado {
             Ok(codigo) => estado(EstadoJogo::Fechado { codigo }),
@@ -401,6 +396,16 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
         }
     });
     Ok(())
+}
+
+/// Fechou com erro: a tela mostra a causa. O relatório só vai se o jogador clicar em enviar.
+fn avisar_crash<R: tauri::Runtime>(app: &AppHandle<R>, jogo: &Jogo, pastas: &Pastas, pasta: &str, id: String, inicio: std::time::SystemTime, codigo: Option<i32>) {
+    let Some(mut c) = ligeirinho_core::crash::analisar(pastas, pasta, inicio, codigo) else { return };
+    ligeirinho_core::crash::causa_desta_partida(&mut c, pastas, pasta, inicio, jogo.log.lock().unwrap().iter().map(String::as_str));
+    (c.memoria_mb, c.java) = jogo.usado.lock().unwrap().unzip();
+    let aviso = (id, c);
+    *jogo.crash.lock().unwrap() = Some(aviso.clone());
+    let _ = app.emit("jogo-crash", aviso);
 }
 
 /// O que abrir: loader e versão do jogo, pasta da instância, sessão e servidor para entrar direto.
@@ -518,7 +523,7 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
     };
     let conversor = Arc::new(Mutex::new(Conversor::default()));
     let emissor = app.clone();
-    let mut filho = iniciar::iniciar(
+    let (mut filho, leitores) = iniciar::iniciar(
         &preparada,
         &pastas,
         sessao,
@@ -546,13 +551,7 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
             _ => {}
         }
     }
-    let resultado = tokio::select! {
-        status = filho.wait() => Ok(codigo_de_saida(status.texto()?)),
-        _ = fechar => {
-            let _ = filho.kill().await;
-            Ok(None)
-        }
-    };
+    let resultado = Ok(esperar_fechar(&mut filho, leitores, fechar).await?);
     if let Err(e) = instancias::registrar_tempo(&pastas, pasta, aberto_em.elapsed().as_secs()) {
         eprintln!("[instâncias] não gravou o tempo jogado: {e}");
     }
@@ -561,6 +560,28 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
         bandeja::mostrar(app);
     }
     resultado
+}
+
+/// Espera o jogo sair e devolve o código dele; `None` se foi o launcher que o fechou.
+async fn esperar_fechar(filho: &mut tokio::process::Child, leitores: iniciar::Leitores, fechar: oneshot::Receiver<()>) -> Result<Option<i32>, String> {
+    tokio::select! {
+        status = filho.wait() => {
+            let codigo = codigo_de_saida(status.texto()?);
+            // As últimas linhas (a causa, se o Java nem abriu) ainda podem estar no pipe. Com limite:
+            // um processo filho do jogo pode continuar com ele aberto.
+            let ler_o_resto = async {
+                for l in leitores {
+                    let _ = l.await;
+                }
+            };
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), ler_o_resto).await;
+            Ok(codigo)
+        }
+        _ = fechar => {
+            let _ = filho.kill().await;
+            Ok(None)
+        }
+    }
 }
 
 /// Código do processo. No Linux e no macOS, o Java derrubado por um sinal (travou no driver, faltou
