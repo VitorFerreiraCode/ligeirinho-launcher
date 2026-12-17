@@ -106,15 +106,6 @@ fn id_do_jar(caminho: &Path) -> Option<String> {
     }
 }
 
-/// Memória do jogo: ¼ da RAM (2 a 4 GB) e mais para modpacks grandes (cerca de 40 MB por mod, até
-/// 8 GB), sem nunca passar da metade da RAM do PC.
-pub fn memoria_recomendada(total_mb: u64, mods_ligados: usize) -> u32 {
-    let base = (total_mb / 4).clamp(2048, 4096);
-    let por_mods = (2048 + mods_ligados as u64 * 40).min(8192);
-    let teto = (total_mb / 2).max(2048);
-    base.max(por_mods).min(teto) as u32
-}
-
 /// Quantos mods estão ligados na instância (para a memória).
 pub fn quantos_mods_ligados(alvo: &Alvo) -> usize {
     listar(alvo, Tipo::Mod).map(|l| l.iter().filter(|i| i.ativo).count()).unwrap_or(0)
@@ -1272,27 +1263,6 @@ mod testes {
         liga_boost_forge(&reqwest::Client::new(), &a).await;
         boost(&reqwest::Client::new(), &a, false).await.unwrap();
         assert!(!boost_ativo(&a));
-    }
-
-    #[test]
-    fn memoria_cresce_com_o_modpack() {
-        // (RAM do PC em MB, mods ligados, memória esperada)
-        let casos = [
-            // PC de 16 GB: 4 GB sem mods; modpack de 150 mods ganha 8 GB.
-            (16_000, 0, 4000),
-            (16_000, 30, 4000),
-            (16_000, 100, 6048),
-            (16_000, 150, 8000),
-            (32_000, 300, 8192),
-            // PC de 8 GB: nunca passa da metade.
-            (8_000, 200, 4000),
-            // PC de 4 GB: mínimo de 2 GB.
-            (4_000, 0, 2048),
-            (4_000, 100, 2048),
-        ];
-        for (total, mods, esperado) in casos {
-            assert_eq!(memoria_recomendada(total, mods), esperado, "{total} MB com {mods} mods");
-        }
     }
 
     #[test]

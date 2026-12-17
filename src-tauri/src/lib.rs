@@ -13,6 +13,7 @@ use ligeirinho_core::client_mod;
 use ligeirinho_core::config::{self, Config};
 use ligeirinho_core::contas::{CodigoDispositivo, Conta, Contas};
 use ligeirinho_core::conteudo::{self, Alvo, Instalado, Pagina};
+use ligeirinho_core::desempenho::{self, Computador, Perfil};
 use ligeirinho_core::instancias::{self, Instancia};
 use ligeirinho_core::modpack;
 use ligeirinho_core::cache_cosmeticos;
@@ -61,6 +62,10 @@ struct Jogo {
     /// sido destruída na bandeja e, ao voltar, pega o estado daqui.
     instancia: Mutex<Option<String>>,
     log: Mutex<std::collections::VecDeque<String>>,
+    /// Memória (MB) e versão do Java da última partida, para o relatório de crash.
+    usado: Mutex<Option<(u32, u32)>>,
+    /// Último fechamento com erro (instância e causa), até o jogador fechar o aviso ou jogar de novo.
+    crash: Mutex<Option<(String, ligeirinho_core::crash::Crash)>>,
 }
 
 /// Mesmo limite do log na tela (LIMITE_LOG em useJogo.ts).
@@ -85,6 +90,7 @@ struct JogoAgora {
     fase: &'static str,
     instancia: Option<String>,
     log: Vec<String>,
+    crash: Option<(String, ligeirinho_core::crash::Crash)>,
 }
 
 /// Estado da partida para uma janela recém-criada (voltou da bandeja no meio do jogo).
@@ -101,7 +107,14 @@ fn jogo_agora(jogo: State<'_, Arc<Jogo>>) -> JogoAgora {
         fase,
         instancia: (fase != "parado").then(|| jogo.instancia.lock().unwrap().clone()).flatten(),
         log: jogo.log.lock().unwrap().iter().cloned().collect(),
+        crash: jogo.crash.lock().unwrap().clone(),
     }
+}
+
+/// O jogador fechou o aviso de crash: a janela recriada não o mostra de novo.
+#[tauri::command]
+fn crash_fechar(jogo: State<'_, Arc<Jogo>>) {
+    jogo.crash.lock().unwrap().take();
 }
 
 #[derive(Clone, Serialize)]
@@ -260,6 +273,40 @@ async fn atualizacao_instalar(app: AppHandle, jogo: State<'_, Arc<Jogo>>) -> Res
     app.restart();
 }
 
+// --- Versão mínima aceita pela API --------------------------------------
+
+use ligeirinho_core::versao::{self, EnviarApi, Minima};
+
+/// Preenchida quando este launcher está velho demais para a API (a janela recriada relê daqui).
+static VERSAO_MINIMA: Mutex<Option<Minima>> = Mutex::new(None);
+/// Uma conferência por vez: vários pedidos podem levar 426 juntos.
+static CONFERINDO_MINIMA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+fn versao_minima() -> Option<Minima> {
+    VERSAO_MINIMA.lock().unwrap().clone()
+}
+
+/// Confere a versão mínima em segundo plano e avisa a tela. `recusado`: a API já respondeu 426,
+/// então avisa mesmo se a consulta falhar.
+fn conferir_minima(app: &AppHandle, recusado: bool) {
+    use std::sync::atomic::Ordering;
+    if VERSAO_MINIMA.lock().unwrap().is_some() || CONFERINDO_MINIMA.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let achada = versao::minima(&net::cliente(), client_mod::api()).await.ok();
+        let velho = recusado || achada.as_ref().is_some_and(|m| m.desatualizado(versao::ATUAL));
+        if velho {
+            let m = achada.unwrap_or_default();
+            *VERSAO_MINIMA.lock().unwrap() = Some(m.clone());
+            let _ = app.emit("versao-minima", m);
+        }
+        CONFERINDO_MINIMA.store(false, Ordering::Release);
+    });
+}
+
 /// Loader, versão e id (= pasta) de uma instância, pronta ou criada pelo jogador.
 fn instancia(id: &str) -> Option<(Loader, String, String)> {
     let pastas = Pastas::padrao().ok()?;
@@ -311,6 +358,8 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
     }
     *jogo.instancia.lock().unwrap() = Some(id.to_string());
     jogo.log.lock().unwrap().clear();
+    jogo.usado.lock().unwrap().take();
+    jogo.crash.lock().unwrap().take();
     let inicio = std::time::SystemTime::now();
     let (pasta_id, id_inst) = (pasta.clone(), id.to_string());
     tauri::async_runtime::spawn(async move {
@@ -336,20 +385,14 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
             app.exit(0);
             return;
         }
-        // Fechou com erro: a tela mostra a causa; com a opção ligada, o relatório vai sozinho.
+        // Fechou com erro: a tela mostra a causa. O relatório só vai se o jogador clicar em enviar.
         if let (Ok(codigo), Ok(p)) = (&resultado, Pastas::padrao())
-            && let Some(c) = ligeirinho_core::crash::analisar(&p, &pasta_id, inicio, *codigo)
+            && let Some(mut c) = ligeirinho_core::crash::analisar(&p, &pasta_id, inicio, *codigo)
         {
-            let _ = app.emit("jogo-crash", (&id_inst, &c));
-            if config::ler(&p, system::memoria_total_mb()).relatorio_crash {
-                let (app, id_inst) = (app.clone(), id_inst.clone());
-                tauri::async_runtime::spawn(async move {
-                    match enviar_crash(&app, &id_inst, &c).await {
-                        Ok(()) => drop(log_jogo(&app, "[Ligeirinho] relatório do crash enviado".to_string())),
-                        Err(e) => eprintln!("[crash] não enviou: {e}"),
-                    }
-                });
-            }
+            (c.memoria_mb, c.java) = jogo.usado.lock().unwrap().unzip();
+            let aviso = (id_inst, c);
+            *jogo.crash.lock().unwrap() = Some(aviso.clone());
+            let _ = app.emit("jogo-crash", aviso);
         }
         match resultado {
             Ok(codigo) => estado(EstadoJogo::Fechado { codigo }),
@@ -393,15 +436,23 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
     let preparada = iniciar::preparar(&http, &pastas, &id, progresso.clone()).await.texto()?;
     progresso(Etapa::Iniciando);
 
-    // Memória pelo tamanho do modpack (mais mods, mais memória), sem passar da metade da RAM,
-    // a menos que o jogador tenha escolhido um valor nas Configurações.
-    let total = system::memoria_total_mb();
-    let cfg = config::ler(&pastas, total);
+    // Memória e Java pelo computador, pela versão, pelos mods e pelo perfil. O perfil da própria
+    // instância vale sobre as Configurações, inclusive sobre a memória escolhida lá.
+    let pc = Computador::este();
+    let cfg = config::ler(&pastas, pc.memoria_mb);
     let instancia = alvo(pasta).ok();
-    let memoria = cfg
-        .memoria_mb
-        .unwrap_or_else(|| conteudo::memoria_recomendada(total, instancia.as_ref().map(conteudo::quantos_mods_ligados).unwrap_or(0)));
+    let so_dela = instancias::achar(&pastas, pasta).and_then(|i| i.perfil).and_then(|t| Perfil::de_texto(&t));
+    let perfil = so_dela.or_else(|| Perfil::de_texto(&cfg.perfil)).unwrap_or_default();
+    let java = preparada.versao_java();
+    let memoria = cfg.memoria_mb.filter(|_| so_dela.is_none()).unwrap_or_else(|| {
+        let mods = instancia.as_ref().map(conteudo::quantos_mods_ligados).unwrap_or(0);
+        desempenho::memoria_mb(perfil, pc.memoria_mb, java, mods)
+    });
+    *jogo.usado.lock().unwrap() = Some((memoria, java));
     let mut jvm_extra = cfg.argumentos_jvm();
+    let boost = instancia.as_ref().is_some_and(conteudo::boost_ativo);
+    let do_perfil = desempenho::argumentos(perfil, pc, java, memoria, boost, &jvm_extra);
+    jvm_extra.extend(do_perfil);
     // Backup dos mundos antes de abrir (é no JOGAR que o client e os mods se atualizam).
     if cfg.backup_automatico {
         let (p, inst) = (pastas.clone(), pasta.to_string());
@@ -409,17 +460,6 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
             Ok(Ok(n)) if n > 0 => drop(log_jogo(&app, format!("[Ligeirinho] backup automático de {n} mundo(s) feito"))),
             Ok(Err(e)) => drop(log_jogo(&app, format!("[Ligeirinho] não deu para fazer o backup dos mundos: {e}"))),
             _ => {}
-        }
-    }
-    // Boost ligado: G1 ajustado para cliente (menos travadinhas de coleta de lixo).
-    if let Some(a) = &instancia
-        && conteudo::boost_ativo(a)
-    {
-        jvm_extra.extend(conteudo::JVM_BOOST.iter().map(|f| f.to_string()));
-        // Memória inicial = máxima: o Java não perde tempo crescendo a memória durante o jogo.
-        // Só em PC com 8 GB ou mais: com pouca RAM, separar tudo de uma vez tira memória do sistema.
-        if total >= 8192 {
-            jvm_extra.push(format!("-Xms{memoria}M"));
         }
     }
     if pasta == INSTANCIA_PVP {
@@ -457,9 +497,6 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
             jvm_extra.push("-Dligeirinho.loginDev=true".into());
         }
     }
-    // Java 8 sem Boost: G1 ajustado no lugar do coletor padrão (o Boost já traz o dele).
-    let por_versao = iniciar::flags_por_versao(preparada.componente_java(), &jvm_extra);
-    jvm_extra.extend(por_versao);
     // Notebook com duas placas: o jogo abre na dedicada, sempre e sem perguntar (sem efeito
     // com uma placa só).
     let gpus = ligeirinho_core::gpu::detectar();
@@ -509,7 +546,7 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
         }
     }
     let resultado = tokio::select! {
-        status = filho.wait() => Ok(status.texto()?.code()),
+        status = filho.wait() => Ok(codigo_de_saida(status.texto()?)),
         _ = fechar => {
             let _ = filho.kill().await;
             Ok(None)
@@ -523,6 +560,18 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
         bandeja::mostrar(app);
     }
     resultado
+}
+
+/// Código do processo. No Linux e no macOS, o Java derrubado por um sinal (travou no driver, faltou
+/// memória) não tem código: vira 128 + sinal, como no terminal, para contar como erro.
+fn codigo_de_saida(status: std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status.code().or_else(|| status.signal().map(|s| 128 + s))
+    }
+    #[cfg(not(unix))]
+    status.code()
 }
 
 fn chrono_ms() -> i64 {
@@ -588,7 +637,7 @@ fn iniciar_presenca(jogo: Arc<Jogo>, contas: Arc<Contas>, api: Arc<ApiAmigos>) {
                 let url = format!("{}/saude", client_mod::api().trim_end_matches('/'));
                 let http = http.clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = http.get(url).timeout(std::time::Duration::from_secs(90)).send().await;
+                    let _ = http.get(url).timeout(std::time::Duration::from_secs(90)).enviar_api().await;
                 });
             }
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
@@ -761,22 +810,16 @@ async fn privacidade_apagar(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<A
     Ok(())
 }
 
-/// Envia o relatório do último crash (botão na tela, quando o envio automático está desligado).
+/// Envia o relatório do crash: só pelo botão "Enviar ao suporte".
 #[tauri::command]
-async fn crash_enviar(app: AppHandle, instancia: String, crash: ligeirinho_core::crash::Crash) -> Result<(), String> {
-    enviar_crash(&app, &instancia, &crash).await
-}
-
-async fn enviar_crash(app: &AppHandle, id: &str, c: &ligeirinho_core::crash::Crash) -> Result<(), String> {
-    let (loader, versao, pasta) = instancia(id).ok_or("instância desconhecida")?;
-    let pastas = pastas()?;
-    let client = match (pasta == INSTANCIA_PVP, app.state::<Arc<ClientMod>>().estado.lock().unwrap().clone()) {
+async fn crash_enviar(client: State<'_, Arc<ClientMod>>, instancia: String, crash: ligeirinho_core::crash::Crash) -> Result<(), String> {
+    let (loader, versao, pasta) = self::instancia(&instancia).ok_or("instância desconhecida")?;
+    let client = match (pasta == INSTANCIA_PVP, client.estado.lock().unwrap().clone()) {
         (true, Some(EstadoClient::Pronto { versao, .. })) => Some(versao),
         _ => None,
     };
-    let java = (versao.starts_with("1.") && versao.split('.').nth(1).and_then(|m| m.parse::<u32>().ok()).is_some_and(|m| m <= 16)).then(|| "jre-legacy".to_string());
-    let r = ligeirinho_core::crash::montar(&pastas, &pasta, c, env!("CARGO_PKG_VERSION"), client, &versao, loader.nome(), java);
-    ligeirinho_core::crash::enviar(&net::cliente(), client_mod::api(), &r).await.texto()
+    let r = ligeirinho_core::crash::montar(&crash, env!("CARGO_PKG_VERSION"), &versao, loader.nome());
+    ligeirinho_core::crash::enviar(&net::cliente(), client_mod::api(), &pastas()?, &pasta, &crash, &r, client).await.texto()
 }
 
 #[tauri::command]
@@ -1114,14 +1157,18 @@ fn backup_abrir_pasta(instancia: String) -> Result<(), String> {
 struct ConfigTela {
     config: Config,
     memoria_total_mb: u64,
-    memoria_automatica_mb: u32,
+    /// Memória automática de cada perfil numa versão nova sem mods, para a tela mostrar.
+    memoria_por_perfil: std::collections::BTreeMap<&'static str, u32>,
 }
 
 #[tauri::command]
 fn config_ler() -> Result<ConfigTela, String> {
     let pastas = pastas()?;
     let total = system::memoria_total_mb();
-    Ok(ConfigTela { config: config::ler(&pastas, total), memoria_total_mb: total, memoria_automatica_mb: conteudo::memoria_recomendada(total, 0) })
+    let memoria_por_perfil = [("leve", Perfil::Leve), ("equilibrado", Perfil::Equilibrado), ("maximo", Perfil::Maximo)]
+        .map(|(id, p)| (id, desempenho::memoria_mb(p, total, 21, 0)))
+        .into();
+    Ok(ConfigTela { config: config::ler(&pastas, total), memoria_total_mb: total, memoria_por_perfil })
 }
 
 #[tauri::command]
@@ -1718,9 +1765,18 @@ fn conta_estado() -> Result<Option<conta::Conta>, String> {
     Ok(conta::atual(&pastas()?.raiz))
 }
 
-/// Entra na API com a conta do Minecraft ativa.
+/// Confere a conta do Minecraft ativa na API e entra se ainda não entrou. Sem `forcar`, um
+/// computador que saiu da lista continua fora: entrar de novo é escolha do jogador.
 #[tauri::command]
-async fn conta_entrar(contas: State<'_, Arc<Contas>>) -> Result<Option<conta::Conta>, String> {
+async fn conta_entrar(forcar: bool, contas: State<'_, Arc<Contas>>) -> Result<Option<conta::Conta>, String> {
+    if !forcar && let Some(ativa) = contas.listar().await.texto()?.into_iter().find(|c| c.ativa) {
+        let _vez = ENTRANDO.lock().await;
+        let p = pastas()?;
+        conta::manter_so(&p.raiz, &ativa.id);
+        if let Some(c) = conta::eu(&net::cliente(), client_mod::api(), &p.raiz).await.texto()? {
+            return Ok(Some(c));
+        }
+    }
     entrar_na_api(&contas).await
 }
 
@@ -1753,6 +1809,30 @@ async fn tester_testes(contas: State<'_, Arc<Contas>>) -> Result<Vec<tester::Tes
     com_salvo(&contas, "testes", tester::testes(&http, client_mod::api(), &p)).await.map(|(l, _)| l)
 }
 
+fn ultima_jogada(p: &Pastas) -> Option<Instancia> {
+    instancias::listar(p).into_iter().filter(|i| i.ultimo_jogo.is_some()).max_by(|a, b| a.ultimo_jogo.cmp(&b.ultimo_jogo))
+}
+
+fn log_do_launcher(jogo: &Jogo) -> String {
+    jogo.log.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n")
+}
+
+/// "Relatar um bug": no jogo, a versão e o log saem da última instância jogada; no launcher, do
+/// log dele.
+#[tauri::command]
+async fn bug_relatar(jogo: State<'_, Arc<Jogo>>, bug: ligeirinho_core::suporte::Bug) -> Result<(), String> {
+    let p = pastas()?;
+    let usada = (bug.onde == "jogo").then(|| ultima_jogada(&p)).flatten();
+    let ambiente = ligeirinho_core::suporte::Ambiente {
+        versao_launcher: env!("CARGO_PKG_VERSION").into(),
+        versao_minecraft: usada.as_ref().map(|i| i.versao.clone()),
+        loader: usada.as_ref().map(|i| i.loader.clone()),
+        so: system::descricao(),
+    };
+    let log = log_do_launcher(&jogo);
+    ligeirinho_core::suporte::relatar_bug(&net::cliente(), client_mod::api(),&p, bug, ambiente, usada.map(|i| i.id), log).await.texto()
+}
+
 /// Manda as respostas do checklist. O log e a versão do jogo saem da instância escolhida ou, sem
 /// uma, da última jogada.
 #[tauri::command]
@@ -1760,12 +1840,11 @@ async fn tester_relatar(jogo: State<'_, Arc<Jogo>>, id: String, itens: Vec<teste
     let p = pastas()?;
     let usada = match instancia {
         Some(i) => instancias::achar(&p, &i),
-        None => instancias::listar(&p).into_iter().filter(|i| i.ultimo_jogo.is_some()).max_by(|a, b| a.ultimo_jogo.cmp(&b.ultimo_jogo)),
+        None => ultima_jogada(&p),
     };
-    let log_launcher = jogo.log.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n");
     let envio = tester::Envio {
         teste: &id,
-        log_launcher,
+        log_launcher: log_do_launcher(&jogo),
         sistema: tester::Sistema {
             so: system::descricao(),
             versao_launcher: env!("CARGO_PKG_VERSION").into(),
@@ -2040,6 +2119,12 @@ fn instancias_icone(id: String, icone: String, imagem: Option<String>) -> Result
     instancias::definir_icone(&pastas()?, &id, &icone, imagem.as_deref()).texto()
 }
 
+/// Perfil de desempenho só desta instância; sem `perfil`, ela segue as Configurações.
+#[tauri::command]
+fn instancias_perfil(id: String, perfil: Option<String>) -> Result<Instancia, String> {
+    instancias::definir_perfil(&pastas()?, &id, perfil.as_deref()).texto()
+}
+
 #[tauri::command]
 fn instancias_abrir_pasta(id: String) -> Result<(), String> {
     let i = instancias::achar(&pastas()?, &id).ok_or("Instância não encontrada.")?;
@@ -2149,6 +2234,15 @@ fn jogar_de_fora(app: &AppHandle, id: Option<String>) {
 /// Id deste computador, também passado ao mod (`-Dligeirinho.dispositivo`).
 static DISPOSITIVO: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+/// "Ligeirinho Client 1.0.3" ou, em versão de teste, "Ligeirinho Client 1.0.3 · Teste 6".
+fn titulo_janela() -> String {
+    let versao = env!("CARGO_PKG_VERSION");
+    match versao.split_once("-tester.") {
+        Some((base, n)) => format!("Ligeirinho Client {base} · Teste {n}"),
+        None => format!("Ligeirinho Client {versao}"),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // O launcher quase não faz nada em paralelo: 2 threads de trabalho no lugar de uma por
@@ -2174,6 +2268,11 @@ pub fn run() {
     let client = Arc::new(ClientMod::default());
     let api_amigos = Arc::new(ApiAmigos(Cosmeticos::new(client_mod::api(), net::cliente()).com_sessao(sessao_api)));
     let convites = Arc::new(Convites::default());
+    // O título vai na config: vale também para a janela recriada ao voltar da bandeja.
+    let mut contexto = tauri::generate_context!();
+    for j in &mut contexto.config_mut().app.windows {
+        j.title = titulo_janela();
+    }
     tauri::Builder::default()
         // Precisa vir primeiro: um segundo launcher (atalho com --jogar) entrega os argumentos
         // para o que já está aberto e fecha.
@@ -2191,6 +2290,12 @@ pub fn run() {
         .manage(cosmeticos)
         .manage(convites.clone())
         .setup(move |app| {
+            // Versão mínima: a cada 426 da API e uma vez depois de a tela montar, sem atrasar a abertura.
+            let recusado = app.handle().clone();
+            versao::ao_recusar(move || conferir_minima(&recusado, true));
+            if client_mod::api().starts_with("https://") {
+                depois(app.handle(), 3000, |app| conferir_minima(&app, false));
+            }
             iniciar_presenca(jogo.clone(), contas.clone(), api_amigos.clone());
             iniciar_convites(app.handle().clone(), jogo.clone(), contas.clone(), api_amigos.clone(), convites.clone());
             if let Err(e) = bandeja::criar(
@@ -2256,6 +2361,7 @@ pub fn run() {
             instancias_instalar_ligeirinho,
             atualizacao_verificar,
             atualizacao_instalar,
+            versao_minima,
             config_ler,
             config_gravar,
             sem_conexao_estado,
@@ -2310,6 +2416,7 @@ pub fn run() {
             instancias_remover,
             instancias_abrir_pasta,
             instancias_icone,
+            instancias_perfil,
             instancias_atalho,
             instancias_reparar,
             logs_listar,
@@ -2326,6 +2433,7 @@ pub fn run() {
             privacidade_meus_dados,
             privacidade_apagar,
             crash_enviar,
+            crash_fechar,
             cache_limpar,
             logs_ler,
             logs_publicar,
@@ -2357,6 +2465,7 @@ pub fn run() {
             tester_sair,
             tester_testes,
             tester_relatar,
+            bug_relatar,
             tester_instalar_mod,
             admin_estado,
             admin_entrar,
@@ -2383,7 +2492,7 @@ pub fn run() {
             admin_reenviar,
             admin_aviso
         ])
-        .build(tauri::generate_context!())
+        .build(contexto)
         .expect("erro ao iniciar o Ligeirinho Launcher")
         .run(|app, ev| match ev {
             // A janela foi destruída (bandeja ou "esconder ao jogar"): o launcher continua.

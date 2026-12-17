@@ -18,6 +18,7 @@ use crate::contas::Contas;
 use crate::dispositivo::{Bloqueio, RemotoResumo, SessaoApi, MSG_OUTRO_COMPUTADOR};
 use crate::paths::Pastas;
 use crate::sessao::Sessao;
+use crate::versao::EnviarApi;
 use crate::{Erro, Resultado};
 
 /// Endereço da API: o mesmo do client (`client_mod::API`), com a de produção como padrão no release.
@@ -399,7 +400,7 @@ impl Cosmeticos {
 
     /// Envia e devolve o corpo, transformando falhas em mensagens para a tela.
     async fn enviar(&self, pedido: reqwest::RequestBuilder) -> Resultado<(u16, Vec<u8>)> {
-        let resposta = pedido.send().await.map_err(|_| Erro::ForaDoAr(FORA_DO_AR.into()))?;
+        let resposta = pedido.enviar_api().await.map_err(|_| Erro::ForaDoAr(FORA_DO_AR.into()))?;
         let status = resposta.status().as_u16();
         let corpo = resposta.bytes().await.map_err(|_| Erro::ForaDoAr(FORA_DO_AR.into()))?.to_vec();
         Ok((status, corpo))
@@ -433,7 +434,7 @@ impl Cosmeticos {
         if let Some(e) = etag {
             pedido = pedido.header(reqwest::header::IF_NONE_MATCH, e);
         }
-        let resposta = pedido.send().await.map_err(|_| Erro::ForaDoAr(FORA_DO_AR.into()))?;
+        let resposta = pedido.enviar_api().await.map_err(|_| Erro::ForaDoAr(FORA_DO_AR.into()))?;
         let status = resposta.status().as_u16();
         if status == 304 && etag.is_some() {
             return Ok(None);

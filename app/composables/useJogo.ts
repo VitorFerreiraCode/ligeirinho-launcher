@@ -21,10 +21,18 @@ export interface Crash {
   resumo: string
   arquivo: string
   codigo: number | null
+  memoriaMb?: number | null
+  java?: number | null
 }
 
-/** Relatório anônimo do crash para o Ligeirinho (botão, quando o envio automático está desligado). */
+/** Relatório anônimo do crash para o suporte. Só pelo botão: nada vai sozinho. */
 export const enviarCrash = (instancia: string, crash: Crash) => invoke<void>('crash_enviar', { instancia, crash })
+
+/** Fecha o aviso de crash (e avisa o núcleo, para ele não voltar com a janela). */
+export function fecharCrash() {
+  useJogo().value.crash = null
+  if (noTauri()) void invoke('crash_fechar').catch(() => {})
+}
 
 export const LIMITE_LOG = 1000
 

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { invoke } from '@tauri-apps/api/core'
 import {
-  abrirPastaInstancia, carregarInstancias, criarAtalho, definirIcone, duplicarInstancia, exportarModpack, importarModpack, instalarLigeirinho,
+  abrirPastaInstancia, carregarInstancias, criarAtalho, definirIcone, definirPerfil, duplicarInstancia, exportarModpack, importarModpack, instalarLigeirinho,
   nomeInstancia, removerInstancia, renomearInstancia, rotuloLoader, useInstancias, type Instancia,
 } from '~/composables/useInstancias'
+import { PERFIS, type Perfil } from '~/composables/useConfig'
 import { jogar, useJogo } from '~/composables/useJogo'
 import { noTauri } from '~/composables/useNucleo'
 
@@ -121,6 +122,30 @@ async function confirmarIcone() {
   try {
     await definirIcone(i.id, iconeEditado.value, iconeEditado.value === 'imagem' ? iconeDados.value ?? undefined : undefined)
     trocandoIcone.value = null
+  } catch (e) {
+    erroModal.value = String(e)
+  }
+}
+
+// --- Desempenho ---------------------------------------------------------------------------
+const ajustando = ref<Instancia | null>(null)
+const perfilEditado = ref<Perfil | ''>('')
+const OPCOES_PERFIL = [
+  { id: '' as const, rotulo: _t('Igual às Configurações'), detalhe: _t('Usa o perfil e a memória escolhidos em Configurações.') },
+  ...PERFIS,
+]
+function abrirPerfil(i: Instancia) {
+  menuAberto.value = null
+  perfilEditado.value = i.perfil ?? ''
+  erroModal.value = ''
+  ajustando.value = i
+}
+async function confirmarPerfil() {
+  const i = ajustando.value
+  if (!i) return
+  try {
+    await definirPerfil(i.id, perfilEditado.value || null)
+    ajustando.value = null
   } catch (e) {
     erroModal.value = String(e)
   }
@@ -300,6 +325,7 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
           <div v-if="menuAberto === i.id" class="menu" role="menu">
             <NuxtLink role="menuitem" :to="`/conteudo?instancia=${i.id}`">{{ t('Mods e conteúdo') }}</NuxtLink>
             <button type="button" role="menuitem" @click="abrirIcone(i)">{{ t('Trocar ícone') }}</button>
+            <button type="button" role="menuitem" @click="abrirPerfil(i)">{{ t('Perfil de desempenho') }}</button>
             <button v-if="!i.fixa" type="button" role="menuitem" @click="abrirRenomear(i)">{{ t('Renomear') }}</button>
             <button v-if="!i.fixa" type="button" role="menuitem" :disabled="ocupado || !!trabalhando" @click="ligeirinho(i)">{{ t('Instalar o Ligeirinho') }}</button>
             <button type="button" role="menuitem" @click="duplicar(i)">{{ t('Duplicar') }}</button>
@@ -350,6 +376,21 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
     <template #botoes>
       <button type="button" class="botao-2" @click="trocandoIcone = null">{{ t('Cancelar') }}</button>
       <button type="button" class="botao" :disabled="iconeEditado === 'imagem' && !iconeDados" @click="confirmarIcone()">{{ t('Salvar') }}</button>
+    </template>
+  </Modal>
+
+  <Modal :aberto="!!ajustando" :titulo="t('Desempenho de {nome}', { nome: ajustando ? nomeInstancia(ajustando) : '' })" largo @fechar="ajustando = null">
+    <div class="perfis" role="radiogroup" :aria-label="t('Perfil de desempenho')">
+      <label v-for="o in OPCOES_PERFIL" :key="o.id" class="perfil" :class="{ marcado: perfilEditado === o.id }">
+        <input v-model="perfilEditado" type="radio" name="perfil" :value="o.id">
+        <span><strong>{{ t(o.rotulo) }}</strong><small class="apagado">{{ t(o.detalhe) }}</small></span>
+      </label>
+    </div>
+    <p class="apagado nota">{{ t('Com um perfil próprio, a memória desta instância é sempre automática.') }}</p>
+    <p v-if="erroModal" class="erro" role="alert">{{ erroModal }}</p>
+    <template #botoes>
+      <button type="button" class="botao-2" @click="ajustando = null">{{ t('Cancelar') }}</button>
+      <button type="button" class="botao" @click="confirmarPerfil()">{{ t('Salvar') }}</button>
     </template>
   </Modal>
 
@@ -433,6 +474,14 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
 .encontradas li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid var(--borda); }
 .encontradas li > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .botoes-importar { display: flex; gap: 12px; flex-wrap: wrap; }
+
+.perfis { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.perfil { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border: 1px solid var(--borda-forte); cursor: pointer; }
+.perfil:hover { border-color: var(--lilas); }
+.perfil.marcado { border-color: var(--roxo); background: var(--superficie-2); }
+.perfil input { margin: 3px 0 0; accent-color: var(--roxo); }
+.perfil span { display: flex; flex-direction: column; gap: 2px; }
+.perfil small { font-size: 13px; line-height: 1.45; }
 
 .form { display: flex; flex-direction: column; gap: 16px; }
 .campo { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--apagado); border: 0; padding: 0; margin: 0; }

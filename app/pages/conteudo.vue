@@ -570,7 +570,7 @@ const tamanhoLegivel = (b: number) => (b >= 1048576 ? `${(b / 1048576).toLocaleS
     </template>
   </section>
 
-  <dialog v-if="imagemAberta" class="modal imagem-modal" open aria-label="Imagem" @keydown.esc.stop.prevent="imagemAberta = null" @click.self="imagemAberta = null">
+  <dialog v-if="imagemAberta" class="modal imagem-modal" open :aria-label="t('Imagem')" @keydown.esc.stop.prevent="imagemAberta = null" @click.self="imagemAberta = null">
     <img :src="imagemAberta.url" :alt="imagemAberta.titulo ?? ''">
     <p v-if="imagemAberta.titulo" class="apagado">{{ imagemAberta.titulo }}</p>
     <button type="button" class="botao-2" autofocus @click="imagemAberta = null">{{ t('Fechar') }}</button>

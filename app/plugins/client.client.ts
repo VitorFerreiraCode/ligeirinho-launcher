@@ -1,7 +1,7 @@
 // Estado do Ligeirinho Client e procura por atualização do launcher, uma vez ao abrir.
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { agendarAtualizacao, useAtualizacao, useClient, type Atualizacao, type EstadoClient } from '~/composables/useClient'
+import { agendarAtualizacao, useAtualizacao, useClient, useVersaoMinima, type Atualizacao, type EstadoClient } from '~/composables/useClient'
 import { useJogo } from '~/composables/useJogo'
 import { noTauri } from '~/composables/useNucleo'
 
@@ -9,6 +9,14 @@ export default defineNuxtPlugin(async () => {
   if (!noTauri()) return
   const client = useClient()
   const atualizacao = useAtualizacao()
+
+  // Sem await: a conferência da versão mínima não entra no caminho de abertura.
+  const minima = useVersaoMinima()
+  type Minima = NonNullable<typeof minima.value>
+  void listen<Minima>('versao-minima', ({ payload }) => (minima.value = payload))
+    .then(() => invoke<Minima | null>('versao_minima'))
+    .then((m) => { if (m) minima.value = m })
+    .catch(() => {})
 
   await listen<EstadoClient>('client-estado', ({ payload }) => {
     client.value = payload

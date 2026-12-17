@@ -13,6 +13,8 @@ use crate::cosmeticos::Cosmeticos as Api;
 use crate::Resultado;
 
 const ARQUIVO: &str = "dispositivo-ligeirinho.json";
+/// Cabeçalho com o id deste computador nas chamadas de conta e de tester.
+pub(crate) const CABECALHO: &str = "X-Ligeirinho-Dispositivo";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Dispositivo {

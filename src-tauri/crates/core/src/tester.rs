@@ -17,6 +17,7 @@ use serde_json::Value;
 use crate::conta::{self, data, nulo};
 use crate::contas::cofre;
 use crate::paths::Pastas;
+use crate::versao::EnviarApi;
 use crate::{Erro, Resultado};
 
 /// Tag fixa da release que guarda o `latest.json` do canal tester.
@@ -30,7 +31,7 @@ const LOG_MAX: usize = 2 * 1024 * 1024;
 const LOG_LEITURA_MAX: u64 = 16 * 1024 * 1024;
 const TEMPO_MAX: Duration = Duration::from_secs(20);
 /// Prints e log podem demorar numa conexão lenta.
-const TEMPO_ENVIO: Duration = Duration::from_secs(180);
+pub(crate) const TEMPO_ENVIO: Duration = Duration::from_secs(180);
 
 /// O que fica no disco: o token só cifrado.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -262,8 +263,9 @@ async fn pedido(http: &reqwest::Client, api: &str, pastas: &Pastas, metodo: Meth
         return Err(Erro::Api("O modo tester não está ativo.".into()));
     }
     for (e_conta, token) in da_conta.into_iter().chain(antigo) {
-        let req = http.request(metodo.clone(), format!("{}{caminho}", base(api))).bearer_auth(token).timeout(TEMPO_MAX);
-        let resp = montar(req).send().await.map_err(sem_conexao)?;
+        let este = crate::dispositivo::deste(&pastas.raiz).id;
+        let req = http.request(metodo.clone(), format!("{}{caminho}", base(api))).header(crate::dispositivo::CABECALHO, este).bearer_auth(token).timeout(TEMPO_MAX);
+        let resp = montar(req).enviar_api().await.map_err(sem_conexao)?;
         if matches!(resp.status().as_u16(), 401 | 403) {
             if e_conta {
                 let _ = conta::eu(http, api, &pastas.raiz).await;
@@ -330,16 +332,16 @@ fn validar_resposta(r: &Resposta) -> Resultado<String> {
     Ok(mensagem.to_string())
 }
 
-/// Arquivo do multipart do relato.
-struct Arquivo {
-    campo: String,
-    nome: String,
-    mime: &'static str,
-    bytes: Vec<u8>,
+/// Arquivo do multipart do relato (também do suporte: crash e bug).
+pub(crate) struct Arquivo {
+    pub campo: String,
+    pub nome: String,
+    pub mime: &'static str,
+    pub bytes: Vec<u8>,
 }
 
 /// Print em data URL: confere o tamanho e o formato pelos bytes, não pelo que a URL diz.
-fn ler_print(item: &str, url: &str) -> Resultado<Arquivo> {
+pub(crate) fn ler_print(item: &str, url: &str) -> Resultado<Arquivo> {
     let invalida = || Erro::Validacao("O print precisa ser uma imagem PNG, JPG ou WebP.".into());
     let (_, dados) = url.split_once(";base64,").ok_or_else(invalida)?;
     let bytes = base64::engine::general_purpose::STANDARD.decode(dados).map_err(|_| invalida())?;
@@ -369,7 +371,7 @@ fn ler_fim(arquivo: &Path) -> Option<String> {
 }
 
 /// Log que acompanha o relato: o `latest.log` da instância usada; sem ele, o do launcher.
-fn escolher_log(pastas: &Pastas, instancia: Option<&str>, launcher: &str) -> Option<String> {
+pub(crate) fn escolher_log(pastas: &Pastas, instancia: Option<&str>, launcher: &str) -> Option<String> {
     instancia
         .and_then(|i| ler_fim(&pastas.instancia(i).join("logs").join("latest.log")))
         .or_else(|| Some(launcher.to_string()).filter(|t| !t.trim().is_empty()))
@@ -383,7 +385,7 @@ fn comprimir(texto: &str) -> Vec<u8> {
 }
 
 /// Tira os dados sensíveis e, acima de 2 MB, comprime (cortando o início se ainda não couber).
-fn preparar_log(texto: &str) -> Arquivo {
+pub(crate) fn preparar_log(texto: &str) -> Arquivo {
     let limpo = crate::logs::limpar(texto);
     if limpo.len() <= LOG_MAX {
         return Arquivo { campo: "log".into(), nome: "latest.log".into(), mime: "text/plain", bytes: limpo.into_bytes() };
@@ -419,7 +421,7 @@ fn montar_relato(respostas: &[Resposta], sistema: &Sistema, log: Option<String>)
     Ok((serde_json::json!({ "itens": itens, "sistema": sistema }).to_string(), arquivos))
 }
 
-fn formulario(json: &str, arquivos: &[Arquivo]) -> reqwest::multipart::Form {
+pub(crate) fn formulario(json: &str, arquivos: &[Arquivo]) -> reqwest::multipart::Form {
     arquivos.iter().fold(reqwest::multipart::Form::new().text("json", json.to_string()), |form, a| {
         let parte = reqwest::multipart::Part::bytes(a.bytes.clone()).file_name(a.nome.clone()).mime_str(a.mime).expect("mime fixo é válido");
         form.part(a.campo.clone(), parte)

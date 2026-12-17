@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
 use crate::paths::Pastas;
+use crate::versao::EnviarApi;
 use crate::{Erro, Resultado};
 
 /// API de produção (Render), usada quando a compilação não traz `LIGEIRINHO_API_URL`.
@@ -317,7 +318,7 @@ pub async fn manifesto(http: &reqwest::Client, url: &str) -> Resultado<Manifesto
     let resp = http
         .get(&url)
         .timeout(Duration::from_secs(10))
-        .send()
+        .enviar_api()
         .await
         .and_then(|r| r.error_for_status())
         .map_err(erro_rede)?;

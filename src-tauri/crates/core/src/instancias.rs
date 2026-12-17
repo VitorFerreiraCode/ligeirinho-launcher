@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::desempenho::Perfil;
 use crate::paths::Pastas;
 use crate::{Erro, Resultado};
 
@@ -14,6 +15,8 @@ const ARQUIVO: &str = "instancia-ligeirinho.json";
 /// Ícone escolhido (`bloco:<nome>` ou `imagem`), igual para prontas e criadas.
 const ARQUIVO_ICONE: &str = "icone-ligeirinho.txt";
 const IMAGEM_ICONE: &str = "icone.png";
+/// Perfil de desempenho escolhido só para a instância (sem o arquivo, vale o das Configurações).
+const ARQUIVO_PERFIL: &str = "perfil-ligeirinho.txt";
 /// Última vez e tempo total jogado. Fica fora do `instancia-ligeirinho.json`, como o ícone.
 const ARQUIVO_JOGADO: &str = "jogado-ligeirinho.json";
 
@@ -96,6 +99,9 @@ pub struct Instancia {
     /// Tempo total com o jogo aberto, em segundos.
     #[serde(default, skip_deserializing)]
     pub tempo_jogado_s: u64,
+    /// Perfil de desempenho só desta instância; `None` segue as Configurações.
+    #[serde(default, skip_deserializing)]
+    pub perfil: Option<String>,
 }
 
 fn fixas() -> [Instancia; 2] {
@@ -112,6 +118,7 @@ fn fixas() -> [Instancia; 2] {
         icone_dados: None,
         ultimo_jogo: None,
         tempo_jogado_s: 0,
+        perfil: None,
     };
     [
         f("pvp-classico", "PvP clássico", "1.8.9", "forge", "Ligeirinho Client com seus mods Forge de PvP.", "bloco:obsidiana"),
@@ -135,6 +142,7 @@ fn com_icone(p: &Pastas, mut i: Instancia) -> Instancia {
     let jogado = ler_jogado(&pasta);
     i.ultimo_jogo = jogado.ultimo;
     i.tempo_jogado_s = jogado.total_s;
+    i.perfil = std::fs::read_to_string(pasta.join(ARQUIVO_PERFIL)).ok().map(|t| t.trim().to_string()).filter(|t| Perfil::de_texto(t).is_some());
     match std::fs::read_to_string(pasta.join(ARQUIVO_ICONE)).map(|t| t.trim().to_string()) {
         Ok(t) if t == "imagem" => match std::fs::read(pasta.join(IMAGEM_ICONE)) {
             Ok(png) => {
@@ -180,6 +188,23 @@ pub fn definir_icone(p: &Pastas, id: &str, icone: &str, imagem: Option<&str>) ->
     let destino = pasta.join(ARQUIVO_ICONE);
     std::fs::write(&destino, icone).map_err(|e| Erro::io(&destino, e))?;
     achar(p, id).ok_or_else(|| Erro::Validacao("Instância não encontrada.".into()))
+}
+
+/// Perfil de desempenho só desta instância; `None` volta a seguir as Configurações.
+pub fn definir_perfil(p: &Pastas, id: &str, perfil: Option<&str>) -> Resultado<Instancia> {
+    let nao_achou = || Erro::Validacao("Instância não encontrada.".into());
+    let pasta = p.instancia(&achar(p, id).ok_or_else(nao_achou)?.id);
+    match perfil {
+        None => {
+            let destino = pasta.join(ARQUIVO_PERFIL);
+            if destino.exists() {
+                std::fs::remove_file(&destino).map_err(|e| Erro::io(&destino, e))?;
+            }
+        }
+        Some(t) if Perfil::de_texto(t).is_some() => crate::arquivos::gravar_na_pasta(&pasta, ARQUIVO_PERFIL, t.as_bytes().to_vec())?,
+        Some(_) => return Err(Erro::Validacao("Perfil de desempenho desconhecido.".into())),
+    }
+    achar(p, id).ok_or_else(nao_achou)
 }
 
 fn gravar(p: &Pastas, i: &Instancia) -> Resultado<()> {
@@ -284,6 +309,7 @@ pub fn criar(p: &Pastas, nome: &str, versao: &str, loader: &str, modpack: Option
         icone_dados: None,
         ultimo_jogo: None,
         tempo_jogado_s: 0,
+        perfil: None,
     };
     gravar(p, &i)?;
     Ok(i)
@@ -473,6 +499,18 @@ mod testes {
         // Duplicar leva o ícone junto.
         let c = duplicar(&p, &i.id).unwrap();
         assert_eq!(achar(&p, &c.id).unwrap().icone, "bloco:diamante");
+    }
+
+    #[test]
+    fn perfil_por_instancia() {
+        let (_dir, p, i) = com_instancia("Teste");
+        assert_eq!(i.perfil, None);
+        assert_eq!(definir_perfil(&p, &i.id, Some("leve")).unwrap().perfil.as_deref(), Some("leve"));
+        // As prontas também aceitam, mesmo sem a pasta criada.
+        assert_eq!(definir_perfil(&p, "pvp-classico", Some("maximo")).unwrap().perfil.as_deref(), Some("maximo"));
+        assert!(definir_perfil(&p, &i.id, Some("turbo")).is_err());
+        assert_eq!(definir_perfil(&p, &i.id, None).unwrap().perfil, None);
+        assert!(definir_perfil(&p, "../fora", Some("leve")).is_err());
     }
 
     #[test]
