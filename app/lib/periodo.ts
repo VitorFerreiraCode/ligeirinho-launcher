@@ -32,3 +32,7 @@ export function eventosAnteriores<T extends Periodo & { evento?: string | null }
   }
   return [...eventos.values()].sort((a, b) => Date.parse(b.ate) - Date.parse(a.ate))
 }
+
+/** Itens que precisam de miniatura agora: os da aba e, só com a linha aberta, os dos eventos anteriores. */
+export const itensNaTela = <T>(daAba: T[], anteriores: EventoAnterior<T>[], abertos: boolean): T[] =>
+  abertos ? [...daAba, ...anteriores.flatMap((e) => e.itens)] : daAba

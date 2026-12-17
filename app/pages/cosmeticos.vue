@@ -3,7 +3,7 @@ import { contaAtiva, useContas } from '~/composables/useContas'
 import { atualizarCosmeticos, carregarCosmeticos, desenharMiniatura, equipadosDe, equipar, INSIGNIA_PADRAO, nomeEvento, oQueLibera, TIPOS, useCosmeticos, type ItemCatalogo, type TipoCosmetico } from '~/composables/useCosmeticos'
 import { localidade } from '~/composables/useIdioma'
 import { noTauri } from '~/composables/useNucleo'
-import { eventosAnteriores, noPeriodo } from '~/lib/periodo'
+import { eventosAnteriores, itensNaTela, noPeriodo } from '~/lib/periodo'
 
 const estado = useCosmeticos()
 const contas = useContas()
@@ -116,7 +116,7 @@ async function alternar() {
 // o núcleo limita os downloads juntos.
 const desenhando = new Set<string>()
 watch(
-  () => [...daAba.value, ...(anterioresAbertos.value ? anteriores.value.flatMap((e) => e.itens) : [])].filter((i) => !miniaturas.value[i.id] && !semMiniatura.value.has(i.id)),
+  () => itensNaTela(daAba.value, anteriores.value, anterioresAbertos.value).filter((i) => !miniaturas.value[i.id] && !semMiniatura.value.has(i.id)),
   (faltam) => {
     for (const i of faltam) {
       if (desenhando.has(i.id)) continue
