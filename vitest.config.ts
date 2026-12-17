@@ -15,11 +15,11 @@ const componentes = {
   },
 }
 
-// Testes unitários do app (sem Nuxt nem Tauri).
+// Testes unitários do app (sem Nuxt nem Tauri) e dos scripts dos workflows.
 export default defineConfig({
   plugins: [componentes],
   test: {
-    include: ['app/**/*.test.ts'],
+    include: ['app/**/*.test.ts', '.github/scripts/*.test.mjs'],
     environment: 'node',
   },
 })
