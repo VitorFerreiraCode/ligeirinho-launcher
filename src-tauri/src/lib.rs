@@ -15,7 +15,7 @@ use ligeirinho_core::contas::{CodigoDispositivo, Conta, Contas};
 use ligeirinho_core::conteudo::{self, Alvo, Instalado, Pagina};
 use ligeirinho_core::instancias::{self, Instancia};
 use ligeirinho_core::modpack;
-use ligeirinho_core::cosmeticos::{self, Catalogo, Cosmeticos, Equipados, Eu, Tipo};
+use ligeirinho_core::cosmeticos::{Catalogo, Cosmeticos, Equipados, Eu, Tipo};
 use ligeirinho_core::iniciar::{self, Etapa, Opcoes};
 use ligeirinho_core::loaders::{self, Loader};
 use ligeirinho_core::log4j::Conversor;
@@ -435,8 +435,8 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
         } else {
             // Cosméticos online (beta): o mod pega tudo da API e vê os de quem também usa o Ligeirinho.
             // Com "online" desligado (Privacidade), o mod não fala com a API e os cosméticos ficam desligados.
-            if client_mod::API.starts_with("https://") {
-                jvm_extra.push(format!("-Dligeirinho.api={}", client_mod::API.trim_end_matches('/')));
+            if client_mod::api().starts_with("https://") {
+                jvm_extra.push(format!("-Dligeirinho.api={}", client_mod::api().trim_end_matches('/')));
             }
             if !cfg.online {
                 jvm_extra.push("-Dligeirinho.online=false".into());
@@ -582,9 +582,9 @@ fn iniciar_presenca(jogo: Arc<Jogo>, contas: Arc<Contas>, api: Arc<ApiAmigos>) {
             // Mantém a API acordada enquanto o launcher está aberto: no plano grátis do Render ela dorme
             // depois de 15 min sem pedidos e leva até 1 min para voltar. Um GET leve ao abrir (acorda antes
             // de o jogo precisar) e a cada 10 min; a presença acima já conta quando há conta logada.
-            if cfg.online && client_mod::API.starts_with("https://") && ultimo_ping.elapsed() >= std::time::Duration::from_secs(600) {
+            if cfg.online && client_mod::api().starts_with("https://") && ultimo_ping.elapsed() >= std::time::Duration::from_secs(600) {
                 ultimo_ping = std::time::Instant::now();
-                let url = format!("{}/saude", client_mod::API.trim_end_matches('/'));
+                let url = format!("{}/saude", client_mod::api().trim_end_matches('/'));
                 let http = http.clone();
                 tauri::async_runtime::spawn(async move {
                     let _ = http.get(url).timeout(std::time::Duration::from_secs(90)).send().await;
@@ -739,7 +739,7 @@ async fn enviar_crash(app: &AppHandle, id: &str, c: &ligeirinho_core::crash::Cra
     };
     let java = (versao.starts_with("1.") && versao.split('.').nth(1).and_then(|m| m.parse::<u32>().ok()).is_some_and(|m| m <= 16)).then(|| "jre-legacy".to_string());
     let r = ligeirinho_core::crash::montar(&pastas, &pasta, c, env!("CARGO_PKG_VERSION"), client, &versao, loader.nome(), java);
-    ligeirinho_core::crash::enviar(&net::cliente(), client_mod::API, &r).await.texto()
+    ligeirinho_core::crash::enviar(&net::cliente(), client_mod::api(), &r).await.texto()
 }
 
 #[tauri::command]
@@ -1095,6 +1095,8 @@ fn config_gravar(config: Config) -> Result<Config, String> {
     // O vínculo só muda por discord_vincular/discord_desvincular. A cópia da tela vem sem o token
     // (ou velha): gravá-la apagaria o token logo depois de vincular.
     c.discord_vinculo = anterior.discord_vinculo.clone();
+    // Só muda por servidor_teste_gravar, que confere o endereço e o acesso.
+    c.servidor_teste = anterior.servidor_teste.clone();
     if c.online != anterior.online || c.mostrar_servidor != anterior.mostrar_servidor || c.relatorio_crash != anterior.relatorio_crash {
         c.escolha_privacidade = Some(ligeirinho_core::config::RegistroEscolhaPrivacidade::agora(
             c.online, c.mostrar_servidor, c.relatorio_crash,
@@ -1102,6 +1104,48 @@ fn config_gravar(config: Config) -> Result<Config, String> {
     }
     config::gravar(&pastas, &c).texto()?;
     Ok(c)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ServidorTeste {
+    /// Tester ou maior: só então a opção aparece.
+    permitido: bool,
+    /// Endereço em uso agora. `None` = servidor normal.
+    em_uso: Option<&'static str>,
+}
+
+#[tauri::command]
+fn servidor_teste_ler() -> Result<ServidorTeste, String> {
+    Ok(ServidorTeste {
+        permitido: ligeirinho_core::tester::pode_usar_servidor_teste(&pastas()?),
+        em_uso: client_mod::em_teste().then(client_mod::api),
+    })
+}
+
+/// Troca a API (vazio = a normal) e reabre o launcher.
+#[tauri::command]
+fn servidor_teste_gravar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, url: String) -> Result<(), String> {
+    let pastas = pastas()?;
+    if jogo.fechar.lock().unwrap().is_some() {
+        return Err("Feche o jogo antes de trocar de servidor.".into());
+    }
+    let novo = if url.trim().is_empty() { None } else { Some(client_mod::validar_servidor_teste(&url).texto()?) };
+    if novo.is_some() && !ligeirinho_core::tester::pode_usar_servidor_teste(&pastas) {
+        return Err("Só testers podem usar o servidor de teste.".into());
+    }
+    let mut c = config::ler(&pastas, system::memoria_total_mb());
+    c.servidor_teste = novo;
+    config::gravar(&pastas, &c).texto()?;
+    app.restart();
+}
+
+/// O vínculo do Discord é da API de produção: no servidor de teste ele não muda.
+fn vinculo_liberado() -> Result<(), String> {
+    if client_mod::em_teste() {
+        return Err("O Discord fica desligado no servidor de teste. Volte ao servidor normal em Configurações, Avançado.".into());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1220,6 +1264,7 @@ static VINCULO_EM_CURSO: Mutex<Option<oneshot::Sender<()>>> = Mutex::new(None);
 /// Vincula o Discord: abre o navegador, espera a autorização e salva o vínculo na config.
 #[tauri::command]
 async fn discord_vincular(app: AppHandle) -> Result<ligeirinho_core::discord::ResultadoVinculo, String> {
+    vinculo_liberado()?;
     let id = presenca::DISCORD_ID.unwrap_or_default();
     let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
     let (tx, rx) = oneshot::channel();
@@ -1231,7 +1276,7 @@ async fn discord_vincular(app: AppHandle) -> Result<ligeirinho_core::discord::Re
         *em_curso = Some(tx);
     }
     let abrir = move |url: &str| abrir_login(&app, "discord", url);
-    let r = ligeirinho_core::discord::vincular(&net::cliente(), client_mod::API, id, &abrir, rx).await;
+    let r = ligeirinho_core::discord::vincular(&net::cliente(), client_mod::api(), id, &abrir, rx).await;
     VINCULO_EM_CURSO.lock().unwrap().take();
     esquecer_link("discord");
     let mut r = r.map_err(|e| e.to_string())?;
@@ -1269,12 +1314,13 @@ fn discord_cancelar() {
 /// Apaga o vínculo daqui e avisa a API (se ela não responder, tudo bem).
 #[tauri::command]
 async fn discord_desvincular() -> Result<(), String> {
+    vinculo_liberado()?;
     let pastas = Pastas::padrao().map_err(|e| e.to_string())?;
     let mut c = config::ler(&pastas, system::memoria_total_mb());
     let Some(v) = c.discord_vinculo.take() else { return Ok(()) };
     config::gravar(&pastas, &c).map_err(|e| e.to_string())?;
     // Sem vínculo, sem painel de admin.
-    ligeirinho_core::admin::sair(&net::cliente(), client_mod::API, &pastas).await;
+    ligeirinho_core::admin::sair(&net::cliente(), client_mod::api(), &pastas).await;
     // Sem o cofre ou com o token ilegível, não há o que mandar: a API recusa e o vínculo some só daqui.
     let token = match v.token_vinculo.as_deref() {
         Some(cifrado) => {
@@ -1286,7 +1332,7 @@ async fn discord_desvincular() -> Result<(), String> {
         }
         None => None,
     };
-    ligeirinho_core::discord::desvincular(&net::cliente(), client_mod::API, &v.id, token.as_deref()).await;
+    ligeirinho_core::discord::desvincular(&net::cliente(), client_mod::api(), &v.id, token.as_deref()).await;
     Ok(())
 }
 
@@ -1560,7 +1606,7 @@ fn tester_estado() -> Result<Option<tester::Acesso>, String> {
 #[tauri::command]
 async fn tester_eu() -> Result<Option<tester::Acesso>, String> {
     let p = pastas()?;
-    match tester::eu(&net::cliente(), client_mod::API, &p).await {
+    match tester::eu(&net::cliente(), client_mod::api(), &p).await {
         Ok(a) => Ok(a),
         // Sem internet: segue com o que está guardado.
         Err(_) if tester::ativo(&p) => Ok(tester::acesso(&p)),
@@ -1582,7 +1628,7 @@ async fn entrar_na_api(contas: &Contas) -> Result<Option<conta::Conta>, String> 
     };
     conta::manter_so(&p.raiz, &ativa.id);
     let Some(sessao) = contas.sessao_para_jogar().await.texto()? else { return Ok(None) };
-    conta::entrar(&net::cliente(), client_mod::API, &p.raiz, &sessao).await.map(Some).texto()
+    conta::entrar(&net::cliente(), client_mod::api(), &p.raiz, &sessao).await.map(Some).texto()
 }
 
 /// Última conta da API conhecida (sem rede). `None` = ninguém entrou.
@@ -1612,12 +1658,12 @@ async fn conta_ativar_key(key: String, contas: State<'_, Arc<Contas>>) -> Result
     let p = pastas()?;
     let http = net::cliente();
     let discord = config::ler(&p, system::memoria_total_mb()).discord_vinculo.map(|v| v.id);
-    if let Some(a) = conta::ativar(&http, client_mod::API, &p.raiz, &key, discord.as_deref()).await.texto()? {
+    if let Some(a) = conta::ativar(&http, client_mod::api(), &p.raiz, &key, discord.as_deref()).await.texto()? {
         return Ok(a);
     }
     // Sem token ou com ele vencido: entra de novo e repete uma vez.
     entrar_na_api(&contas).await?.ok_or("Entre com uma conta do Minecraft antes de ativar a key.")?;
-    conta::ativar(&http, client_mod::API, &p.raiz, &key, discord.as_deref())
+    conta::ativar(&http, client_mod::api(), &p.raiz, &key, discord.as_deref())
         .await
         .texto()?
         .ok_or_else(|| "O servidor não confirmou a sua conta. Tente de novo daqui a pouco.".into())
@@ -1631,7 +1677,7 @@ fn tester_sair() -> Result<(), String> {
 
 #[tauri::command]
 async fn tester_testes() -> Result<Vec<tester::Teste>, String> {
-    tester::testes(&net::cliente(), client_mod::API, &pastas()?).await.texto()
+    tester::testes(&net::cliente(), client_mod::api(), &pastas()?).await.texto()
 }
 
 /// Manda as respostas do checklist. O log e a versão do jogo saem da instância escolhida ou, sem
@@ -1655,7 +1701,7 @@ async fn tester_relatar(jogo: State<'_, Arc<Jogo>>, id: String, itens: Vec<teste
         },
         instancia: usada.map(|i| i.id),
     };
-    tester::relatar(&net::cliente(), client_mod::API, &p, envio, itens).await.texto()
+    tester::relatar(&net::cliente(), client_mod::api(), &p, envio, itens).await.texto()
 }
 
 /// Instala a versão de teste do mod (manifesto do teste, mesmo formato com `variantes`).
@@ -1664,7 +1710,7 @@ async fn tester_instalar_mod(instancia: String, manifesto: String) -> Result<Ins
     if !tester::ativo(&pastas()?) {
         return Err("O modo tester não está ativo.".into());
     }
-    if !tester::manifesto_permitido(&manifesto, client_mod::API) {
+    if !tester::manifesto_permitido(&manifesto, client_mod::api()) {
         return Err("O endereço da versão de teste não é seguro.".into());
     }
     instalar_ligeirinho_de(&instancia, &manifesto).await
@@ -1677,7 +1723,7 @@ use ligeirinho_core::admin;
 /// Roda um pedido do painel com a conexão e as pastas do launcher.
 macro_rules! no_painel {
     ($metodo:ident($($arg:expr),*)) => {
-        admin::Painel { http: &net::cliente(), api: client_mod::API, pastas: &pastas()? }.$metodo($($arg),*).await.texto()
+        admin::Painel { http: &net::cliente(), api: client_mod::api(), pastas: &pastas()? }.$metodo($($arg),*).await.texto()
     };
 }
 
@@ -1691,14 +1737,15 @@ fn admin_estado() -> Result<Option<admin::Acesso>, String> {
 #[tauri::command]
 async fn admin_entrar() -> Result<admin::Acesso, String> {
     let p = pastas()?;
-    let vinculo = config::ler(&p, system::memoria_total_mb()).discord_vinculo;
+    // O token do vínculo é de produção: não vai para o servidor de teste.
+    let vinculo = config::ler(&p, system::memoria_total_mb()).discord_vinculo.filter(|_| !client_mod::em_teste());
     let conta = ligeirinho_core::conta::token(&p.raiz);
-    admin::entrar(&net::cliente(), client_mod::API, &p, conta.as_deref(), vinculo.as_ref()).await.texto()
+    admin::entrar(&net::cliente(), client_mod::api(), &p, conta.as_deref(), vinculo.as_ref()).await.texto()
 }
 
 #[tauri::command]
 async fn admin_sair() -> Result<(), String> {
-    admin::sair(&net::cliente(), client_mod::API, &pastas()?).await;
+    admin::sair(&net::cliente(), client_mod::api(), &pastas()?).await;
     Ok(())
 }
 
@@ -2052,14 +2099,16 @@ pub fn run() {
     let jogo = Arc::new(Jogo::default());
     let pastas = Pastas::padrao().expect("pasta de dados do sistema");
     ligeirinho_core::download::usar_cache(&pastas.raiz);
+    // Antes de qualquer pedido: decide com qual API o launcher fala até fechar.
+    client_mod::usar_servidor_teste(&pastas, config::ler(&pastas, system::memoria_total_mb()).servidor_teste.as_deref());
     // Este computador para a API (até 2 por conta, um ativo por vez; decisão 0024).
     let este = ligeirinho_core::dispositivo::deste(&pastas.raiz);
     let _ = DISPOSITIVO.set(este.id.clone());
     let sessao_api = Arc::new(ligeirinho_core::dispositivo::SessaoApi::new(este));
     let contas = Arc::new(Contas::new(pastas, net::cliente()));
-    let cosmeticos = Arc::new(Cosmeticos::new(cosmeticos::API_URL, net::cliente()).com_sessao(sessao_api.clone()));
+    let cosmeticos = Arc::new(Cosmeticos::new(client_mod::api(), net::cliente()).com_sessao(sessao_api.clone()));
     let client = Arc::new(ClientMod::default());
-    let api_amigos = Arc::new(ApiAmigos(Cosmeticos::new(client_mod::API, net::cliente()).com_sessao(sessao_api)));
+    let api_amigos = Arc::new(ApiAmigos(Cosmeticos::new(client_mod::api(), net::cliente()).com_sessao(sessao_api)));
     let convites = Arc::new(Convites::default());
     // O título vai na config: vale também para a janela recriada ao voltar da bandeja.
     let mut contexto = tauri::generate_context!();
@@ -2150,6 +2199,8 @@ pub fn run() {
             atualizacao_instalar,
             config_ler,
             config_gravar,
+            servidor_teste_ler,
+            servidor_teste_gravar,
             amigos_listar,
             amigos_pedir,
             amigos_responder,
