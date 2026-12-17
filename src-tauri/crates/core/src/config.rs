@@ -81,7 +81,7 @@ pub struct Config {
     pub discord_vinculo: Option<VinculoDiscord>,
     /// Já perguntamos se a pessoa quer vincular o Discord (o convite único para quem já usava o app).
     pub discord_perguntado: bool,
-    /// API de teste de um PR (só para tester ou maior). None = a de sempre.
+    /// API de teste de um PR (só para admin ou owner). None = a de sempre.
     pub servidor_teste: Option<String>,
 }
 

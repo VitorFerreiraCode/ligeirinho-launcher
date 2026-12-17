@@ -5,15 +5,16 @@ const emit = defineEmits<{ fechar: [] }>()
 const caixa = ref<HTMLDialogElement | null>(null)
 const id = useId()
 
-watch(
-  () => props.aberto,
-  async (a) => {
-    await nextTick()
-    if (a && !caixa.value?.open) caixa.value?.showModal()
-    else if (!a && caixa.value?.open) caixa.value.close()
-  },
-  { immediate: true },
-)
+function sincronizar() {
+  const d = caixa.value
+  if (!d) return
+  if (props.aberto && !d.open) d.showModal()
+  else if (!props.aberto && d.open) d.close()
+}
+// Telas Lazy já nascem abertas e montam fora do ciclo do Vue: um nextTick no setup roda antes de o
+// <dialog> existir e o modal nunca abria. No onMounted ele sempre existe.
+onMounted(sincronizar)
+watch(() => props.aberto, sincronizar, { flush: 'post' })
 </script>
 
 <template>

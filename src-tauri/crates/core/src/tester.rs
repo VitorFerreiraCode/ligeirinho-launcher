@@ -177,10 +177,13 @@ pub fn ativo(pastas: &Pastas) -> bool {
     crate::client_mod::em_teste() || conta_tester(pastas).is_some() || ler(pastas).is_some()
 }
 
-/// Tester ou maior pode apontar o launcher para a API de um PR.
+/// Só admin ou owner aponta o launcher para a API de um PR. Já no servidor de teste vale sempre: o
+/// cargo é o da conta normal, conferido ao abrir, e a conta de lá começa sem cargo.
 pub fn pode_usar_servidor_teste(pastas: &Pastas) -> bool {
-    let equipe = |c: conta::Conta| ["dev", "admin", "owner"].iter().any(|n| c.tem_cargo(n));
-    ativo(pastas) || conta::atual(&pastas.raiz).is_some_and(equipe) || crate::admin::acesso(pastas).is_some()
+    let manda = |n: &str| matches!(n, "admin" | "owner");
+    crate::client_mod::em_teste()
+        || conta::atual(&pastas.raiz).is_some_and(|c| c.cargos.iter().any(|n| manda(n)))
+        || crate::admin::acesso(pastas).is_some_and(|a| manda(&a.nivel))
 }
 
 /// Nome e data do acesso, sem tocar na rede.

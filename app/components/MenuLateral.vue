@@ -71,6 +71,9 @@ watch(
       <Icone nome="admin" :tamanho="17" />{{ t('Admin') }}
     </NuxtLink>
     <div class="espaco" />
+    <button type="button" class="item bug" aria-haspopup="dialog" @click="relatando = true">
+      <Icone nome="bug" :tamanho="17" />{{ t('Relatar um bug') }}
+    </button>
     <NuxtLink v-for="i in rodape" :key="i.para" :to="i.para" class="item" exact-active-class="ativo">
       <Icone :nome="i.icone" :tamanho="17" />{{ t(i.rotulo) }}
     </NuxtLink>
@@ -86,7 +89,6 @@ watch(
         Ligeirinho Client {{ versao.base }}
         <span v-if="versao.teste" class="teste">{{ t('Teste {n}', { n: versao.teste }) }}</span>
       </p>
-      <button type="button" class="bug" :title="t('Relatar um bug')" :aria-label="t('Relatar um bug')" @click="relatando = true"><Icone nome="bug" :tamanho="16" /></button>
     </div>
   </nav>
 </template>
@@ -96,13 +98,12 @@ watch(
 .marca { display: flex; align-items: center; gap: 10px; padding: 0 8px 14px; color: var(--texto); text-decoration: none; }
 .marca .titulo { font-size: 19px; }
 .item { flex: none; display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 6px 10px 6px 13px; font-size: 14px; line-height: 1.3; color: var(--apagado); text-decoration: none; }
-.item:hover { color: var(--texto); background: #17131f; }
+.item.bug { width: 100%; background: none; border: 0; font-family: inherit; text-align: left; cursor: pointer; }
+.item:hover, .item.bug:hover { color: var(--texto); background: #17131f; }
 .item.ativo { color: var(--texto); background: var(--superficie-2); border-left: 3px solid var(--roxo); padding-left: 10px; font-weight: 600; }
 .espaco { flex: 1; }
 .versao { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 0; font-size: 12px; color: var(--apagado); }
 .pe { flex: none; display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 0 2px 0 10px; }
-.bug { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-left: auto; padding: 0; background: none; border: 0; color: var(--apagado); cursor: pointer; }
-.bug:hover { color: var(--texto); background: #17131f; }
 .versao .teste { padding: 1px 6px; font-weight: 700; color: #86efac; border: 1px solid #4ade80; }
 .perfil { flex: none; display: flex; align-items: center; gap: 10px; margin-top: 6px; padding: 8px 10px; background: var(--superficie); border: 1px solid var(--borda); color: var(--texto); text-decoration: none; }
 .perfil:hover { border-color: var(--borda-forte); }
