@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// Busca de contas Minecraft que já entraram no launcher, com cargos, selos e Premium.
-import { chamarAdmin, diaAdmin, quandoAdmin, useBuscaAdmin, type ContaAdmin } from '~/composables/useAdmin'
+// Busca de contas Minecraft que já entraram no launcher, com cargos, selos e Premium. Clicar no nome abre a ficha.
+import { chamarAdmin, premiumAdmin, quandoAdmin, useBuscaAdmin, type ContaAdmin } from '~/composables/useAdmin'
 
 const busca = ref('')
 const buscando = computed(() => !!busca.value.trim())
@@ -10,11 +10,8 @@ const NOMES: Record<string, string> = {
   owner: _t('Owner'), admin: _t('Admin'), dev: _t('Dev'), tester: _t('Tester'), beta: _t('Beta'), premium: _t('Premium'),
 }
 const nome = (id: string) => (NOMES[id] ? t(NOMES[id]) : id)
-function premium(c: ContaAdmin) {
-  if (!c.premium.ativo) return '—'
-  if (c.premium.vitalicio) return t('Vitalício')
-  return c.premium.ate ? t('Até {data}', { data: diaAdmin(c.premium.ate) }) : t('Ativo')
-}
+/** Conta com a ficha aberta. */
+const aberta = ref<ContaAdmin | null>(null)
 </script>
 
 <template>
@@ -36,10 +33,10 @@ function premium(c: ContaAdmin) {
           </thead>
           <tbody>
             <tr v-for="c in contas.dados.value" :key="c.uuid">
-              <td><strong>{{ c.nome || c.uuid }}</strong></td>
+              <td><button type="button" class="jogador" :aria-label="t('Abrir a ficha de {nome}', { nome: c.nome || c.uuid })" @click="aberta = c">{{ c.nome || c.uuid }}</button></td>
               <td><div class="grupo"><span v-for="x in c.cargos" :key="x" class="etiqueta espera">{{ nome(x) }}</span><template v-if="!c.cargos.length">—</template></div></td>
               <td><div class="grupo"><span v-for="x in c.selos" :key="x" class="etiqueta">{{ nome(x) }}</span><template v-if="!c.selos.length">—</template></div></td>
-              <td>{{ premium(c) }}</td>
+              <td>{{ premiumAdmin(c.premium) }}</td>
               <td>{{ c.discordId ? t('Vinculado') : '—' }}</td>
               <td>{{ quandoAdmin(c.primeiroLoginEm) }}</td>
             </tr>
@@ -48,8 +45,11 @@ function premium(c: ContaAdmin) {
       </div>
     </AdminEstado>
   </section>
+  <AdminFicha :conta="aberta" @fechar="aberta = null" />
 </template>
 
 <style scoped>
+.jogador { min-height: 32px; padding: 0; background: none; border: 0; color: var(--lilas-claro); font-weight: 700; text-align: left; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.jogador:hover { color: var(--claro); }
 .grupo { display: flex; gap: 6px; flex-wrap: wrap; }
 </style>
