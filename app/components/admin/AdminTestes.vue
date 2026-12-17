@@ -177,7 +177,7 @@ async function abrirLink() {
         <h3>{{ t('Itens') }}<span v-if="teste.itens.length" class="apagado">{{ t('{a} de {b} decididos', { a: decididos(teste), b: teste.itens.length }) }}</span></h3>
         <p v-if="!teste.itens.length" class="apagado">{{ t('Este teste não tem itens para decidir.') }}</p>
         <ul v-else class="itens">
-          <AdminItem v-for="i in teste.itens" :key="i.id" :item="i" :aberto="emAndamento" @aprovar="pedir('aprovar', i)" @reprovar="pedir('reprovar', i)" />
+          <AdminItem v-for="i in teste.itens" :key="i.id" :teste="teste.id" :item="i" :aberto="emAndamento" @aprovar="pedir('aprovar', i)" @reprovar="pedir('reprovar', i)" />
         </ul>
 
         <!-- Testes de antes dos itens: o veredito era da versão inteira. -->
