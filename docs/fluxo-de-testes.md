@@ -55,7 +55,8 @@ no fim da publicação.
   arquivos que o launcher baixa e nunca são apagadas.
 - Toda release de teste tem descrição: resumo, versões do Minecraft, como
   instalar e o checklist com o que conferir. O texto vem do resumo informado no
-  workflow e do título e corpo de cada PR. A release é pública, inclusive a do
+  workflow, do título de cada PR e da seção "Como o tester confere" (sem ela,
+  do corpo inteiro). A release é pública, inclusive a do
   mod: não escreva nada reservado no corpo de um PR com a label `teste`.
 - Publicar uma versão de teste apaga as releases de teste anteriores do mesmo
   produto, com as tags (`v*-tester.*` no launcher; `mod-v*-tester.*` no mod, nos
@@ -72,7 +73,39 @@ vez, launcher e mod, rode **Actions → Administrar testes** no repositório do
 launcher com a ação `limpar`. A API publica uma mensagem de resultado no canal
 de testes para cada teste encerrado.
 
+## Colaboradores
+
+- A `main` só muda por PR aprovado pelo dono (@VitorFerreiraCode), com squash.
+  Só o dono cria e apaga as tags `v*`, `mod-v*`, `canal-tester` e
+  `ligeirinho-client`.
+- Colaboradores abrem uma branch por item (`teste/`, `fix/`, `ci/` ou `docs/`) e
+  preenchem o modelo de PR, com a label `teste` quando a mudança precisa de teste.
+- Só o dono mescla e publica: versão de teste, versão oficial e anúncios. Os
+  workflows de publicação param no primeiro job se outra pessoa disparar.
+- Commits e PRs em pt-BR, sem keys, tokens ou dados de jogadores.
+
+As regras completas estão em [CONTRIBUTING.md](../CONTRIBUTING.md).
+
 ## Token de publicação
+
+### Nos workflows: `PUBLICAR_TOKEN`
+
+Os rulesets não deixam o token padrão do GitHub Actions atualizar a `main` nem
+mexer nas tags. Por isso, os workflows usam o segredo `PUBLICAR_TOKEN`, criado
+nos dois repositórios (**Settings → Secrets and variables → Actions**). É um
+token fine-grained **da conta do dono**, com acesso só a `ligeirinho-launcher` e
+`ligeirinho-client` e estas permissões:
+
+- **Contents: read and write**: push na `main`, tags, branches `tester/*` e
+  releases;
+- **Actions: read and write**: um workflow disparar outro;
+- **Workflows: read and write**: push de `tester/*` quando um PR incluído muda
+  arquivos em `.github/workflows`;
+- **Metadata: read**: o GitHub marca sozinho.
+
+Sem o segredo, o workflow para com um erro que diz o que falta.
+
+### Na API: `GITHUB_PUBLICAR_TOKEN`
 
 `GITHUB_PUBLICAR_TOKEN` precisa das permissões **Contents: read/write**,
 **Pull requests: read/write** e **Actions: write** nos repositórios

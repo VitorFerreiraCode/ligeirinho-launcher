@@ -151,7 +151,7 @@ fn id_texto<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
 }
 
 fn caminho(pastas: &Pastas) -> PathBuf {
-    pastas.raiz.join("tester.json")
+    pastas.raiz.join(crate::client_mod::arquivo_de_acesso("tester"))
 }
 
 /// Garante a chave do cofre (o chaveiro bloqueia, então roda fora do runtime).
@@ -171,15 +171,24 @@ fn conta_tester(pastas: &Pastas) -> Option<conta::Conta> {
     conta::atual(&pastas.raiz).filter(|c| c.tem_cargo("tester"))
 }
 
-/// Modo tester ligado (pelo cargo da conta ou pelo token antigo).
+/// Modo tester ligado (pelo cargo da conta ou pelo token antigo). No servidor de teste vale sempre:
+/// o acesso foi conferido ao abrir, e a conta de lá começa sem cargo.
 pub fn ativo(pastas: &Pastas) -> bool {
-    conta_tester(pastas).is_some() || ler(pastas).is_some()
+    crate::client_mod::em_teste() || conta_tester(pastas).is_some() || ler(pastas).is_some()
+}
+
+/// Tester ou maior pode apontar o launcher para a API de um PR.
+pub fn pode_usar_servidor_teste(pastas: &Pastas) -> bool {
+    let equipe = |c: conta::Conta| ["dev", "admin", "owner"].iter().any(|n| c.tem_cargo(n));
+    ativo(pastas) || conta::atual(&pastas.raiz).is_some_and(equipe) || crate::admin::acesso(pastas).is_some()
 }
 
 /// Nome e data do acesso, sem tocar na rede.
 pub fn acesso(pastas: &Pastas) -> Option<Acesso> {
     let antigo = ler(pastas).map(|g| Acesso { nome: g.nome, desde: g.desde });
-    antigo.or_else(|| conta_tester(pastas).map(|c| Acesso { nome: c.nome, desde: None }))
+    antigo
+        .or_else(|| conta_tester(pastas).map(|c| Acesso { nome: c.nome, desde: None }))
+        .or_else(|| crate::client_mod::em_teste().then(|| Acesso { nome: "Servidor de teste".into(), desde: None }))
 }
 
 /// Cifra o token antigo e grava. Só os testes criam: keys novas valem para a conta.
