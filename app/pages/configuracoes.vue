@@ -25,7 +25,7 @@ const CATEGORIAS = [
 type Categoria = (typeof CATEGORIAS)[number]['id']
 
 const rota = useRoute()
-// Avançado só tem o servidor de teste: aparece para tester ou maior (o núcleo confere de novo ao gravar).
+// Avançado só tem o servidor de teste: aparece só para admin ou owner (o núcleo confere de novo ao gravar).
 const servidorTeste = ref<{ permitido: boolean; emUso: string | null } | null>(null)
 const categorias = computed(() => CATEGORIAS.filter((c) => c.id !== 'avancado' || servidorTeste.value?.permitido))
 const urlTeste = ref('')

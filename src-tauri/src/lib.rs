@@ -1193,7 +1193,7 @@ fn config_gravar(config: Config) -> Result<Config, String> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ServidorTeste {
-    /// Tester ou maior: só então a opção aparece.
+    /// Admin ou owner: só então a opção aparece.
     permitido: bool,
     /// Endereço em uso agora. `None` = servidor normal.
     em_uso: Option<&'static str>,
@@ -1216,7 +1216,7 @@ fn servidor_teste_gravar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, url: String
     }
     let novo = if url.trim().is_empty() { None } else { Some(client_mod::validar_servidor_teste(&url).texto()?) };
     if novo.is_some() && !ligeirinho_core::tester::pode_usar_servidor_teste(&pastas) {
-        return Err("Só testers podem usar o servidor de teste.".into());
+        return Err("Só admins podem usar o servidor de teste.".into());
     }
     let mut c = config::ler(&pastas, system::memoria_total_mb());
     c.servidor_teste = novo;
@@ -2259,7 +2259,15 @@ pub fn run() {
     let pastas = Pastas::padrao().expect("pasta de dados do sistema");
     ligeirinho_core::download::usar_cache(&pastas.raiz);
     // Antes de qualquer pedido: decide com qual API o launcher fala até fechar.
-    client_mod::usar_servidor_teste(&pastas, config::ler(&pastas, system::memoria_total_mb()).servidor_teste.as_deref());
+    let mut cfg = config::ler(&pastas, system::memoria_total_mb());
+    if let Some(url) = cfg.servidor_teste.take()
+        && !tauri::async_runtime::block_on(client_mod::usar_servidor_teste(&net::cliente(), &pastas, &url))
+    {
+        // Não é mais admin: desliga sozinho e volta à API normal.
+        if let Err(e) = config::gravar(&pastas, &cfg) {
+            eprintln!("[servidor de teste] não deu para desligar: {e}");
+        }
+    }
     // Este computador para a API (até 2 por conta, um ativo por vez; decisão 0024).
     let este = ligeirinho_core::dispositivo::deste(&pastas.raiz);
     let _ = DISPOSITIVO.set(este.id.clone());
