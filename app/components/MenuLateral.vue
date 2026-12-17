@@ -21,6 +21,11 @@ const rodape = [
 const paleta = usePaleta()
 const relatando = useRelatarBug()
 const tester = useTester()
+const testePendente = useTestePendente()
+// Teste novo aparece sem reabrir. Na própria tela Testes a lista não troca no meio do preenchimento.
+const rota = useRoute()
+const buscarTestes = setInterval(() => { if (rota.path !== '/testes') void atualizarTestes() }, 10 * 60_000)
+onBeforeUnmount(() => clearInterval(buscarTestes))
 const admin = useAdmin()
 const contas = useContas()
 const conta = useConta()
@@ -59,7 +64,7 @@ watch(
     <NuxtLink v-for="i in principais" :key="i.para" :to="i.para" class="item" exact-active-class="ativo">
       <Icone :nome="i.icone" :tamanho="17" />{{ t(i.rotulo) }}
     </NuxtLink>
-    <NuxtLink v-if="tester" to="/testes" class="item" exact-active-class="ativo">
+    <NuxtLink v-if="tester && testePendente" to="/testes" class="item" exact-active-class="ativo">
       <Icone nome="testes" :tamanho="17" />{{ t('Testes') }}
     </NuxtLink>
     <NuxtLink v-if="admin" to="/admin" class="item" exact-active-class="ativo">

@@ -432,6 +432,8 @@ pub(crate) fn formulario(json: &str, arquivos: &[Arquivo]) -> reqwest::multipart
 pub struct Envio<'a> {
     pub teste: &'a str,
     pub instancia: Option<String>,
+    /// O tester deixou marcado "Anexar o log do jogo".
+    pub anexar_log: bool,
     /// Log do launcher, para quando a instância não tem `latest.log`.
     pub log_launcher: String,
     pub sistema: Sistema,
@@ -439,14 +441,14 @@ pub struct Envio<'a> {
 
 /// Manda as respostas do checklist, com os prints e o log.
 pub async fn relatar(http: &reqwest::Client, api: &str, pastas: &Pastas, envio: Envio<'_>, respostas: Vec<Resposta>) -> Resultado<()> {
-    let Envio { teste, instancia, log_launcher, sistema } = envio;
+    let Envio { teste, instancia, anexar_log, log_launcher, sistema } = envio;
     if !id_valido(teste) {
         return Err(Erro::Validacao("Teste inválido.".into()));
     }
     let p = pastas.clone();
     // Ler, limpar e comprimir o log pode demorar: fora do runtime.
     let (json, arquivos) = tokio::task::spawn_blocking(move || {
-        let log = escolher_log(&p, instancia.as_deref(), &log_launcher);
+        let log = if anexar_log { escolher_log(&p, instancia.as_deref(), &log_launcher) } else { None };
         montar_relato(&respostas, &sistema, log)
     })
     .await
@@ -545,7 +547,7 @@ mod testes {
         let (_d, p) = Pastas::temporarias();
         guardar(&p, "tok-xyz", &Acesso { nome: "Ana".into(), desde: None }).unwrap();
         let (api, h) = servidor("200 OK", "{}").await;
-        let envio = Envio { teste: "7", instancia: None, log_launcher: "log do launcher".into(), sistema: sistema() };
+        let envio = Envio { teste: "7", instancia: None, anexar_log: true, log_launcher: "log do launcher".into(), sistema: sistema() };
         relatar(&reqwest::Client::new(), &api, &p, envio, vec![resposta("3", "com_bug", Some(PNG))]).await.unwrap();
         let req = String::from_utf8_lossy(&h.await.unwrap()).into_owned();
         assert!(req.starts_with("POST /v1/tester/testes/7/relatos "), "{req}");
