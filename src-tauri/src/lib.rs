@@ -499,6 +499,12 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
         }
     }
     if pasta == INSTANCIA_PVP {
+        // A skin vai pronta para o jogo. A busca pela nova tem 2 s: sem resposta, vale a guardada.
+        let busca = skins_salvas::sincronizar(&http, &pastas.raiz, &sessao.uuid);
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), busca).await;
+        if let Err(e) = skins_salvas::para_o_jogo(&pastas.raiz, &sessao.uuid, &pastas.instancia(pasta)) {
+            let _ = log_jogo(&app, format!("[Ligeirinho] não deu para deixar a skin no jogo: {e}"));
+        }
         jvm_extra.push(format!("-Dligeirinho.canal={}", client_mod::CANAL));
         if let Some(id) = DISPOSITIVO.get() {
             jvm_extra.push(format!("-Dligeirinho.dispositivo={id}"));
@@ -878,26 +884,144 @@ async fn amigos_listar(contas: State<'_, Arc<Contas>>, api: State<'_, Arc<ApiAmi
     Ok(lista)
 }
 
-/// Sessão do Minecraft da conta em uso, para mexer na skin oficial.
-async fn token_minecraft(contas: &Contas) -> Result<String, String> {
+use ligeirinho_core::skins_salvas;
+
+const SEM_CONTA_SKIN: &str = "Entre com a sua conta Microsoft na tela Contas para trocar a skin.";
+
+/// Sessão do Minecraft da conta em uso, para mexer na skin oficial. `uuid` é a conta que pediu: se
+/// a pessoa trocou de conta no meio, a skin não vai para a outra.
+async fn token_minecraft(contas: &Contas, uuid: &str) -> Result<String, String> {
     online_ligado()?;
     match contas.sessao_para_jogar().await.texto()? {
+        Some(s) if s.uuid != uuid => Err("A conta em uso mudou. Tente de novo.".into()),
         Some(s) if !s.offline => Ok(s.token),
         Some(_) => Err("Sem conexão com a Microsoft agora. Tente de novo quando a internet voltar.".into()),
-        None => Err("Entre com a sua conta Microsoft na tela Contas para trocar a skin.".into()),
+        None => Err(SEM_CONTA_SKIN.into()),
+    }
+}
+
+/// Uma troca de skin por vez: a pendente não é mandada duas vezes.
+static ENVIO_SKIN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn uuid_ativo(contas: &Contas) -> Result<Option<String>, String> {
+    Ok(contas.listar().await.texto()?.into_iter().find(|c| c.ativa).map(|c| c.id))
+}
+
+/// Por que a skin não chegou à conta. `recusada`: a Mojang não aceita essa imagem.
+struct FalhaSkin {
+    recusada: bool,
+    mensagem: String,
+}
+
+/// Manda a skin para a conta oficial e tira o "pendente".
+async fn mandar_skin(contas: &Contas, raiz: &std::path::Path, uuid: &str, hash: &str, png: Vec<u8>, slim: bool) -> Result<(), FalhaSkin> {
+    let passageira = |mensagem| FalhaSkin { recusada: false, mensagem };
+    let token = token_minecraft(contas, uuid).await.map_err(passageira)?;
+    let url = ligeirinho_core::skins::trocar(&net::cliente(), &token, png, slim)
+        .await
+        .map_err(|e| FalhaSkin { recusada: matches!(e, ligeirinho_core::Erro::Validacao(_)), mensagem: e.to_string() })?;
+    skins_salvas::confirmar(raiz, uuid, hash, url, chrono_ms()).texto().map_err(passageira)
+}
+
+/// Resultado da troca: `aviso` diz por que ela ainda não chegou à conta (já vale neste computador).
+#[derive(Serialize)]
+struct SkinAplicada {
+    aviso: Option<String>,
+}
+
+/// Skin escolhida na tela: um arquivo novo ou uma do histórico.
+enum Escolha {
+    Nova(Vec<u8>, bool),
+    DoHistorico(String),
+}
+
+async fn aplicar_skin(contas: &Contas, escolha: Escolha) -> Result<SkinAplicada, String> {
+    let raiz = pastas()?.raiz;
+    let uuid = uuid_ativo(contas).await?.ok_or(SEM_CONTA_SKIN)?;
+    let _envio = ENVIO_SKIN.lock().await;
+    let antes = skins_salvas::ler(&raiz, &uuid).unwrap_or_default();
+    let (hash, png, slim) = match escolha {
+        Escolha::Nova(png, slim) => {
+            ligeirinho_core::skins::validar_png(&png)?;
+            (skins_salvas::usar_nova(&raiz, &uuid, &png, slim, chrono_ms()).texto()?, png, slim)
+        }
+        Escolha::DoHistorico(hash) => {
+            let (png, slim) = skins_salvas::usar_do_historico(&raiz, &uuid, &hash, chrono_ms()).texto()?;
+            (hash, png, slim)
+        }
+    };
+    match mandar_skin(contas, &raiz, &uuid, &hash, png, slim).await {
+        Ok(()) => Ok(SkinAplicada { aviso: None }),
+        Err(f) if f.recusada => {
+            skins_salvas::desfazer(&raiz, &uuid, &hash, &antes).texto()?;
+            Err(f.mensagem)
+        }
+        Err(f) => Ok(SkinAplicada { aviso: Some(f.mensagem) }),
     }
 }
 
 #[tauri::command]
-async fn skin_trocar(png: Vec<u8>, slim: bool, contas: State<'_, Arc<Contas>>) -> Result<(), String> {
-    let token = token_minecraft(&contas).await?;
-    ligeirinho_core::skins::trocar(&net::cliente(), &token, png, slim).await.texto()
+async fn skin_trocar(png: Vec<u8>, slim: bool, contas: State<'_, Arc<Contas>>) -> Result<SkinAplicada, String> {
+    aplicar_skin(&contas, Escolha::Nova(png, slim)).await
+}
+
+#[tauri::command]
+async fn skin_usar(hash: String, contas: State<'_, Arc<Contas>>) -> Result<SkinAplicada, String> {
+    aplicar_skin(&contas, Escolha::DoHistorico(hash)).await
 }
 
 #[tauri::command]
 async fn skin_resetar(contas: State<'_, Arc<Contas>>) -> Result<(), String> {
-    let token = token_minecraft(&contas).await?;
-    ligeirinho_core::skins::resetar(&net::cliente(), &token).await.texto()
+    let raiz = pastas()?.raiz;
+    let uuid = uuid_ativo(&contas).await?.ok_or(SEM_CONTA_SKIN)?;
+    let _envio = ENVIO_SKIN.lock().await;
+    let token = token_minecraft(&contas, &uuid).await?;
+    ligeirinho_core::skins::resetar(&net::cliente(), &token).await.texto()?;
+    skins_salvas::usar_padrao(&raiz, &uuid, chrono_ms()).texto()
+}
+
+/// Skins guardadas da conta em uso, sem as imagens (a tela pede cada uma quando aparece).
+#[tauri::command]
+async fn skin_historico(contas: State<'_, Arc<Contas>>) -> Result<skins_salvas::DaConta, String> {
+    let raiz = pastas()?.raiz;
+    Ok(uuid_ativo(&contas).await?.and_then(|u| skins_salvas::ler(&raiz, &u)).unwrap_or_default())
+}
+
+/// Skin de outro jogador (nick, UUID ou link do NameMC/Mojang). Com conta, já entra no histórico
+/// (sem virar a ativa): a pessoa confere na prévia e aplica.
+#[tauri::command]
+async fn skin_importar(entrada: String, contas: State<'_, Arc<Contas>>) -> Result<ligeirinho_core::skins_namemc::Importada, String> {
+    let importada = ligeirinho_core::skins_namemc::importar(&ligeirinho_core::skins_namemc::cliente(), &entrada).await.texto()?;
+    if let Some(uuid) = uuid_ativo(&contas).await? {
+        skins_salvas::guardar(&pastas()?.raiz, &uuid, &importada.png, importada.slim, chrono_ms()).texto()?;
+    }
+    Ok(importada)
+}
+
+#[tauri::command]
+async fn skin_guardada(hash: String) -> Result<Option<String>, String> {
+    Ok(skins_salvas::imagem(&pastas()?.raiz, &hash))
+}
+
+/// Em segundo plano, depois de listar as contas: manda a troca feita sem internet ou guarda a skin
+/// que mudou fora daqui. `true` quando a tela precisa reler.
+#[tauri::command]
+async fn skin_sincronizar(contas: State<'_, Arc<Contas>>) -> Result<bool, String> {
+    let raiz = pastas()?.raiz;
+    let Some(uuid) = uuid_ativo(&contas).await? else { return Ok(false) };
+    if skins_salvas::ler(&raiz, &uuid).is_some_and(|d| d.pendente) {
+        let _envio = ENVIO_SKIN.lock().await;
+        // Outra troca pode ter resolvido enquanto esperava a vez.
+        let Some(d) = skins_salvas::ler(&raiz, &uuid).filter(|d| d.pendente) else { return Ok(true) };
+        let (Some(hash), Some((png, slim))) = (d.ativa, skins_salvas::ativa(&raiz, &uuid)) else { return Ok(false) };
+        return match mandar_skin(&contas, &raiz, &uuid, &hash, png, slim).await {
+            Ok(()) => Ok(true),
+            // Recusada de vez: deixa de insistir; vale de novo a da conta na próxima busca.
+            Err(f) if f.recusada => skins_salvas::desfazer(&raiz, &uuid, &hash, &Default::default()).map(|_| true).texto(),
+            Err(f) => Err(f.mensagem),
+        };
+    }
+    skins_salvas::sincronizar(&net::cliente(), &raiz, &uuid).await.texto()
 }
 
 /// O que o launcher sabe da placa de vídeo (só para mostrar; a escolha é automática).
@@ -1449,7 +1573,13 @@ mod dev_local {
 
 #[tauri::command]
 async fn listar_contas(contas: State<'_, Arc<Contas>>) -> Result<Vec<Conta>, String> {
-    contas.listar().await.texto()
+    let mut lista = contas.listar().await.texto()?;
+    // A skin guardada no computador vale sobre o endereço do login: aparece sem internet e já trocada.
+    let raiz = pastas()?.raiz;
+    for c in &mut lista {
+        c.skin = skins_salvas::para_a_tela(&raiz, &c.id, c.skin.take());
+    }
+    Ok(lista)
 }
 
 #[tauri::command]
@@ -2667,6 +2797,11 @@ pub fn run() {
             logs_listar,
             gpu_detectada,
             skin_trocar,
+            skin_usar,
+            skin_historico,
+            skin_guardada,
+            skin_importar,
+            skin_sincronizar,
             skin_imagem,
             skin_resetar,
             sessao_api_estado,

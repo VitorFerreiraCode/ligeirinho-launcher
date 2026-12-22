@@ -45,6 +45,8 @@ pub mod salvos;
 pub mod servidores;
 pub mod sessao;
 pub mod skins;
+pub mod skins_namemc;
+pub mod skins_salvas;
 pub mod suporte;
 pub mod system;
 pub mod tester;
