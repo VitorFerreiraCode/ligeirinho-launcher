@@ -403,7 +403,10 @@ fn comecar(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, client: Arc<Cli
 /// Fechou com erro: a tela mostra a causa. O relatório só vai se o jogador clicar em enviar.
 fn avisar_crash<R: tauri::Runtime>(app: &AppHandle<R>, jogo: &Jogo, pastas: &Pastas, pasta: &str, id: String, inicio: std::time::SystemTime, codigo: Option<i32>) {
     let Some(mut c) = ligeirinho_core::crash::analisar(pastas, pasta, inicio, codigo) else { return };
-    ligeirinho_core::crash::causa_desta_partida(&mut c, pastas, pasta, inicio, jogo.log.lock().unwrap().iter().map(String::as_str));
+    let saida: Vec<String> = jogo.log.lock().unwrap().iter().cloned().collect();
+    ligeirinho_core::crash::causa_desta_partida(&mut c, pastas, pasta, inicio, saida.iter().map(String::as_str));
+    // Crash Doctor: qual mod (ou o quê) derrubou o jogo.
+    ligeirinho_core::crash::diagnosticar(&mut c, pastas, pasta, inicio, saida.iter().map(String::as_str));
     (c.memoria_mb, c.java) = jogo.usado.lock().unwrap().unzip();
     let aviso = (id, c);
     *jogo.crash.lock().unwrap() = Some(aviso.clone());
@@ -845,6 +848,13 @@ async fn crash_enviar(client: State<'_, Arc<ClientMod>>, instancia: String, cras
     };
     let r = ligeirinho_core::crash::montar(&crash, env!("CARGO_PKG_VERSION"), &versao, loader.nome());
     ligeirinho_core::crash::enviar(&net::cliente(), client_mod::api(), &pastas()?, &pasta, &crash, &r, client).await.texto()
+}
+
+/// Link da página do mod culpado (Modrinth, ou a busca pelo nome). Quem abre é `conteudo_abrir_link`.
+#[tauri::command]
+async fn crash_pagina_mod(instancia: String, arquivo: String) -> Result<String, String> {
+    let (_, _, pasta) = self::instancia(&instancia).ok_or("instância desconhecida")?;
+    ligeirinho_core::crash::pagina_do_mod(&net::cliente(), &pastas()?, &pasta, &arquivo).await.texto()
 }
 
 #[tauri::command]
@@ -2545,6 +2555,7 @@ pub fn run() {
             privacidade_apagar,
             crash_enviar,
             crash_fechar,
+            crash_pagina_mod,
             cache_limpar,
             logs_ler,
             logs_publicar,

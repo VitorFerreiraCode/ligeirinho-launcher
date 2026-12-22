@@ -10,7 +10,13 @@ use crate::logs;
 use crate::paths::Pastas;
 use crate::{Resultado, suporte, tester};
 
+mod doutor;
+mod mods;
+
+pub use doutor::{Confianca, Diagnostico, ModCulpado, Problema};
+
 const LOG_DO_JOGO: &str = "logs/latest.log";
+const LOG_DEBUG: &str = "logs/debug.log";
 
 /// O que a tela mostra e o que vai no relatório. Volta da tela no "Enviar ao suporte": o
 /// `arquivo` passa de novo pela checagem de caminho de [`logs::ler`].
@@ -27,6 +33,22 @@ pub struct Crash {
     pub memoria_mb: Option<u32>,
     #[serde(default)]
     pub java: Option<u32>,
+    /// O que o Crash Doctor achou (`None`: nada certo o bastante).
+    #[serde(default)]
+    pub diagnostico: Option<Diagnostico>,
+}
+
+/// O diagnóstico no relatório: sem as linhas do log (o log já vai inteiro, limpo).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumoDiagnostico {
+    pub problema: Problema,
+    pub confianca: Confianca,
+    pub culpados: Vec<ModCulpado>,
+    pub requisitos: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub java: Option<u32>,
+    pub sugestao: String,
 }
 
 /// Campo `json` do relatório. Sem nome, uuid nem token.
@@ -43,6 +65,8 @@ pub struct Relatorio {
     pub memoria_mb: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub java_versao: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagnostico: Option<ResumoDiagnostico>,
 }
 
 /// Crash report mais novo que `desde`, se houver.
@@ -84,7 +108,7 @@ fn causa_do_log(texto: &str) -> String {
         .unwrap_or_default()
 }
 
-fn cortar(s: &str, max: usize) -> String {
+pub(crate) fn cortar(s: &str, max: usize) -> String {
     if s.chars().count() <= max { s.to_string() } else { s.chars().take(max - 1).collect::<String>() + "…" }
 }
 
@@ -101,7 +125,7 @@ pub fn analisar(pastas: &Pastas, instancia: &str, desde: SystemTime, codigo: Opt
         Some(r) => (r.clone(), logs::ler(pastas, instancia, r).map(|t| causa_do_relatorio(&t)).unwrap_or_default()),
         None => (LOG_DO_JOGO.to_string(), logs::ler(pastas, instancia, LOG_DO_JOGO).map(|t| causa_do_log(&t)).unwrap_or_default()),
     };
-    Some(Crash { resumo: cortar(&resumo, 300), arquivo, codigo, memoria_mb: None, java: None })
+    Some(Crash { resumo: cortar(&resumo, 300), arquivo, codigo, memoria_mb: None, java: None, diagnostico: None })
 }
 
 /// O Java caiu antes de o jogo abrir o log (argumento inválido, por exemplo): o `latest.log` é da
@@ -114,6 +138,85 @@ pub fn causa_desta_partida<'a>(c: &mut Crash, pastas: &Pastas, instancia: &str, 
     }
 }
 
+fn novo_desde(caminho: &Path, desde: SystemTime) -> bool {
+    std::fs::metadata(caminho).and_then(|m| m.modified()).is_ok_and(|m| m >= desde)
+}
+
+/// O `hs_err_pid*.log` que o Java escreve na pasta do jogo quando cai em código nativo (driver de
+/// vídeo, por exemplo). Só o começo, que tem o "Problematic frame".
+fn hs_err(pasta: &Path, desde: SystemTime) -> Option<String> {
+    use std::io::Read;
+    let (_, caminho) = std::fs::read_dir(pasta)
+        .ok()?
+        .flatten()
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with("hs_err_pid") && n.ends_with(".log")
+        })
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .filter(|(m, _)| *m >= desde)
+        .max()?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(caminho).ok()?.take(64 * 1024).read_to_end(&mut bytes).ok()?;
+    Some(logs::limpar(&String::from_utf8_lossy(&bytes)))
+}
+
+/// Crash Doctor: junta o crash report, os logs desta partida, o `hs_err` e a saída do processo,
+/// indexa os mods da instância e aponta o culpado em `c.diagnostico`.
+pub fn diagnosticar<'a>(c: &mut Crash, pastas: &Pastas, instancia: &str, desde: SystemTime, saida: impl Iterator<Item = &'a str>) {
+    let pasta = pastas.instancia(instancia);
+    let (loader, versao) = crate::instancias::achar(pastas, instancia).map(|i| (i.loader, i.versao)).unwrap_or_default();
+    let relatorio = c.arquivo.starts_with("crash-reports/").then(|| logs::ler(pastas, instancia, &c.arquivo).ok()).flatten();
+    let mut log = String::new();
+    for rel in [LOG_DO_JOGO, LOG_DEBUG] {
+        if novo_desde(&pasta.join(rel), desde)
+            && let Ok(t) = logs::ler(pastas, instancia, rel)
+        {
+            log.push_str(&t);
+            log.push('\n');
+        }
+    }
+    if let Some(h) = hs_err(&pasta, desde) {
+        log.push_str(&h);
+        log.push('\n');
+    }
+    let saida: Vec<&str> = saida.collect();
+    log.push_str(&logs::limpar(&saida.join("\n")));
+    let mods = mods::indexar(&pasta.join("mods"));
+    c.diagnostico = doutor::diagnosticar(&doutor::Entrada { relatorio: relatorio.as_deref(), log: &log, loader: &loader, versao: &versao, mods: &mods });
+}
+
+/// Link da página do mod: a do Modrinth se ele veio de lá (pelo índice da instância ou pelo SHA-1
+/// do arquivo); senão, a busca do Modrinth pelo nome.
+pub async fn pagina_do_mod(http: &reqwest::Client, pastas: &Pastas, instancia: &str, arquivo: &str) -> Resultado<String> {
+    pagina_do_mod_em(http, crate::conteudo::API, pastas, instancia, arquivo).await
+}
+
+async fn pagina_do_mod_em(http: &reqwest::Client, api: &str, pastas: &Pastas, instancia: &str, arquivo: &str) -> Resultado<String> {
+    let arquivo = crate::conteudo::nome_seguro(arquivo)?;
+    let pasta = pastas.instancia(instancia);
+    let base = arquivo.strip_suffix(".disabled").unwrap_or(arquivo);
+    if let Some(o) = crate::conteudo::origens(&pasta).get(base) {
+        return Ok(format!("https://modrinth.com/mod/{}", o.slug));
+    }
+    let caminho = pasta.join("mods").join(arquivo);
+    if let Ok(hash) = crate::download::sha1_arquivo(&caminho) {
+        #[derive(Deserialize)]
+        struct Versao {
+            project_id: String,
+        }
+        let url = format!("{api}/version_file/{hash}?algorithm=sha1");
+        if let Ok(v) = crate::net::json::<Versao>(http, &url).await
+            && v.project_id.chars().all(|c| c.is_ascii_alphanumeric())
+        {
+            return Ok(format!("https://modrinth.com/mod/{}", v.project_id));
+        }
+    }
+    let nome = mods::ler_jar(&caminho, arquivo).nome_visivel();
+    let nome = nome.strip_suffix(".jar").unwrap_or(&nome);
+    Ok(format!("https://modrinth.com/mods?q={}", url::form_urlencoded::byte_serialize(nome.as_bytes()).collect::<String>()))
+}
+
 /// Monta o campo `json` do relatório.
 pub fn montar(c: &Crash, launcher: &str, minecraft: &str, loader: &str) -> Relatorio {
     Relatorio {
@@ -124,6 +227,14 @@ pub fn montar(c: &Crash, launcher: &str, minecraft: &str, loader: &str) -> Relat
         codigo_saida: c.codigo,
         memoria_mb: c.memoria_mb,
         java_versao: c.java.map(|j| j.to_string()),
+        diagnostico: c.diagnostico.clone().map(|d| ResumoDiagnostico {
+            problema: d.problema,
+            confianca: d.confianca,
+            culpados: d.culpados,
+            requisitos: d.requisitos,
+            java: d.java,
+            sugestao: d.sugestao,
+        }),
     }
 }
 
@@ -202,5 +313,52 @@ mod testes {
             assert!(req.contains(parte), "faltou {parte}: {req}");
         }
         assert!(!req.contains("abc123") && !req.to_lowercase().contains("authorization"), "{req}");
+    }
+
+    #[tokio::test]
+    async fn doutor_le_os_arquivos_da_partida_e_vai_no_relatorio() {
+        let (_dir, p, inst) = crate::arquivos::instancia_de_teste("pvp");
+        std::fs::create_dir_all(inst.join("mods")).unwrap();
+        mods::testes::jar(&inst.join("mods/iris.jar"), &[("fabric.mod.json", r#"{"id":"iris","name":"Iris","version":"1.7.0"}"#)]);
+        let log = "[x] [main/ERROR]: Incompatible mods found!\n\t - Mod 'Iris' (iris) 1.7.0 requires any version of fabric-api, which is missing!\n";
+        crate::arquivos::escrever(&inst, &[("logs/latest.log", log.as_bytes())]);
+        let desde = SystemTime::now() - std::time::Duration::from_secs(5);
+        let mut c = analisar(&p, "pvp", desde, Some(1)).unwrap();
+        diagnosticar(&mut c, &p, "pvp", desde, std::iter::empty());
+        let d = c.diagnostico.clone().unwrap();
+        assert_eq!((d.problema, d.culpados[0].arquivo.as_deref(), d.requisitos.as_slice()), (Problema::DependenciaFaltando, Some("iris.jar"), &["fabric-api".to_string()][..]));
+        let json = serde_json::to_string(&montar(&c, "1.0.4", "1.20.1", "fabric")).unwrap();
+        assert!(json.contains(r#""diagnostico":{"problema":"dependenciaFaltando","confianca":"alta""#) && !json.contains("evidencias"), "{json}");
+
+        // Log velho (de outra partida): só a saída do processo conta, e ela também é limpa.
+        let depois = SystemTime::now() + std::time::Duration::from_secs(5);
+        let mut c = Crash { arquivo: LOG_DO_JOGO.into(), resumo: String::new(), codigo: Some(1), memoria_mb: None, java: None, diagnostico: None };
+        diagnosticar(&mut c, &p, "pvp", depois, ["Error occurred during initialization of VM", "Could not reserve enough space for 8388608KB object heap"].into_iter());
+        assert_eq!(c.diagnostico.unwrap().problema, Problema::MemoriaDemais);
+
+        // hs_err desta partida na pasta do jogo.
+        crate::arquivos::escrever(&inst, &[("logs/latest.log", b"[x] [Render thread/INFO]: ok\n"), ("hs_err_pid42.log", b"# Problematic frame:\n# C  [nvoglv64.dll+0x123]\n")]);
+        let mut c = Crash { arquivo: LOG_DO_JOGO.into(), resumo: String::new(), codigo: Some(-1), memoria_mb: None, java: None, diagnostico: None };
+        diagnosticar(&mut c, &p, "pvp", desde, std::iter::empty());
+        let d = c.diagnostico.unwrap();
+        assert_eq!((d.problema, d.requisitos.as_slice()), (Problema::DriverDeVideo, &["NVIDIA".to_string()][..]));
+    }
+
+    #[tokio::test]
+    async fn pagina_do_mod_pelo_indice_pelo_hash_ou_busca() {
+        let (_dir, p, inst) = crate::arquivos::instancia_de_teste("pvp");
+        std::fs::create_dir_all(inst.join("mods")).unwrap();
+        mods::testes::jar(&inst.join("mods/iris.jar"), &[("fabric.mod.json", r#"{"id":"iris","name":"Iris Shaders"}"#)]);
+        let http = reqwest::Client::new();
+        assert!(pagina_do_mod_em(&http, "http://127.0.0.1:9", &p, "pvp", "../x.jar").await.is_err());
+
+        let (api, _h) = crate::conta::testes::servidor("200 OK", r#"{"project_id":"YL57xq9U"}"#).await;
+        assert_eq!(pagina_do_mod_em(&http, &api, &p, "pvp", "iris.jar").await.unwrap(), "https://modrinth.com/mod/YL57xq9U");
+
+        let (api, _h) = crate::conta::testes::servidor("404 Not Found", "{}").await;
+        assert_eq!(pagina_do_mod_em(&http, &api, &p, "pvp", "iris.jar").await.unwrap(), "https://modrinth.com/mods?q=Iris+Shaders");
+
+        crate::arquivos::escrever(&inst, &[("conteudo-ligeirinho.json", br#"{"arquivos":{"iris.jar":{"projeto":"YL57xq9U","slug":"iris","titulo":"Iris","icone":null,"versao":"1.7"}}}"#)]);
+        assert_eq!(pagina_do_mod_em(&http, "http://127.0.0.1:9", &p, "pvp", "iris.jar.disabled").await.unwrap(), "https://modrinth.com/mod/iris");
     }
 }

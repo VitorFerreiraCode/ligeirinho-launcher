@@ -1,6 +1,7 @@
 // Estado do jogo compartilhado entre as telas, alimentado pelos eventos do núcleo (plugins/jogo.client.ts).
 import { invoke } from '@tauri-apps/api/core'
 import { noTauri } from './useNucleo'
+import type { Diagnostico } from '~/lib/crashDoctor'
 
 export type Fase = 'parado' | 'preparando' | 'rodando' | 'falhou'
 export type EtapaPreparo = 'versao' | 'bibliotecas' | 'assets' | 'java' | 'iniciando'
@@ -23,10 +24,15 @@ export interface Crash {
   codigo: number | null
   memoriaMb?: number | null
   java?: number | null
+  /** O que o Crash Doctor achou (qual mod, dependência, memória, Java, driver). */
+  diagnostico?: Diagnostico | null
 }
 
 /** Relatório anônimo do crash para o suporte. Só pelo botão: nada vai sozinho. */
 export const enviarCrash = (instancia: string, crash: Crash) => invoke<void>('crash_enviar', { instancia, crash })
+
+/** Link da página do mod no Modrinth (ou da busca pelo nome), para abrir com `abrirLink`. */
+export const paginaDoMod = (instancia: string, arquivo: string) => invoke<string>('crash_pagina_mod', { instancia, arquivo })
 
 /** Fecha o aviso de crash (e avisa o núcleo, para ele não voltar com a janela). */
 export function fecharCrash() {
