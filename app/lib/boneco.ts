@@ -15,6 +15,7 @@ import { noTauri } from '~/composables/useNucleo'
 import { validarModelo, type Animacao, type Modelo, type Parte, type Particulas, type Vec3 } from './boneco/modelo'
 import { ehNomeada, ehPonta, poseNomeada, poseParte, posePonta, quadroAtual, RAD } from './boneco/animacao'
 import { AnimacaoPet, especieDoModelo, velocidadeDeMostra } from './boneco/pets'
+import { calcularParticula, DESENHOS, ehDesenhada, lerCor, quantasDesenhadas, TONS, type EstadoParticula, type FormaDesenhada } from './boneco/particulas'
 import { imagemPeloNucleo, modeloPeloNucleo } from './boneco/origem'
 import { regioesCaixa, type NomeFace } from './boneco/uv'
 
@@ -471,7 +472,7 @@ export function montarCosmetico(modelo: Modelo, imagem: HTMLImageElement | HTMLC
   })
   const montagem = montarPartes(modelo, material, ehPet)
   const animarPet = ehPet ? animadorDePet(modelo, montagem.doPet) : null
-  const particulas = modelo.particulas ? new Aura(modelo.particulas) : null
+  const particulas = modelo.particulas ? novaAura(modelo.particulas) : null
   if (particulas && ehPet) montagem.porOsso.pet.add(particulas.grupo)
 
   return {
@@ -642,6 +643,61 @@ class Aura {
     this.pool.forEach((f) => f.material.dispose())
   }
 }
+
+function texturaDoDesenho(linhas: string[]) {
+  const c = document.createElement('canvas')
+  c.width = c.height = linhas.length
+  const g = c.getContext('2d')!
+  linhas.forEach((linha, y) => {
+    for (let x = 0; x < linha.length; x++) {
+      const tom = TONS[linha[x]!]
+      if (tom === undefined) continue
+      const n = Math.round(tom * 255)
+      g.fillStyle = `rgb(${n}, ${n}, ${n})`
+      g.fillRect(x, y, 1, 1)
+    }
+  })
+  return texturaPixelada(c)
+}
+
+/** Aura de orbes, estrelas de crítico ou runas: desenhos sempre de frente para a câmera, que só dependem do tempo. */
+class AuraDesenhada {
+  grupo = new THREE.Group()
+  private texturas: THREE.Texture[]
+  private pontos: THREE.Sprite[]
+  private cores: [ReturnType<typeof lerCor>, ReturnType<typeof lerCor>]
+  private e: EstadoParticula = { x: 0, y: 0, z: 0, tamanho: 0, giro: 0, alfa: 0, cor: [0, 0, 0] }
+
+  constructor(private p: Particulas, forma: FormaDesenhada) {
+    this.texturas = DESENHOS[forma].map(texturaDoDesenho)
+    this.cores = [lerCor(p.cor), lerCor(p.cor2)]
+    this.pontos = Array.from({ length: quantasDesenhadas(p) }, (_, i) => {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.texturas[i % this.texturas.length], transparent: true, depthWrite: false, alphaTest: 0.03 }))
+      this.grupo.add(s)
+      return s
+    })
+    this.animar(0)
+  }
+
+  animar(t: number) {
+    const e = this.e
+    this.pontos.forEach((s, i) => {
+      calcularParticula(this.p, ...this.cores, i, t, e)
+      s.position.set(e.x, e.y, e.z)
+      s.scale.set(e.tamanho, e.tamanho, 1)
+      s.material.rotation = e.giro
+      s.material.opacity = e.alfa
+      s.material.color.setRGB(...e.cor, THREE.SRGBColorSpace)
+    })
+  }
+
+  descartar() {
+    this.pontos.forEach((s) => s.material.dispose())
+    this.texturas.forEach((t) => t.dispose())
+  }
+}
+
+const novaAura = (p: Particulas) => (ehDesenhada(p.forma) ? new AuraDesenhada(p, p.forma) : new Aura(p))
 
 // --- Cena -------------------------------------------------------------------------------------
 

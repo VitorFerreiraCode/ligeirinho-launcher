@@ -24,11 +24,14 @@ export interface Parte {
   filhos?: Parte[]
 }
 
+/** Forma que esta versão não conhece vira `faisca`. */
+const FORMAS = ['faisca', 'orbita', 'chama', 'neve', 'orbe', 'critico', 'encanto'] as const
+
 export interface Particulas {
   cor: string
   cor2: string
   quantidade: number
-  forma: 'faisca' | 'orbita' | 'chama' | 'neve'
+  forma: (typeof FORMAS)[number]
   altura: [number, number]
   raio: number
   velocidade: number
@@ -107,7 +110,7 @@ function lerParticulas(v: unknown): Particulas | null {
     cor,
     cor2: typeof p.cor2 === 'string' ? p.cor2 : cor,
     quantidade: limitar(Number(p.quantidade) || 0, 0, 60),
-    forma: p.forma === 'orbita' || p.forma === 'chama' || p.forma === 'neve' ? p.forma : 'faisca',
+    forma: FORMAS.find((f) => f === p.forma) ?? 'faisca',
     altura: [altura[0]!, altura[1]!],
     raio: limitar(Number(p.raio) || 10, 0, 48),
     velocidade: limitar(Number(p.velocidade) || 1, 0, 10),
