@@ -25,6 +25,7 @@ pub mod download;
 pub mod error;
 pub mod gpu;
 pub mod importar;
+pub(crate) mod instalador_forge;
 pub mod iniciar;
 pub mod instancias;
 pub mod java;
