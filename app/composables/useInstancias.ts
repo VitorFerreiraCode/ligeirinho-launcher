@@ -5,13 +5,15 @@ import { noTauri } from '~/composables/useNucleo'
 import type { Perfil } from '~/composables/useConfig'
 import type { Pagina } from '~/composables/useConteudo'
 
-export type Loader = 'vanilla' | 'fabric' | 'forge'
+export type Loader = 'vanilla' | 'fabric' | 'forge' | 'neoforge' | 'quilt'
 
 export interface Instancia {
   id: string
   nome: string
   versao: string
   loader: Loader
+  /** Versão do loader fixada pelo modpack; sem ela, vale a recomendada. */
+  versaoLoader?: string | null
   descricao: string
   fixa: boolean
   criadaEm: string | null
@@ -59,9 +61,19 @@ export function tempoJogado(s: number | undefined): string {
 
 export const LOADERS: { id: Loader; rotulo: string; dica: string }[] = [
   { id: 'fabric', rotulo: 'Fabric', dica: _t('Mods modernos e o Boost de desempenho. Qualquer versão a partir da 1.14.') },
-  { id: 'forge', rotulo: 'Forge', dica: _t('Mods antigos: 1.7.10, 1.8.9 e 1.12.2.') },
+  { id: 'forge', rotulo: 'Forge', dica: _t('Da 1.7.10 à versão mais nova. Os mods clássicos e os modpacks grandes.') },
+  { id: 'neoforge', rotulo: 'NeoForge', dica: _t('A continuação do Forge, da 1.20.1 em diante. Aceita shaders com o Iris.') },
+  { id: 'quilt', rotulo: 'Quilt', dica: _t('Parecido com o Fabric e roda a maioria dos mods dele.') },
   { id: 'vanilla', rotulo: 'Vanilla', dica: _t('O jogo puro, sem mods. Aceita resource packs.') },
 ]
+
+/** Loaders de mod que a instância carrega (igual a `conteudo::loaders_de_mod`): o Quilt roda mods
+ *  de Fabric e o NeoForge da 1.20.1 ainda roda os de Forge. */
+export function loadersDeMod(loader: string, versao: string): string[] {
+  if (loader === 'quilt') return ['quilt', 'fabric']
+  if (loader === 'neoforge' && versao === '1.20.1') return ['neoforge', 'forge']
+  return [loader]
+}
 
 export const rotuloLoader = (l: string) => LOADERS.find((x) => x.id === l)?.rotulo ?? l
 /** Nome para mostrar: as duas prontas têm nome traduzido; as do jogador ficam como ele escreveu. */

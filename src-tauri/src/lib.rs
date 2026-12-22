@@ -314,12 +314,13 @@ fn conferir_minima(app: &AppHandle, recusado: bool) {
 fn instancia(id: &str) -> Option<(Loader, String, String)> {
     let pastas = Pastas::padrao().ok()?;
     let i = instancias::achar(&pastas, id)?;
-    let loader = match i.loader.as_str() {
-        "fabric" => Loader::Fabric,
-        "forge" => Loader::Forge,
-        _ => Loader::Vanilla,
-    };
+    let loader = Loader::de_texto(&i.loader).unwrap_or(Loader::Vanilla);
     Some((loader, i.versao, i.id))
+}
+
+/// Versão do loader fixada na instância (a do modpack), se houver.
+fn versao_loader(id: &str) -> Option<String> {
+    instancias::achar(&Pastas::padrao().ok()?, id)?.versao_loader
 }
 
 /// Sessão da conta ativa, com o token renovado se preciso. Em debug, sem conta, cai na sessão
@@ -438,6 +439,7 @@ fn avisar_progresso(app: &AppHandle, evento: &'static str) -> iniciar::AoAvancar
 
 async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partida<'_>, fechar: oneshot::Receiver<()>) -> Result<Option<i32>, String> {
     let Partida { loader, versao, pasta, sessao, servidor } = partida;
+    let loader = &loader.fixado(versao_loader(pasta));
     let http = net::cliente();
     let pastas = pastas()?;
     let progresso = avisar_progresso(app, "jogo-progresso");
@@ -2526,11 +2528,11 @@ async fn instancias_reparar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, id: Stri
     if jogo.fechar.lock().unwrap().is_some() {
         return Err("Feche o jogo antes de reparar.".into());
     }
-    let (loader, versao, _) = instancia(&id).ok_or("instância desconhecida")?;
+    let (loader, versao, pasta) = instancia(&id).ok_or("instância desconhecida")?;
     let http = net::cliente();
     let pastas = pastas()?;
     let progresso = avisar_progresso(&app, "reparo-progresso");
-    let id_versao = loaders::garantir(&http, &pastas, loader, &versao).await.texto()?;
+    let id_versao = loaders::garantir(&http, &pastas, loader.fixado(versao_loader(&pasta)), &versao).await.texto()?;
     iniciar::reparar(&http, &pastas, &id_versao, progresso).await.texto()
 }
 

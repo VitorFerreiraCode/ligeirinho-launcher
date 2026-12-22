@@ -128,13 +128,13 @@ const inicial = (s: string) => s.trim().charAt(0).toUpperCase() || '?'
     <p v-if="!noApp" class="cartao aviso apagado">{{ t('Abra pelo app (pnpm app:dev) para buscar e instalar conteúdo.') }}</p>
 
     <template v-else>
-      <p class="nota apagado">{{ t('Instalar um modpack cria uma instância nova, só dele. Por enquanto, só modpacks de Fabric.') }} <NuxtLink to="/instancias" class="link">{{ t('Ver minhas instâncias') }}</NuxtLink></p>
+      <p class="nota apagado">{{ t('Instalar um modpack cria uma instância nova, só dele, com o loader e a versão que ele pede.') }} <NuxtLink to="/instancias" class="link">{{ t('Ver minhas instâncias') }}</NuxtLink></p>
       <p v-if="aviso" class="nota ok" role="status">{{ aviso }}</p>
       <p v-if="erroAcao" class="nota erro" role="alert">{{ erroAcao }}</p>
       <p v-if="progresso && progresso.total" class="nota apagado" role="status">{{ t('Baixando o modpack: {feitos} de {total} arquivos…', { feitos: progresso.feitos, total: progresso.total }) }}</p>
 
       <section class="cartao lista" :aria-busy="buscando">
-        <div class="fonte">{{ t('Fonte: Modrinth') }} · {{ t('modpacks de Fabric') }}<template v-if="total"> · {{ t('{n} resultados', { n: total.toLocaleString(localidade()) }) }}</template></div>
+        <div class="fonte">{{ t('Fonte: Modrinth') }} · {{ t('modpacks de Fabric, Quilt, Forge e NeoForge') }}<template v-if="total"> · {{ t('{n} resultados', { n: total.toLocaleString(localidade()) }) }}</template></div>
         <p v-if="erroBusca" class="linha-vazia erro" role="alert">{{ t('Não deu para buscar no Modrinth: {erro}', { erro: erroBusca }) }}</p>
         <p v-else-if="!buscando && !resultados.length" class="linha-vazia apagado">{{ termo ? t('Nada encontrado para "{termo}".', { termo }) : t('Nada encontrado.') }}</p>
         <div v-for="r in resultados" :key="r.projeto" class="item">

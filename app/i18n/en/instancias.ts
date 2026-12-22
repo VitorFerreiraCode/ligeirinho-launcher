@@ -3,7 +3,9 @@ export default {
   // useInstancias: as duas prontas, loaders, "há quanto" e tempo jogado
   'Ligeirinho Client com seus mods Forge de PvP.': 'Ligeirinho Client with your Forge PvP mods.',
   'Mods modernos e o Boost de desempenho. Qualquer versão a partir da 1.14.': 'Modern mods and the performance Boost. Any version from 1.14 on.',
-  'Mods antigos: 1.7.10, 1.8.9 e 1.12.2.': 'Older mods: 1.7.10, 1.8.9 and 1.12.2.',
+  'Da 1.7.10 à versão mais nova. Os mods clássicos e os modpacks grandes.': 'From 1.7.10 to the newest version. The classic mods and the big modpacks.',
+  'A continuação do Forge, da 1.20.1 em diante. Aceita shaders com o Iris.': 'The successor to Forge, from 1.20.1 on. Supports shaders with Iris.',
+  'Parecido com o Fabric e roda a maioria dos mods dele.': 'Similar to Fabric and runs most of its mods.',
   'O jogo puro, sem mods. Aceita resource packs.': 'The plain game, no mods. Supports resource packs.',
   'agora há pouco': 'just now',
   'há {n} min': '{n} min ago',
