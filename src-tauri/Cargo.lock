@@ -2542,7 +2542,7 @@ dependencies = [
 
 [[package]]
 name = "ligeirinho-core"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
@@ -2561,6 +2561,7 @@ dependencies = [
  "sha1",
  "sha2 0.10.9",
  "sysinfo",
+ "tar",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

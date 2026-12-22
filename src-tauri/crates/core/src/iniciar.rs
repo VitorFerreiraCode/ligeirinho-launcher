@@ -44,6 +44,8 @@ pub struct Preparada {
 #[derive(Debug, Clone)]
 pub struct Opcoes {
     pub memoria_mb: u32,
+    /// Memória inicial (`-Xms`), já limitada à máxima.
+    pub memoria_min_mb: u32,
     pub pasta_jogo: PathBuf,
     pub largura: Option<u32>,
     pub altura: Option<u32>,
@@ -92,8 +94,20 @@ fn componente_de(versao: &VersionInfo) -> &str {
     versao.java_version.as_ref().map(|j| j.component.as_str()).unwrap_or(java::COMPONENTE_LEGADO)
 }
 
-/// Baixa jar, bibliotecas, natives, assets, configuração de log e Java.
-pub async fn preparar(http: &reqwest::Client, pastas: &Pastas, id: &str, ao_avancar: AoAvancar) -> Resultado<Preparada> {
+/// Versão do Java que a versão do jogo pede (8 nas antigas, que não dizem).
+pub fn java_pedido(versao: &VersionInfo) -> u32 {
+    versao.java_version.as_ref().map(|j| j.major_version).filter(|&m| m > 0).or_else(|| java::maior_do_componente(componente_de(versao))).unwrap_or(8)
+}
+
+/// Java pedido pela versão `id` já baixada (sem rede). `None` antes do primeiro JOGAR.
+pub fn java_pedido_instalado(pastas: &Pastas, id: &str) -> Option<u32> {
+    let v: VersionInfo = crate::arquivos::ler_json(&pastas.versao_json(id))?;
+    v.java_version.as_ref().map(|j| j.major_version).filter(|&m| m > 0)
+}
+
+/// Baixa jar, bibliotecas, natives, assets, configuração de log e Java. Com `java_proprio`
+/// (já conferido pela escolha em `javas.rs`), o Java automático não é baixado.
+pub async fn preparar(http: &reqwest::Client, pastas: &Pastas, id: &str, java_proprio: Option<PathBuf>, ao_avancar: AoAvancar) -> Resultado<Preparada> {
     let versao = abrir_versao(http, pastas, id, &ao_avancar).await?;
     let recursos = Features { custom_resolution: true, ..Features::default() };
 
@@ -133,7 +147,10 @@ pub async fn preparar(http: &reqwest::Client, pastas: &Pastas, id: &str, ao_avan
     };
 
     // Java
-    let java = java::garantir(http, pastas, componente_de(&versao), Some(lote(&ao_avancar, Etapa::Java))).await?;
+    let java = match java_proprio {
+        Some(j) => j,
+        None => java::garantir(http, pastas, componente_de(&versao), java_pedido(&versao), Some(lote(&ao_avancar, Etapa::Java))).await?,
+    };
 
     let mut classpath: Vec<PathBuf> = libs.iter().filter(|l| l.on_classpath).map(|l| pasta_libs.join(&l.path)).collect();
     classpath.push(jar);
@@ -173,6 +190,7 @@ pub async fn reparar(http: &reqwest::Client, pastas: &Pastas, id: &str, ao_avanc
         http,
         pastas,
         id,
+        None,
         Arc::new(move |e| {
             if let Etapa::Bibliotecas(p) | Etapa::Assets(p) | Etapa::Java(p) = &e
                 && p.feitos == 0
@@ -190,7 +208,7 @@ pub async fn reparar(http: &reqwest::Client, pastas: &Pastas, id: &str, ao_avanc
 impl Preparada {
     /// Versão do Java que esta versão do jogo usa (8 nas antigas, que não dizem).
     pub fn versao_java(&self) -> u32 {
-        self.versao.java_version.as_ref().map_or(8, |j| j.major_version)
+        java_pedido(&self.versao)
     }
 }
 
@@ -285,7 +303,7 @@ fn tem_quick_play(v: &VersionInfo) -> bool {
 /// Memória, extras do jogador, argumentos da JVM da versão (ou os de sempre, nas antigas) e log.
 fn argumentos_jvm(p: &Preparada, op: &Opcoes, recursos: &Features, vars: &HashMap<&str, String>) -> Vec<String> {
     let v = &p.versao;
-    let mut args = vec![format!("-Xmx{}M", op.memoria_mb), "-Xms512M".to_string()];
+    let mut args = vec![format!("-Xmx{}M", op.memoria_mb), format!("-Xms{}M", op.memoria_min_mb.clamp(1, op.memoria_mb.max(1)))];
     args.extend(op.jvm_extra.iter().cloned());
     match v.arguments.as_ref().filter(|a| !a.jvm.is_empty()) {
         Some(a) => expandir(&a.jvm, recursos, vars, &mut args),
@@ -394,7 +412,7 @@ mod testes {
             log_config: None,
         };
         let sessao = Sessao { nome: "Teste".into(), uuid: "0".into(), token: "0".into(), tipo: "msa".into(), xuid: None, offline: false };
-        let op = Opcoes { memoria_mb: 1024, pasta_jogo: PathBuf::from("j"), largura: None, altura: None, jvm_extra: Vec::new(), tela_cheia: false, ambiente: Vec::new(), servidor: Some(servidor.into()) };
+        let op = Opcoes { memoria_mb: 1024, memoria_min_mb: 512, pasta_jogo: PathBuf::from("j"), largura: None, altura: None, jvm_extra: Vec::new(), tela_cheia: false, ambiente: Vec::new(), servidor: Some(servidor.into()) };
         argumentos(&p, &Pastas::em("/tmp/x"), &sessao, &op)
     }
 
