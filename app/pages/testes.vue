@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { instalarAtualizacao, useAtualizacao, type Atualizacao } from '~/composables/useClient'
 import { carregarInstancias, haQuanto, rotuloInstancia, useInstancias } from '~/composables/useInstancias'
 import { infoApp, noTauri } from '~/composables/useNucleo'
-import { carregarTester, enviarRelato, instalarModDeTeste, listarTestes, testeAberto as aberto, useTester, useTestes, type ItemDoTeste, type RascunhoItem, type RespostaItem, type Teste } from '~/composables/useTester'
+import { carregarTester, enviarRelato, instalarModDeTeste, instanciasComModDeTeste, listarTestes, testeAberto as aberto, useTester, useTestes, voltarModOficial, type ItemDoTeste, type RascunhoItem, type RespostaItem, type Teste } from '~/composables/useTester'
 import { apagarRascunhos, chaveDoTeste, guardarComLog, guardarItem, guardarPrint, lerRascunhos, rascunhoVazio } from '~/lib/rascunhos'
 
 const tester = useTester()
@@ -18,6 +18,8 @@ const versaoAtual = ref('')
 
 /** Instância escolhida por teste de mod. */
 const escolhida = reactive<Record<string, string>>({})
+/** Instâncias com a versão de teste, por teste de mod. Sem a chave: não deu para conferir. */
+const instaladoEm = reactive<Record<string, string[]>>({})
 /** Respostas em andamento, por teste e por item. Ficam salvas no computador até enviar. */
 const rascunhos = reactive<Record<string, Record<string, RascunhoItem>>>({})
 /** Itens com o rascunho já gravado. */
@@ -59,11 +61,33 @@ async function carregar() {
       comLog[teste.id] = salvo.comLog
     }
     testes.value = lista
+    await Promise.all(lista.map(conferirInstalado))
   } catch (e) {
     erro.value = String(e)
   } finally {
     carregando.value = false
   }
+}
+
+/** Vê em quais instâncias a versão de teste está mesmo instalada. */
+async function conferirInstalado(teste: Teste) {
+  const manifesto = teste.downloads.manifestoUrl
+  if (teste.produto !== 'mod' || !manifesto) return
+  try {
+    instaladoEm[teste.id] = await instanciasComModDeTeste(manifesto)
+    escolhida[teste.id] ||= instaladoEm[teste.id]![0] ?? ''
+  } catch {
+    delete instaladoEm[teste.id]
+  }
+}
+
+/** O relato só vale para quem está com a versão de teste: no mod instalado e no launcher aberto. */
+const faltaInstalar = (teste: Teste) =>
+  teste.produto === 'mod' ? instaladoEm[teste.id]?.length === 0 : !!versaoAtual.value && !jaInstalada(teste)
+
+const nomeInstancia = (id: string) => {
+  const i = instancias.value.find((x) => x.id === id)
+  return i ? rotuloInstancia(i) : id
 }
 
 const SEM_ACESSO = '/configuracoes?secao=key'
@@ -99,10 +123,25 @@ async function instalarMod(teste: Teste) {
   try {
     await instalarModDeTeste(inst, manifesto)
     await carregarInstancias().catch(() => {})
+    await conferirInstalado(teste)
     avisoOk[teste.id] = t('Versão de teste {versao} instalada. Abra a instância e jogue!', { versao: teste.versao })
   } catch (e) {
     avisoErro[teste.id] = String(e)
   } finally {
+    ocupado.value = ''
+  }
+}
+
+async function voltarOficial(teste: Teste, inst: string) {
+  limparAvisos(teste.id)
+  ocupado.value = teste.id
+  try {
+    await voltarModOficial(inst)
+    avisoOk[teste.id] = t('A versão oficial voltou para {instancia}.', { instancia: nomeInstancia(inst) })
+  } catch (e) {
+    avisoErro[teste.id] = String(e)
+  } finally {
+    await conferirInstalado(teste)
     ocupado.value = ''
   }
 }
@@ -147,6 +186,7 @@ function respostas(teste: Teste): RespostaItem[] {
 async function enviar(teste: Teste) {
   limparAvisos(teste.id)
   concluido.value = ''
+  if (faltaInstalar(teste)) return
   const itens = respostas(teste)
   errosItem[teste.id] = Object.fromEntries(
     itens.filter((r) => r.status !== 'funcionando' && !r.mensagem).map((r) => [r.itemId, t('Preencha este campo para enviar.')]),
@@ -218,6 +258,10 @@ const opcoesInstancia = computed(() => instancias.value.map((i) => ({ valor: i.i
             </button>
           </template>
           <p v-else class="apagado pequeno">{{ t('Este teste ainda não tem arquivo para instalar.') }}</p>
+          <p v-for="id in instaladoEm[teste.id] ?? []" :key="id" class="ok instalada">
+            {{ t('Instalada em {instancia}.', { instancia: nomeInstancia(id) }) }}
+            <button type="button" class="botao-2" :disabled="ocupado === teste.id" @click="voltarOficial(teste, id)">{{ t('Voltar à oficial') }}</button>
+          </p>
         </template>
         <template v-else>
           <p v-if="jaInstalada(teste)" class="ok">{{ t('Você já está nesta versão.') }}</p>
@@ -248,8 +292,9 @@ const opcoesInstancia = computed(() => instancias.value.map((i) => ({ valor: i.i
             </span>
           </label>
           <p class="apagado pequeno">{{ t('Vão junto o seu sistema e as versões do launcher e do Minecraft.') }}</p>
+          <p v-if="faltaInstalar(teste)" class="erro" role="status">{{ t('Você ainda não está com esta versão de teste. Instale acima, teste e depois envie.') }}</p>
           <div class="enviar">
-            <button type="submit" class="botao" :disabled="enviando === teste.id || !respostas(teste).length">
+            <button type="submit" class="botao" :disabled="enviando === teste.id || !respostas(teste).length || faltaInstalar(teste)">
               {{ enviando === teste.id ? t('Enviando…') : t('Enviar respostas') }}
             </button>
             <small class="apagado">{{ t('O item enviado sai da sua lista. Confira antes de enviar.') }}</small>
@@ -283,6 +328,7 @@ p { margin: 0; }
 .quando { margin-left: auto; }
 .instalar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .instalar a { color: var(--lilas-claro); font-size: 14px; }
+.instalada { flex-basis: 100%; display: flex; align-items: center; gap: 12px; font-size: 14px; }
 .anexar-log { display: flex; align-items: flex-start; gap: 10px; margin-top: 4px; cursor: pointer; }
 .anexar-log input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--roxo); }
 .anexar-log small { display: block; margin-top: 2px; font-size: 13px; }

@@ -423,6 +423,65 @@ async fn baixar_com_nova_tentativa(http: &reqwest::Client, arq: &Arquivo, destin
     }
 }
 
+/// Versão de teste do mod que o tester pôs na instância PvP. Sem isto, o JOGAR poria a oficial de volta.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+struct EmTeste {
+    manifesto: String,
+    versao: String,
+    sha256: String,
+}
+
+fn arquivo_em_teste(pastas: &Pastas) -> PathBuf {
+    pasta(pastas).join("teste.json")
+}
+
+/// A instância PvP passa a abrir com a versão de teste do manifesto `url`.
+pub fn fixar_teste(pastas: &Pastas, url: &str, v: &Variante) -> Resultado<()> {
+    // O manifesto de teste não tem canal: a versão está no nome do arquivo (ligeirinho-1.0.4-tester.2.jar).
+    let versao = v.arquivo.strip_prefix("ligeirinho-").and_then(|a| a.strip_suffix(".jar")).unwrap_or("de teste").to_string();
+    let t = EmTeste { manifesto: url.into(), versao, sha256: v.sha256.to_ascii_lowercase() };
+    crate::arquivos::gravar_json(&arquivo_em_teste(pastas), &t)
+}
+
+/// A instância PvP volta a abrir com a versão oficial.
+pub fn soltar_teste(pastas: &Pastas) {
+    let _ = std::fs::remove_file(arquivo_em_teste(pastas));
+}
+
+/// Põe na instância PvP a versão de teste escolhida e devolve o número dela. `None` = use a oficial:
+/// não há teste, ele acabou (a release sai do ar) ou o jar se perdeu e não dá para baixar.
+pub async fn preparar_teste(http: &reqwest::Client, pastas: &Pastas, canal: &str, pasta_instancia: &Path) -> Option<String> {
+    let t: EmTeste = crate::arquivos::ler_json(&arquivo_em_teste(pastas))?;
+    match manifesto(http, &t.manifesto).await {
+        Err(Erro::Rede { fonte, .. }) if fonte.status() == Some(reqwest::StatusCode::NOT_FOUND) => {
+            soltar_teste(pastas);
+            return None;
+        }
+        Ok(_) => match instalar_variante(http, pastas, &t.manifesto, canal, "1.8.9", "forge", pasta_instancia).await {
+            Ok(_) => return Some(t.versao),
+            Err(e) => eprintln!("[ligeirinho-client] versão de teste não baixou: {e}"),
+        },
+        Err(e) => eprintln!("[ligeirinho-client] sem o manifesto de teste: {e}"),
+    }
+    // Sem internet: o jar de teste já baixado, se continua íntegro.
+    let jar = pasta(pastas).join("variantes").join(format!("{}.jar", t.sha256));
+    if !versao_valida(&t.sha256) || !sha256_arquivo(&jar).is_ok_and(|h| h == t.sha256) {
+        return None;
+    }
+    let pronto = Pronto { versao: t.versao.clone(), offline: true, servidor_fora: false, atualizou: false, jar, sha256: t.sha256 };
+    instalar(&pronto, pasta_instancia).ok().map(|()| t.versao)
+}
+
+/// Das `instancias`, as que estão com um dos jars do manifesto `url`.
+pub async fn instancias_com(http: &reqwest::Client, pastas: &Pastas, url: &str, canal: &str, instancias: &[String]) -> Resultado<Vec<String>> {
+    let m = manifesto(http, url).await?;
+    let lista = variantes(&m, m.canais.get(canal));
+    let tem = |id: &&String| {
+        sha256_arquivo(&pastas.instancia(id).join("mods").join(NOME_NA_INSTANCIA)).is_ok_and(|h| lista.iter().any(|v| v.sha256.eq_ignore_ascii_case(&h)))
+    };
+    Ok(instancias.iter().filter(tem).cloned().collect())
+}
+
 /// Falhou o download, mas há um jar conferido: joga com ele em vez de travar (nunca com hash errado).
 /// O manifesto veio, então há internet: quem falhou foi o servidor do jar.
 fn conferido_apos_falha(pastas: &Pastas, e: Erro) -> Resultado<Pronto> {
@@ -654,6 +713,51 @@ mod testes {
         });
         let p4 = garantir_em(&pastas, &manifesto_da_api(&fora), "alpha").await.unwrap();
         assert!(p4.offline && p4.servidor_fora);
+    }
+
+    /// O tester instala a versão de teste no PvP: ela vale nos próximos JOGAR, inclusive sem internet,
+    /// até o teste sair do ar.
+    #[tokio::test]
+    async fn versao_de_teste_fica_ate_o_teste_acabar() {
+        let (_d, pastas) = Pastas::temporarias();
+        let http = crate::net::cliente();
+        let sha = hex::encode(Sha256::digest(b"jar de teste"));
+        let url = manifesto_da_api(&servidor(b"jar de teste", sha.clone()).await);
+        let inst = pastas.instancia("pvp-classico");
+        let jar = inst.join("mods").join(NOME_NA_INSTANCIA);
+        assert_eq!(preparar_teste(&http, &pastas, "alpha", &inst).await, None, "sem teste, vale a oficial");
+
+        let v = instalar_variante(&http, &pastas, &url, "alpha", "1.8.9", "forge", &inst).await.unwrap();
+        let v = Variante { arquivo: "ligeirinho-1.0.4-tester.2.jar".into(), ..v };
+        fixar_teste(&pastas, &url, &v).unwrap();
+        // Outro jar entrou no lugar (a oficial): o JOGAR devolve a de teste.
+        std::fs::write(&jar, b"oficial").unwrap();
+        let ids = ["pvp-classico".to_string(), "outra".to_string()];
+        assert!(instancias_com(&http, &pastas, &url, "alpha", &ids).await.unwrap().is_empty());
+        assert_eq!(preparar_teste(&http, &pastas, "alpha", &inst).await.as_deref(), Some("1.0.4-tester.2"));
+        assert_eq!(std::fs::read(&jar).unwrap(), b"jar de teste");
+        assert_eq!(instancias_com(&http, &pastas, &url, "alpha", &ids).await.unwrap(), ["pvp-classico"]);
+
+        // Sem internet: usa o jar já baixado.
+        let mut t: EmTeste = crate::arquivos::ler_json(&arquivo_em_teste(&pastas)).unwrap();
+        t.manifesto = manifesto_da_api("http://127.0.0.1:9");
+        crate::arquivos::gravar_json(&arquivo_em_teste(&pastas), &t).unwrap();
+        std::fs::write(&jar, b"oficial").unwrap();
+        assert_eq!(preparar_teste(&http, &pastas, "alpha", &inst).await.as_deref(), Some("1.0.4-tester.2"));
+        assert_eq!(std::fs::read(&jar).unwrap(), b"jar de teste");
+
+        // O teste acabou (404): volta para a oficial e esquece.
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        t.manifesto = format!("http://{}/m.json", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            use tokio::io::AsyncReadExt;
+            let (mut s, _) = l.accept().await.unwrap();
+            let _ = s.read(&mut [0u8; 1024]).await;
+            let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        });
+        crate::arquivos::gravar_json(&arquivo_em_teste(&pastas), &t).unwrap();
+        assert_eq!(preparar_teste(&http, &pastas, "alpha", &inst).await, None);
+        assert!(!arquivo_em_teste(&pastas).exists());
     }
 
     #[tokio::test]
