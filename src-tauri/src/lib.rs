@@ -6,6 +6,7 @@ mod bandeja;
 mod crash_testes;
 mod navegador;
 mod presenca;
+mod salas;
 
 use std::sync::{Arc, Mutex};
 
@@ -939,6 +940,11 @@ fn iniciar_convites(app: AppHandle, jogo: Arc<Jogo>, contas: Arc<Contas>, api: A
                             Err(e) => convites.avisar(e),
                         },
                         Acao::Aceitar { id } => match amigos::responder_convite(&api.0, &contas, &id, true).await {
+                            // Convite para uma sala do Jogar junto: entra pelo launcher, não pelo jogo.
+                            Ok(Some(c)) if ligeirinho_core::salas::codigo_do_convite(&c.servidor).is_some() => {
+                                let codigo = ligeirinho_core::salas::codigo_do_convite(&c.servidor).unwrap_or_default();
+                                convites.avisar(format!("Para jogar com {}, abra Amigos no launcher e entre na sala {codigo}.", c.nome));
+                            }
                             Ok(Some(c)) => convites.entrar_no_jogo(&c),
                             Ok(None) => {}
                             Err(e) => convites.avisar(e.to_string()),
@@ -1069,6 +1075,8 @@ struct ConviteAceito {
     instancia: String,
     /// O jogo já está aberto com o Ligeirinho Client: ele mesmo troca de servidor.
     no_jogo: bool,
+    /// Convite para uma sala do Jogar junto: a tela entra na sala com este código.
+    sala: Option<String>,
 }
 
 #[tauri::command]
@@ -1081,6 +1089,13 @@ async fn convites_responder(
     aceitar: bool,
 ) -> Result<Option<ConviteAceito>, String> {
     online_ligado()?;
+    // Convite para uma sala: só responde; a tela entra na sala (com o jogo aberto ou não).
+    let servidor = convites.lista.lock().unwrap().recebidos.iter().find(|c| c.id == id).map(|c| c.servidor.clone());
+    if let Some(codigo) = servidor.as_deref().and_then(ligeirinho_core::salas::codigo_do_convite) {
+        let r = amigos::responder_convite(&api.0, &contas, &id, aceitar).await.texto()?;
+        convites.reler.store(true, std::sync::atomic::Ordering::Relaxed);
+        return Ok(r.map(|c| ConviteAceito { instancia: instancia_do_convite(&c), servidor: c.servidor, no_jogo: false, sala: Some(codigo) }));
+    }
     // Jogo aberto: só dá para trocar de servidor por dentro se for uma instância com o Ligeirinho Client.
     let aberto = jogo.atual.lock().unwrap().clone().map(|(_, pasta, _)| pasta);
     let no_jogo = match (&aberto, aceitar) {
@@ -1102,7 +1117,8 @@ async fn convites_responder(
         if no_jogo {
             convites.entrar_no_jogo(&c);
         }
-        ConviteAceito { instancia: instancia_do_convite(&c), servidor: c.servidor, no_jogo }
+        let sala = ligeirinho_core::salas::codigo_do_convite(&c.servidor);
+        ConviteAceito { instancia: instancia_do_convite(&c), servidor: c.servidor, no_jogo: no_jogo && sala.is_none(), sala }
     }))
 }
 
@@ -2359,6 +2375,7 @@ pub fn run() {
     let client = Arc::new(ClientMod::default());
     let api_amigos = Arc::new(ApiAmigos(Cosmeticos::new(client_mod::api(), net::cliente()).com_sessao(sessao_api)));
     let convites = Arc::new(Convites::default());
+    let sala = Arc::new(salas::SalaAtual::default());
     // O título vai na config: vale também para a janela recriada ao voltar da bandeja.
     let mut contexto = tauri::generate_context!();
     for j in &mut contexto.config_mut().app.windows {
@@ -2380,6 +2397,7 @@ pub fn run() {
         .manage(contas.clone())
         .manage(cosmeticos)
         .manage(convites.clone())
+        .manage(sala.clone())
         .setup(move |app| {
             // Versão mínima: a cada 426 da API e uma vez depois de a tela montar, sem atrasar a abertura.
             let recusado = app.handle().clone();
@@ -2593,7 +2611,16 @@ pub fn run() {
             admin_avisar_teste,
             admin_fila,
             admin_reenviar,
-            admin_aviso
+            admin_aviso,
+            salas::sala_estado,
+            salas::sala_abrir,
+            salas::sala_olhar,
+            salas::sala_entrar,
+            salas::sala_sair,
+            salas::sala_porta,
+            salas::sala_expulsar,
+            salas::sala_jogar,
+            salas::sala_convidar
         ])
         .build(contexto)
         .expect("erro ao iniciar o Ligeirinho Launcher")
@@ -2606,7 +2633,14 @@ pub fn run() {
                     api.prevent_exit();
                 }
             }
-            tauri::RunEvent::Exit => bandeja::podar_cache_webview(app),
+            tauri::RunEvent::Exit => {
+                // Fecha a sala (avisa a API; os convidados veem a sala fechada na hora).
+                let sala = app.state::<Arc<salas::SalaAtual>>().inner().clone();
+                tauri::async_runtime::block_on(async move {
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), sala.fechar()).await;
+                });
+                bandeja::podar_cache_webview(app)
+            }
             _ => {}
         });
 }

@@ -3,7 +3,7 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { noTauri } from '~/composables/useNucleo'
 import { skinDe } from '~/composables/useAmigos'
-import { carregarConvites, responderConvite, tempoRestante, useConvites, useConvitesNovos, type Convite, type ListaConvites } from '~/composables/useConvites'
+import { carregarConvites, responderConvite, tempoRestante, textoServidorConvite, useConvites, useConvitesNovos, type Convite, type ListaConvites } from '~/composables/useConvites'
 
 const fila = useConvitesNovos()
 const lista = useConvites()
@@ -64,7 +64,7 @@ async function responder(aceitar: boolean) {
       <span class="cabeca" aria-hidden="true"><CabecaSkin :skin="skinDe(atual.uuid)" :tamanho="40" /></span>
       <div class="texto">
         <strong>{{ t('{nome} chamou você para jogar', { nome: atual.nome }) }}</strong>
-        <span class="apagado">{{ atual.servidor }} · {{ t('Expira em {tempo}', { tempo: tempoRestante(atual, agora) }) }}</span>
+        <span class="apagado">{{ textoServidorConvite(atual.servidor) }} · {{ t('Expira em {tempo}', { tempo: tempoRestante(atual, agora) }) }}</span>
       </div>
       <div class="acoes">
         <button type="button" class="botao pequeno" :disabled="ocupado" @click="responder(true)">{{ t('Aceitar') }}</button>
