@@ -2,6 +2,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { noTauri } from '~/composables/useNucleo'
 import { useJogo } from '~/composables/useJogo'
+import { salaDoConvite } from '~/lib/salas'
 
 export interface Convite {
   id: string
@@ -24,6 +25,14 @@ interface RespostaConvite {
   servidor: string
   instancia: string
   noJogo: boolean
+  /** Convite para uma sala do Jogar junto: o código para entrar. */
+  sala: string | null
+}
+
+/** O servidor do convite como aparece na tela (a sala do Jogar junto vira "Sala ABC234"). */
+export function textoServidorConvite(servidor: string): string {
+  const sala = salaDoConvite(servidor)
+  return sala ? t('Sala {codigo}', { codigo: sala }) : servidor
 }
 
 export const useConvites = () => useState<ListaConvites | null>('convites', () => null)
@@ -57,6 +66,11 @@ function tirar(id: string) {
 export async function responderConvite(c: Convite, aceitar: boolean) {
   const r = await invoke<RespostaConvite | null>('convites_responder', { id: c.id, aceitar })
   tirar(c.id)
+  if (r?.sala) {
+    // Jogar junto: a tela de amigos procura a sala e mostra o "Entrar".
+    await navigateTo({ path: '/amigos', query: { sala: r.sala } })
+    return
+  }
   if (r && !r.noJogo) {
     const estado = useJogo()
     estado.value = { ...estado.value, fase: 'preparando', instancia: r.instancia, etapa: 'versao', feitos: 0, total: 0, mensagem: '', log: [], crash: null }
