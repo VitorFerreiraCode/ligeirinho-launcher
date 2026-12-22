@@ -93,6 +93,8 @@ export class PosePet {
   orelhaDireita = 0
   olhos = 1
   asa = 0
+  /** Patas do dragão no voo ("pata-0" a "pata-3"). */
+  pata = [0, 0, 0, 0]
   /** Dobra da ponta da asa do dragão. */
   pontaAsa = 0
   bracoEsquerdo = 0
@@ -110,6 +112,7 @@ export class PosePet {
     this.canela.fill(0)
     this.gomo.fill(0)
     this.gomoRaboX.fill(0)
+    this.pata.fill(0)
     this.gomoRaboY.fill(0)
   }
 
@@ -146,6 +149,7 @@ export class PosePet {
       case 'olhos-pet': s.altura = this.olhos; return s
       case 'asa-pet-esquerda': s.z = this.asa; return s
       case 'asa-pet-direita': s.z = -this.asa; return s
+      case 'pata-0': case 'pata-1': case 'pata-2': case 'pata-3': s.x = this.pata[Number(nome[5])]!; return s
       case 'ponta-pet-esquerda': s.z = this.pontaAsa; return s
       case 'ponta-pet-direita': s.z = -this.pontaAsa; return s
       case 'braco-esquerda': case 'braco-pet-esquerda': s.z = this.bracoEsquerdo; return s
@@ -310,6 +314,8 @@ export class AnimacaoPet {
     p.asa = (30 + 8 * a - 10 * d) * Math.sin(this.voo)
     // A ponta dobra atrasada, como numa asa de verdade.
     p.pontaAsa = (26 + 4 * a - 8 * d) * Math.sin(this.voo - 0.9)
+    // As patas remam no ar, em diagonal, e vão para trás quando ele acelera.
+    for (let i = 0; i < 4; i++) p.pata[i] = 10 + 26 * a - 6 * d + (14 - 8 * d) * Math.sin(t * 3 + (i === 0 || i === 3 ? 0 : Math.PI))
     p.cabecaX += -8 * a + 12 * d
     p.raboX = 8 * Math.sin(t * 1.5) + 6 * a
     p.raboY = (22 - 10 * d) * Math.sin(t * 2)

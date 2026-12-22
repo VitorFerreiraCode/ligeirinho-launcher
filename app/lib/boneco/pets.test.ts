@@ -44,6 +44,16 @@ describe('animação dos pets', () => {
     }
   })
 
+  it('as patas do dragão remam no ar', () => {
+    const a = new AnimacaoPet('dragao')
+    const x: number[] = []
+    for (let t = 0; t < 5; t += DT) {
+      a.avancar(DT, 0)
+      x.push(a.posar().parte('pata-0')!.x)
+    }
+    expect(Math.max(...x) - Math.min(...x)).toBeGreaterThan(20)
+  })
+
   it('a passada acompanha a velocidade', () => {
     const devagar = new AnimacaoPet('rena'), rapido = new AnimacaoPet('rena')
     devagar.avancar(DT, 2)
