@@ -3,7 +3,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { noTauri } from '~/composables/useNucleo'
 import { carregarAmigos, entrarNaSessao, jogandoDe, procurarSessao, skinDe, soHost, textoAmigo, useAmigos, useErroAmigos, type Amigo, type EntrarSessao, type Presenca } from '~/composables/useAmigos'
-import { carregarConvites, convidar, responderConvite, tempoRestante, useConvites, useServidorAtual, type Convite } from '~/composables/useConvites'
+import { carregarConvites, convidar, responderConvite, tempoRestante, textoServidorConvite, useConvites, useServidorAtual, type Convite } from '~/composables/useConvites'
 
 const convites = useConvites()
 const servidorAtual = useServidorAtual()
@@ -207,7 +207,7 @@ onBeforeUnmount(() => {
         <span class="inicial" aria-hidden="true"><CabecaSkin :skin="skinDe(c.uuid)" :tamanho="34" /></span>
         <span class="dados">
           <span class="nome">{{ c.nome }}</span>
-          <span class="apagado">{{ c.servidor }} · {{ t('Expira em {tempo}', { tempo: tempoRestante(c, agora) }) }}</span>
+          <span class="apagado">{{ textoServidorConvite(c.servidor) }} · {{ t('Expira em {tempo}', { tempo: tempoRestante(c, agora) }) }}</span>
         </span>
         <span class="espaco" />
         <span v-if="entrando === c.id" class="apagado" role="status">{{ t('Entrando no servidor…') }}</span>
@@ -217,6 +217,8 @@ onBeforeUnmount(() => {
     </ul>
     <small class="apagado">{{ t('O jogo aberto vai entrar no servidor.') }}</small>
   </section>
+
+  <AmigosJogarJunto />
 
   <section class="cartao secao">
     <div class="topo-secao">
