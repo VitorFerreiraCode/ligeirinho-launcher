@@ -51,7 +51,7 @@ pub struct DaMojang {
 
 /// Skin do perfil: `Ok(None)` é a padrão; perfil que não dá para entender é erro, para não ser
 /// confundido com "sem skin".
-fn ler_do_perfil(perfil: &serde_json::Value) -> crate::Resultado<Option<DaMojang>> {
+pub(crate) fn ler_do_perfil(perfil: &serde_json::Value) -> crate::Resultado<Option<DaMojang>> {
     let ruim = || crate::Erro::ForaDoAr("A Mojang mandou um perfil que não deu para ler.".into());
     let t = texturas(perfil).ok_or_else(ruim)?;
     if t.pointer("/textures/SKIN").is_none() {

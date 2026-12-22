@@ -986,6 +986,17 @@ async fn skin_historico(contas: State<'_, Arc<Contas>>) -> Result<skins_salvas::
     Ok(uuid_ativo(&contas).await?.and_then(|u| skins_salvas::ler(&raiz, &u)).unwrap_or_default())
 }
 
+/// Skin de outro jogador (nick, UUID ou link do NameMC/Mojang). Com conta, já entra no histórico
+/// (sem virar a ativa): a pessoa confere na prévia e aplica.
+#[tauri::command]
+async fn skin_importar(entrada: String, contas: State<'_, Arc<Contas>>) -> Result<ligeirinho_core::skins_namemc::Importada, String> {
+    let importada = ligeirinho_core::skins_namemc::importar(&ligeirinho_core::skins_namemc::cliente(), &entrada).await.texto()?;
+    if let Some(uuid) = uuid_ativo(&contas).await? {
+        skins_salvas::guardar(&pastas()?.raiz, &uuid, &importada.png, importada.slim, chrono_ms()).texto()?;
+    }
+    Ok(importada)
+}
+
 #[tauri::command]
 async fn skin_guardada(hash: String) -> Result<Option<String>, String> {
     Ok(skins_salvas::imagem(&pastas()?.raiz, &hash))
@@ -2787,6 +2798,7 @@ pub fn run() {
             skin_usar,
             skin_historico,
             skin_guardada,
+            skin_importar,
             skin_sincronizar,
             skin_imagem,
             skin_resetar,

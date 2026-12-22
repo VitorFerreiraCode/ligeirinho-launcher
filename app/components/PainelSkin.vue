@@ -89,6 +89,35 @@ async function escolher(e: Event) {
   previa.value = `data:image/png;base64,${btoa(String.fromCharCode(...b))}`
 }
 
+interface Importada { png: number[]; slim: boolean; modeloConhecido: boolean; nome: string | null }
+const busca = ref('')
+const importando = ref(false)
+
+/** Nick, UUID ou link do NameMC/Mojang: mostra na prévia e já guarda no histórico. */
+async function importar() {
+  const entrada = busca.value.trim()
+  if (!entrada || importando.value) return
+  importando.value = true
+  erro.value = ''
+  feito.value = ''
+  try {
+    const i = await invoke<Importada>('skin_importar', { entrada })
+    const b = new Uint8Array(i.png)
+    arquivo.value = b
+    previa.value = `data:image/png;base64,${btoa(String.fromCharCode(...b))}`
+    modelo.value = i.slim ? 'slim' : 'classico'
+    feito.value = i.modeloConhecido
+      ? t('Skin de {nome} importada. Confira na prévia e clique em Aplicar skin.', { nome: i.nome ?? entrada })
+      : t('Skin importada. O modelo foi adivinhado pelos braços: confira se é Clássico ou Slim antes de aplicar.')
+    busca.value = ''
+    await lerHistorico()
+  } catch (e) {
+    erro.value = t(String(e))
+  } finally {
+    importando.value = false
+  }
+}
+
 async function aplicar() {
   const png = arquivo.value
   if (png) await trocar(() => invoke('skin_trocar', { png: Array.from(png), slim: modelo.value === 'slim' }))
@@ -141,6 +170,17 @@ async function resetar() {
               <button type="button" class="botao-2 pequeno" :disabled="!ativa" @click="entrada?.click()">{{ t('Escolher arquivo') }}</button>
               <Seletor v-model="modelo" :opcoes="OPCOES_MODELO" :rotulo="t('Modelo')" :desativado="!ativa" />
             </span>
+            <form class="importar" @submit.prevent="importar()">
+              <label for="skin-importar">{{ t('Ou importe do NameMC') }}</label>
+              <span class="linha">
+                <input
+                  id="skin-importar" v-model="busca" class="texto" type="text" maxlength="300" autocomplete="off" spellcheck="false"
+                  :placeholder="t('Nick, link do perfil ou da skin no NameMC')" aria-describedby="skin-importar-ajuda"
+                >
+                <button type="submit" class="botao-2 pequeno" :disabled="!busca.trim() || importando || ocupado">{{ importando ? t('Buscando…') : t('Importar') }}</button>
+              </span>
+              <small id="skin-importar-ajuda" class="apagado">{{ t('Ex.: Notch, namemc.com/profile/Notch ou namemc.com/skin/…') }}</small>
+            </form>
           </li>
           <li>
             <strong>{{ t('Aplique') }}</strong>
@@ -201,6 +241,10 @@ ol li::before { content: counter(passo); position: absolute; left: 0; top: 0; wi
 ol li.ok::before { content: '✓'; background: var(--roxo); border-color: var(--roxo); color: #fff; }
 .linha { display: flex; align-items: center; gap: 10px; margin-top: 6px; flex-wrap: wrap; }
 .escondido { display: none; }
+.importar { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; font-size: 14px; }
+.importar .texto { flex: 1; min-width: 200px; max-width: 360px; padding: 8px 10px; background: var(--superficie-2); border: 1px solid var(--borda-forte); color: var(--texto); font: inherit; }
+.importar .texto:focus { outline: 2px solid var(--roxo); outline-offset: -1px; }
+.importar small { font-size: 13px; }
 .erro { color: #fca5a5; margin: 12px 0 0; }
 .ok-texto { color: #4ade80; margin: 12px 0 0; }
 .link { background: none; border: 0; color: var(--lilas-claro); text-decoration: underline; padding: 0; font-size: 14px; cursor: pointer; }
