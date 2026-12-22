@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { invoke } from '@tauri-apps/api/core'
 import {
-  abrirPastaInstancia, carregarInstancias, criarAtalho, definirIcone, definirPerfil, duplicarInstancia, exportarModpack, importarModpack, instalarLigeirinho,
+  abrirPastaInstancia, carregarInstancias, criarAtalho, definirIcone, definirPerfil, duplicarInstancia, escolherModpack, exportarModpack, importarModpack, instalarLigeirinho,
   nomeInstancia, removerInstancia, renomearInstancia, rotuloLoader, useInstancias, type Instancia,
 } from '~/composables/useInstancias'
 import { PERFIS, type Perfil } from '~/composables/useConfig'
@@ -266,17 +266,28 @@ onMounted(async () => {
         erro.value = t('Arraste um arquivo .mrpack para importar um modpack.')
         return
       }
-      trabalhando.value = t('Importando o modpack…')
-      progresso.value = null
-      await tentar(async () => {
-        const i = await importarModpack(pack)
-        avisar(t('{nome} importado ({versao} {loader}).', { nome: i.nome, versao: i.versao, loader: rotuloLoader(i.loader) }))
-      })
-      trabalhando.value = ''
-      progresso.value = null
+      await importarArquivo(pack)
     }
   }))
 })
+
+/** Cria a instância a partir de um .mrpack no disco (arrastado ou escolhido). */
+async function importarArquivo(pack: string) {
+  trabalhando.value = t('Importando o modpack…')
+  progresso.value = null
+  await tentar(async () => {
+    const i = await importarModpack(pack)
+    avisar(t('{nome} importado ({versao} {loader}).', { nome: i.nome, versao: i.versao, loader: rotuloLoader(i.loader) }))
+  })
+  trabalhando.value = ''
+  progresso.value = null
+}
+
+async function escolherArquivo() {
+  if (trabalhando.value) return
+  const pack = await escolherModpack().catch(() => null)
+  if (pack) await importarArquivo(pack)
+}
 onBeforeUnmount(() => {
   document.removeEventListener('click', fecharMenuFora)
   parar.forEach((f) => f())
@@ -345,6 +356,7 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
     <p class="apagado">{{ t('Crie uma instância ou instale um modpack pronto do Modrinth.') }}</p>
     <div class="botoes-importar">
       <NuxtLink to="/modpacks" class="botao">{{ t('Buscar modpacks') }}</NuxtLink>
+      <button v-if="noApp" type="button" class="botao-2" :disabled="!!trabalhando" @click="escolherArquivo">{{ t('Importar arquivo .mrpack') }}</button>
     </div>
   </section>
 
@@ -355,9 +367,10 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
 
   <section class="cartao importar">
     <h2 class="titulo">{{ t('Modpacks') }}</h2>
-    <p class="apagado" v-html="t('Arraste um arquivo <strong>.mrpack</strong> para esta janela para criar uma instância com ele, ou instale um modpack do Modrinth. Para montar o seu, crie uma instância, adicione os mods e use <strong>Exportar .mrpack</strong> no menu dela.')" />
+    <p class="apagado" v-html="t('Use <strong>Importar arquivo .mrpack</strong> (ou arraste o arquivo para esta janela) para criar uma instância com ele, ou instale um modpack do Modrinth. Para montar o seu, crie uma instância, adicione os mods e use <strong>Exportar .mrpack</strong> no menu dela.')" />
     <div class="botoes-importar">
       <NuxtLink to="/modpacks" class="botao-2">{{ t('Buscar modpacks no Modrinth') }}</NuxtLink>
+      <button v-if="noApp" type="button" class="botao-2" :disabled="!!trabalhando" @click="escolherArquivo">{{ t('Importar arquivo .mrpack') }}</button>
       <button v-if="noApp" type="button" class="botao-2" :disabled="procurando" @click="procurarOutros">
         {{ procurando ? t('Procurando…') : t('Importar de outro launcher') }}
       </button>
