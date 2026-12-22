@@ -62,5 +62,11 @@ export default {
   'O launcher manda a skin para a Mojang com a sua conta. Nada passa pelos servidores do Ligeirinho.': 'The launcher sends the skin to Mojang with your account. Nothing goes through Ligeirinho\'s servers.',
   'Aplicar skin': 'Apply skin',
   'Voltar para a padrão': 'Reset to default',
+  'Skins guardadas': 'Saved skins',
+  'Ficam neste computador e funcionam sem internet. Clique em uma para usar.': 'They stay on this computer and work offline. Click one to use it.',
+  'A skin em uso ainda não foi para a sua conta. O launcher tenta de novo ao abrir.': 'The skin in use has not reached your account yet. The launcher tries again when it opens.',
+  'Usar a skin guardada em {data}': 'Use the skin saved on {data}',
+  'Nenhuma skin guardada ainda. A da sua conta entra aqui assim que o launcher baixar.': 'No saved skins yet. Your account\'s skin shows up here once the launcher downloads it.',
+  'A skin já vale neste computador. Ela vai para a sua conta quando der.': 'The skin is already in use on this computer. It goes to your account when possible.',
   'mais leve: libera memória para o jogo': 'lighter: frees memory for the game',
 }

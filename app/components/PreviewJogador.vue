@@ -27,8 +27,10 @@ const aoMudarMovimento = () => {
   if (cena && midia) cena.movimentoReduzido = midia.matches
 }
 
+let pedidoSkin = 0
 async function aplicarSkin() {
   if (!cena) return
+  const meu = ++pedidoSkin
   let fonte: HTMLImageElement | HTMLCanvasElement = skinPadrao()
   if (props.skin) {
     try {
@@ -41,7 +43,8 @@ async function aplicarSkin() {
       // Sem a skin (offline ou fora do ar): fica a padrão.
     }
   }
-  cena?.definirJogador(fonte)
+  // A skin mudou enquanto esta carregava: vale a mais nova.
+  if (meu === pedidoSkin) cena?.definirJogador(fonte)
 }
 
 async function aplicarItens() {
