@@ -13,7 +13,8 @@ use sha2::{Digest, Sha512};
 
 use crate::conteudo::{self, Pagina};
 use crate::download::{self, AoProgredir, Tarefa};
-use crate::instancias::{self, Instancia, Modpack, VERSOES_FORGE};
+use crate::instancias::{self, Instancia, Modpack};
+use crate::loaders::Loader;
 use crate::paths::Pastas;
 use crate::{Erro, Resultado};
 
@@ -59,31 +60,29 @@ fn url_permitida(url: &str) -> bool {
     url::Url::parse(url).ok().is_some_and(|u| u.scheme() == "https" && u.host_str().is_some_and(|h| DOMINIOS.contains(&h)))
 }
 
-/// Loader do Ligeirinho a partir das dependências do .mrpack.
-fn loader_do_pack(dep: &BTreeMap<String, String>, jogo: &str) -> Resultado<&'static str> {
-    if dep.contains_key("fabric-loader") {
-        return Ok("fabric");
-    }
-    if dep.contains_key("forge") {
-        if VERSOES_FORGE.contains(&jogo) {
-            return Ok("forge");
-        }
-        return Err(Erro::Validacao(format!("Modpacks de Forge só funcionam até a 1.12.2 por enquanto (este é para {jogo}).")));
-    }
-    if dep.contains_key("quilt-loader") || dep.contains_key("neoforge") {
-        return Err(Erro::Validacao("Este modpack usa Quilt ou NeoForge, que o Ligeirinho ainda não instala. Procure uma versão para Fabric.".into()));
-    }
-    Ok("vanilla")
+/// Chave de cada loader nas `dependencies` do .mrpack.
+const CHAVES_LOADER: [(&str, Loader); 4] = [("fabric-loader", Loader::Fabric), ("quilt-loader", Loader::Quilt), ("neoforge", Loader::NeoForge), ("forge", Loader::Forge)];
+
+/// Loader do Ligeirinho e a versão dele que o .mrpack pede.
+fn loader_do_pack(dep: &BTreeMap<String, String>) -> (&'static str, Option<String>) {
+    CHAVES_LOADER
+        .iter()
+        .find_map(|(chave, l)| dep.get(*chave).map(|v| (l.nome(), Some(v.clone()).filter(|v| crate::texto::texto_seguro(v)))))
+        .unwrap_or(("vanilla", None))
 }
 
 /// Cria uma instância a partir de um `.mrpack` no disco. Se algo falhar, a instância é apagada.
 pub async fn importar(http: &reqwest::Client, pastas: &Pastas, arquivo: &Path, projeto: Option<String>, progresso: Option<AoProgredir>) -> Resultado<Instancia> {
     let (mut zip, indice) = abrir_mrpack(arquivo)?;
-    let (jogo, loader) = jogo_e_loader(&indice)?;
+    let (jogo, loader, versao_loader) = jogo_e_loader(&indice)?;
     let nome: String = indice.name.chars().take(40).collect();
-    let inst = instancias::criar(pastas, &nome, &jogo, loader, Some(Modpack { projeto, versao: indice.version_id.clone(), nome: indice.name.clone() }))?;
+    let mut inst = instancias::criar(pastas, &nome, &jogo, loader, Some(Modpack { projeto, versao: indice.version_id.clone(), nome: indice.name.clone() }))?;
     let pasta = pastas.instancia(&inst.id);
     let resultado = async {
+        // A versão do loader que o modpack pede (é com ela que os mods foram testados).
+        if versao_loader.is_some() {
+            inst = instancias::fixar_versao_loader(pastas, &inst.id, versao_loader.as_deref())?;
+        }
         download::baixar_todos(http, tarefas_do_pack(&indice, &pasta)?, progresso).await?;
         aplicar_overrides(&mut zip, &pasta)
     }
@@ -105,14 +104,14 @@ fn abrir_mrpack(arquivo: &Path) -> Resultado<(Pacote, IndiceMrpack)> {
     Ok((zip, indice))
 }
 
-/// Versão do jogo e loader do Ligeirinho que o modpack pede.
-fn jogo_e_loader(indice: &IndiceMrpack) -> Resultado<(String, &'static str)> {
+/// Versão do jogo, loader do Ligeirinho e versão do loader que o modpack pede.
+fn jogo_e_loader(indice: &IndiceMrpack) -> Resultado<(String, &'static str, Option<String>)> {
     if indice.game != "minecraft" {
         return Err(Erro::Validacao("Este modpack não é de Minecraft.".into()));
     }
     let jogo = indice.dependencies.get("minecraft").cloned().ok_or_else(|| Erro::Validacao("O modpack não diz a versão do Minecraft.".into()))?;
-    let loader = loader_do_pack(&indice.dependencies, &jogo)?;
-    Ok((jogo, loader))
+    let (loader, versao) = loader_do_pack(&indice.dependencies);
+    Ok((jogo, loader, versao))
 }
 
 /// Downloads dos arquivos do modpack que o cliente usa, só de endereços permitidos.
@@ -151,9 +150,12 @@ fn extrair_override(zip: &mut Pacote, i: usize, prefixo: &str, pasta: &Path) -> 
 
 // --- Modrinth -------------------------------------------------------------
 
-/// Modpacks de Fabric (o loader que o Ligeirinho instala em qualquer versão).
+/// Loaders de modpack que o Ligeirinho instala (nomes do Modrinth).
+const LOADERS_PACK: [&str; 4] = ["fabric", "quilt", "forge", "neoforge"];
+
+/// Modpacks de Fabric, Quilt, Forge e NeoForge.
 pub async fn buscar(http: &reqwest::Client, termo: &str, ordem: &str, offset: u32, quantidade: u32) -> Resultado<Pagina> {
-    let facetas = vec![vec!["project_type:modpack".to_string()], vec!["categories:fabric".to_string()]];
+    let facetas = vec![vec!["project_type:modpack".to_string()], LOADERS_PACK.iter().map(|l| format!("categories:{l}")).collect()];
     conteudo::pesquisar(&conteudo::Consulta { http, facetas: &facetas, termo, ordem }, offset, quantidade).await
 }
 
@@ -173,18 +175,18 @@ struct ArquivoPack {
     hashes: BTreeMap<String, String>,
 }
 
-/// Baixa a versão mais nova (de Fabric) de um modpack do Modrinth e cria a instância.
+/// Baixa a versão mais nova (de um loader que o Ligeirinho instala) de um modpack do Modrinth e cria a instância.
 pub async fn instalar(http: &reqwest::Client, pastas: &Pastas, projeto: &str, progresso: Option<AoProgredir>) -> Resultado<Instancia> {
     if !projeto.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') || projeto.is_empty() {
         return Err(Erro::Validacao("Projeto inválido.".into()));
     }
     let versoes: Vec<VersaoPack> = crate::net::json(http, &format!("{API}/project/{projeto}/version")).await?;
-    let de_fabric: Vec<&VersaoPack> = versoes.iter().filter(|v| v.loaders.iter().any(|l| l == "fabric")).collect();
-    let versao = de_fabric
+    let suportadas: Vec<&VersaoPack> = versoes.iter().filter(|v| v.loaders.iter().any(|l| LOADERS_PACK.contains(&l.as_str()))).collect();
+    let versao = suportadas
         .iter()
         .find(|v| v.version_type == "release")
-        .or(de_fabric.first())
-        .ok_or_else(|| Erro::Validacao("Este modpack não tem versão para Fabric.".into()))?;
+        .or(suportadas.first())
+        .ok_or_else(|| Erro::Validacao("Este modpack não tem versão para Fabric, Quilt, Forge nem NeoForge.".into()))?;
     let arq = versao
         .files
         .iter()
@@ -220,30 +222,16 @@ fn hashes(caminho: &Path) -> std::io::Result<(String, String, u64)> {
     Ok((hex::encode(h1.finalize()), hex::encode(h512.finalize()), total))
 }
 
-#[derive(Deserialize)]
-struct LoaderFabric {
-    loader: VersaoLoader,
-}
-#[derive(Deserialize)]
-struct VersaoLoader {
-    version: String,
-}
-
+/// Chave e versão do loader para o `dependencies` do .mrpack: a fixada na instância ou a que o
+/// Ligeirinho instalaria agora.
 async fn versao_do_loader(http: &reqwest::Client, inst: &Instancia) -> Resultado<Option<(String, String)>> {
-    match inst.loader.as_str() {
-        "fabric" => {
-            let l: Vec<LoaderFabric> = crate::net::json(http, &format!("https://meta.fabricmc.net/v2/versions/loader/{}", inst.versao)).await?;
-            let v = l.into_iter().next().ok_or_else(|| Erro::Validacao("Não achei o Fabric Loader desta versão.".into()))?;
-            Ok(Some(("fabric-loader".into(), v.loader.version)))
-        }
-        "forge" => {
-            let p: serde_json::Value = crate::net::json(http, "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json").await?;
-            let promos = &p["promos"];
-            let v = promos[format!("{}-recommended", inst.versao)].as_str().or(promos[format!("{}-latest", inst.versao)].as_str());
-            Ok(v.map(|v| ("forge".to_string(), v.to_string())))
-        }
-        _ => Ok(None),
-    }
+    let Some(loader) = Loader::de_texto(&inst.loader).filter(|l| *l != Loader::Vanilla) else { return Ok(None) };
+    let chave = CHAVES_LOADER.iter().find(|(_, l)| *l == loader).map(|(c, _)| c.to_string()).expect("todo loader tem chave");
+    let versao = match &inst.versao_loader {
+        Some(v) => Some(v.clone()),
+        None => crate::loaders::versao_recomendada(http, loader, &inst.versao).await?,
+    };
+    Ok(versao.map(|v| (chave, v)))
 }
 
 /// Destino livre: `<pasta>/<nome>.mrpack`, `<nome>-2.mrpack`…
@@ -372,11 +360,14 @@ mod testes {
 
     #[test]
     fn loader_pelas_dependencias() {
-        let d = |k: &str| BTreeMap::from([("minecraft".to_string(), "1.21.1".to_string()), (k.to_string(), "1".to_string())]);
-        assert_eq!(loader_do_pack(&d("fabric-loader"), "1.21.1").unwrap(), "fabric");
-        assert!(loader_do_pack(&d("neoforge"), "1.21.1").is_err());
-        assert!(loader_do_pack(&d("forge"), "1.20.1").is_err());
-        assert_eq!(loader_do_pack(&d("forge"), "1.12.2").unwrap(), "forge");
+        let d = |k: &str| BTreeMap::from([("minecraft".to_string(), "1.21.1".to_string()), (k.to_string(), "47.3.0".to_string())]);
+        assert_eq!(loader_do_pack(&d("fabric-loader")), ("fabric", Some("47.3.0".into())));
+        assert_eq!(loader_do_pack(&d("quilt-loader")).0, "quilt");
+        assert_eq!(loader_do_pack(&d("neoforge")).0, "neoforge");
+        assert_eq!(loader_do_pack(&d("forge")), ("forge", Some("47.3.0".into())));
+        assert_eq!(loader_do_pack(&d("outra-coisa")), ("vanilla", None));
+        let ruim = BTreeMap::from([("forge".to_string(), "../x".to_string())]);
+        assert_eq!(loader_do_pack(&ruim), ("forge", None));
     }
 
     /// Rede de verdade: exporta uma instância com um mod do Modrinth + um manual e importa de volta.
