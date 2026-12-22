@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::download::{self, Tarefa};
 use crate::{Erro, Resultado};
 
-const API: &str = "https://api.modrinth.com/v2";
+pub(crate) const API: &str = "https://api.modrinth.com/v2";
 const INDICE: &str = "conteudo-ligeirinho.json";
 const DESATIVADO: &str = ".disabled";
 /// O mod do Ligeirinho é instalado pelo launcher e não pode ser mexido pela tela.
@@ -280,7 +280,7 @@ fn salvar_indice(pasta: &Path, indice: &Indice) -> Resultado<()> {
 }
 
 /// O nome vem do webview: só um nome de arquivo, nunca um caminho.
-fn nome_seguro(nome: &str) -> Resultado<&str> {
+pub(crate) fn nome_seguro(nome: &str) -> Resultado<&str> {
     let ok = !nome.is_empty() && nome != "." && nome != ".." && !nome.contains(['/', '\\', '\0']) && !nome.starts_with('.');
     if ok { Ok(nome) } else { Err(Erro::Validacao(format!("Nome de arquivo inválido: {nome}"))) }
 }
