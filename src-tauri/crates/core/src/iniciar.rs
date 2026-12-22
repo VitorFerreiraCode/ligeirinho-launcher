@@ -149,7 +149,7 @@ pub async fn preparar(http: &reqwest::Client, pastas: &Pastas, id: &str, java_pr
     // Java
     let java = match java_proprio {
         Some(j) => j,
-        None => java::garantir(http, pastas, componente_de(&versao), java_pedido(&versao), Some(lote(&ao_avancar, Etapa::Java))).await?,
+        None => java::garantir_maior(http, pastas, componente_de(&versao), java_pedido(&versao), Some(lote(&ao_avancar, Etapa::Java))).await?,
     };
 
     let mut classpath: Vec<PathBuf> = libs.iter().filter(|l| l.on_classpath).map(|l| pasta_libs.join(&l.path)).collect();

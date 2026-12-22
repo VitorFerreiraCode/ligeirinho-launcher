@@ -164,9 +164,14 @@ async fn achar_entrada(http: &reqwest::Client, componente: &str) -> Resultado<Op
     Ok(escolher_entrada(todos, plataforma, componente))
 }
 
+/// Como [`garantir_maior`], com o número do Java deduzido do componente.
+pub async fn garantir(http: &reqwest::Client, pastas: &Pastas, componente: &str, ao_progredir: Option<AoProgredir>) -> Resultado<PathBuf> {
+    garantir_maior(http, pastas, componente, maior_do_componente(componente).unwrap_or(8), ao_progredir).await
+}
+
 /// Garante o runtime `componente` instalado e devolve o caminho do executável do Java.
 /// `maior` é a versão do Java que a versão do jogo pede (para quando a Mojang não tem o runtime).
-pub async fn garantir(http: &reqwest::Client, pastas: &Pastas, componente: &str, maior: u32, ao_progredir: Option<AoProgredir>) -> Resultado<PathBuf> {
+pub async fn garantir_maior(http: &reqwest::Client, pastas: &Pastas, componente: &str, maior: u32, ao_progredir: Option<AoProgredir>) -> Resultado<PathBuf> {
     if !componente_seguro(componente) {
         return Err(Erro::Validacao(format!("componente Java desconhecido: {componente}")));
     }
