@@ -179,8 +179,8 @@ async function confirmar() {
 .campo legend { padding: 0; margin-bottom: 6px; }
 .campo input[type='text'], .campo select { background: var(--fundo); color: var(--texto); border: 1px solid var(--borda); min-height: 44px; padding: 0 12px; font: inherit; font-size: 15px; }
 .campo input[type='text']:focus, .campo select:focus { border-color: var(--lilas); outline: none; }
-.loaders { display: flex; gap: 8px; }
-.loader { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 44px; border: 1px solid var(--borda); background: var(--fundo); color: var(--texto); cursor: pointer; position: relative; }
+.loaders { display: flex; flex-wrap: wrap; gap: 8px; }
+.loader { flex: 1 1 90px; display: flex; align-items: center; justify-content: center; min-height: 44px; border: 1px solid var(--borda); background: var(--fundo); color: var(--texto); cursor: pointer; position: relative; }
 .loader input { position: absolute; opacity: 0; pointer-events: none; }
 .loader.ativo { border-color: var(--roxo); background: var(--superficie-2); }
 .loader:focus-within { outline: 2px solid var(--lilas); outline-offset: 2px; }
