@@ -7,6 +7,8 @@ import {
 import { PERFIS, type Perfil } from '~/composables/useConfig'
 import { jogar, useJogo } from '~/composables/useJogo'
 import { noTauri } from '~/composables/useNucleo'
+import { detectarJavas, gravarJvm, lerJvm, textoEscolha, textoFaixa, textoRecusa, type AjustesJvm, type InfoJvm, type JavaEncontrado } from '~/composables/useJava'
+import { comValorAtual, opcoesMinima } from '~/lib/java'
 
 const lista = useInstancias()
 const jogo = useJogo()
@@ -134,17 +136,54 @@ const OPCOES_PERFIL = [
   { id: '' as const, rotulo: _t('Igual às Configurações'), detalhe: _t('Usa o perfil e a memória escolhidos em Configurações.') },
   ...PERFIS,
 ]
-function abrirPerfil(i: Instancia) {
+// Memória, Java e argumentos só desta instância (vazio = segue as Configurações).
+const infoJvm = ref<InfoJvm | null>(null)
+const ajustesEditados = ref<AjustesJvm>({ memoriaMb: null, memoriaMinMb: null, java: null, jvmExtra: '' })
+const javasPc = ref<JavaEncontrado[]>([])
+const gbMem = (mb: number) => (mb < 1024 ? `${mb} MB` : `${(mb / 1024).toLocaleString(localidade(), { maximumFractionDigits: 1 })} GB`)
+async function abrirPerfil(i: Instancia) {
   menuAberto.value = null
   perfilEditado.value = i.perfil ?? ''
   erroModal.value = ''
+  infoJvm.value = null
+  ajustesEditados.value = { memoriaMb: null, memoriaMinMb: null, java: null, jvmExtra: '' }
   ajustando.value = i
+  // A lista de Javas fica no cache do núcleo: abrir de novo é instantâneo.
+  void detectarJavas().then((l) => (javasPc.value = l)).catch(() => {})
+  try {
+    const info = await lerJvm(i.id)
+    if (ajustando.value?.id !== i.id) return
+    infoJvm.value = info
+    ajustesEditados.value = { ...info.ajustes }
+  } catch (e) {
+    erroModal.value = String(e)
+  }
 }
+const opcoesMinInstancia = computed(() => {
+  const info = infoJvm.value
+  if (!info) return []
+  const teto = ajustesEditados.value.memoriaMb ?? info.memoriaGlobalMb ?? Math.max(1024, info.memoriaTotalMb - 2048)
+  const padrao = info.memoriaMinGlobalMb != null ? t('Igual às Configurações ({gb})', { gb: gbMem(info.memoriaMinGlobalMb) }) : t('Automática')
+  return [
+    { valor: '', rotulo: padrao },
+    ...comValorAtual(opcoesMinima(teto), ajustesEditados.value.memoriaMinMb).map((mb) => ({ valor: String(mb), rotulo: gbMem(mb) })),
+  ]
+})
+const memoriaMinInstancia = computed({
+  get: () => (ajustesEditados.value.memoriaMinMb == null ? '' : String(ajustesEditados.value.memoriaMinMb)),
+  set: (v: string | undefined) => (ajustesEditados.value.memoriaMinMb = v ? Number(v) : null),
+})
+// Baixar a máxima abaixo da mínima puxa a mínima junto (o núcleo confere de novo ao gravar).
+watch(() => ajustesEditados.value.memoriaMb, (max) => {
+  const a = ajustesEditados.value
+  if (max != null && a.memoriaMinMb != null && a.memoriaMinMb > max) a.memoriaMinMb = max
+})
 async function confirmarPerfil() {
   const i = ajustando.value
   if (!i) return
   try {
     await definirPerfil(i.id, perfilEditado.value || null)
+    if (infoJvm.value) await gravarJvm(i.id, ajustesEditados.value)
     ajustando.value = null
   } catch (e) {
     erroModal.value = String(e)
@@ -336,7 +375,7 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
           <div v-if="menuAberto === i.id" class="menu" role="menu">
             <NuxtLink role="menuitem" :to="`/conteudo?instancia=${i.id}`">{{ t('Mods e conteúdo') }}</NuxtLink>
             <button type="button" role="menuitem" @click="abrirIcone(i)">{{ t('Trocar ícone') }}</button>
-            <button type="button" role="menuitem" @click="abrirPerfil(i)">{{ t('Perfil de desempenho') }}</button>
+            <button type="button" role="menuitem" @click="abrirPerfil(i)">{{ t('Desempenho e Java') }}</button>
             <button v-if="!i.fixa" type="button" role="menuitem" @click="abrirRenomear(i)">{{ t('Renomear') }}</button>
             <button v-if="!i.fixa" type="button" role="menuitem" :disabled="ocupado || !!trabalhando" @click="ligeirinho(i)">{{ t('Instalar o Ligeirinho') }}</button>
             <button type="button" role="menuitem" @click="duplicar(i)">{{ t('Duplicar') }}</button>
@@ -399,7 +438,33 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
         <span><strong>{{ t(o.rotulo) }}</strong><small class="apagado">{{ t(o.detalhe) }}</small></span>
       </label>
     </div>
-    <p class="apagado nota">{{ t('Com um perfil próprio, a memória desta instância é sempre automática.') }}</p>
+    <p class="apagado nota">{{ t('Com um perfil próprio, a memória das Configurações não vale aqui: fica a automática ou a escolhida abaixo.') }}</p>
+
+    <p v-if="!infoJvm && !erroModal" class="apagado nota">{{ t('Carregando…') }}</p>
+    <div v-if="infoJvm" class="jvm">
+      <h3>{{ t('Memória') }}</h3>
+      <p class="apagado nota">
+        {{ t('Recomendado para esta instância: {gb}.', { gb: gbMem(infoJvm.recomendadaMb) }) }}
+        <template v-if="infoJvm.memoriaGlobalMb != null && !perfilEditado">{{ t('Sem escolha aqui, vale a das Configurações ({gb}).', { gb: gbMem(infoJvm.memoriaGlobalMb) }) }}</template>
+      </p>
+      <BarraMemoria v-model="ajustesEditados.memoriaMb" :total-mb="infoJvm.memoriaTotalMb" :recomendado-mb="infoJvm.recomendadaMb" />
+      <div class="linha">
+        <span>{{ t('Memória mínima') }}</span>
+        <Seletor v-model="memoriaMinInstancia" :rotulo="t('Memória mínima')" :opcoes="opcoesMinInstancia" />
+      </div>
+
+      <h3>Java</h3>
+      <p class="apagado nota">{{ t('Esta versão precisa de {faixa}.', { faixa: textoFaixa(infoJvm.faixa) }) }}</p>
+      <p v-if="ajustesEditados.java === infoJvm.ajustes.java" class="nota agora">
+        {{ t('Vai abrir com: {java}', { java: textoEscolha(infoJvm) }) }}<template v-if="infoJvm.escolha.tipo === 'proprio'"> · <code>{{ infoJvm.escolha.caminho }}</code></template>
+      </p>
+      <p v-if="ajustesEditados.java === infoJvm.ajustes.java && textoRecusa(infoJvm)" class="nota alerta" role="alert">{{ textoRecusa(infoJvm) }}</p>
+      <SeletorJava v-model="ajustesEditados.java" :javas="javasPc" :faixa="infoJvm.faixa" :rotulo="t('Java desta instância')" :automatico="t('Igual às Configurações (automático)')" />
+
+      <h3>{{ t('Argumentos do Java') }}</h3>
+      <p class="apagado nota">{{ t('Só desta instância, depois dos das Configurações. Memória (-Xmx/-Xms), classpath e agentes são ignorados.') }}</p>
+      <input v-model="ajustesEditados.jvmExtra" type="text" class="texto-jvm" spellcheck="false" maxlength="2000" :aria-label="t('Argumentos do Java desta instância')" placeholder="-Dexemplo=1">
+    </div>
     <p v-if="erroModal" class="erro" role="alert">{{ erroModal }}</p>
     <template #botoes>
       <button type="button" class="botao-2" @click="ajustando = null">{{ t('Cancelar') }}</button>
@@ -495,6 +560,14 @@ const rotuloProgresso = computed(() => (progresso.value && progresso.value.total
 .perfil input { margin: 3px 0 0; accent-color: var(--roxo); }
 .perfil span { display: flex; flex-direction: column; gap: 2px; }
 .perfil small { font-size: 13px; line-height: 1.45; }
+
+.jvm { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.jvm h3 { margin: 12px 0 0; font-size: 16px; font-weight: 800; }
+.jvm .linha { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 14px; }
+.agora { color: var(--lilas-claro); word-break: break-all; }
+.alerta { color: #facc15; }
+.texto-jvm { background: var(--fundo); color: var(--texto); border: 1px solid var(--borda); min-height: 44px; padding: 0 12px; font: inherit; font-size: 14px; }
+.texto-jvm:focus { border-color: var(--lilas); outline: none; }
 
 .form { display: flex; flex-direction: column; gap: 16px; }
 .campo { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--apagado); border: 0; padding: 0; margin: 0; }
