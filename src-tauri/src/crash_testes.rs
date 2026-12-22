@@ -43,7 +43,7 @@ async fn partida(script: &str, fim: Fim) -> Vec<serde_json::Value> {
         log_config: None,
     };
     let sessao = Sessao { nome: "Teste".into(), uuid: "0".into(), token: "0".into(), tipo: "msa".into(), xuid: None, offline: false };
-    let op = Opcoes { memoria_mb: 2048, pasta_jogo: pastas.instancia("pvp"), largura: None, altura: None, jvm_extra: Vec::new(), tela_cheia: false, ambiente: Vec::new(), servidor: None };
+    let op = Opcoes { memoria_mb: 2048, memoria_min_mb: 512, pasta_jogo: pastas.instancia("pvp"), largura: None, altura: None, jvm_extra: Vec::new(), tela_cheia: false, ambiente: Vec::new(), servidor: None };
     let inicio = SystemTime::now();
     let emissor = app.handle().clone();
     let (mut filho, leitores) = iniciar::iniciar(&preparada, &pastas, &sessao, &op, Arc::new(move |l| drop(log_jogo(&emissor, l)))).unwrap();

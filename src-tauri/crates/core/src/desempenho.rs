@@ -6,11 +6,20 @@ use crate::conteudo::JVM_BOOST;
 /// O que sobra sempre para o sistema.
 const RESERVA_SISTEMA_MB: u64 = 2048;
 const MEMORIA_MINIMA_MB: u64 = 1024;
+/// Menor memória inicial (`-Xms`) aceita; o padrão de sempre é 512 MB.
+pub const MINIMA_INICIAL_MB: u32 = 256;
+const INICIAL_PADRAO_MB: u32 = 512;
 
-/// G1 ajustado para cliente. O Java 8 usa por padrão o coletor Parallel, que trava o jogo a cada
-/// coleta; do Java 17 em diante o G1 já é o padrão.
-const G1_JAVA_8: [&str; 6] =
-    ["-XX:+UseG1GC", "-XX:+UnlockExperimentalVMOptions", "-XX:G1NewSizePercent=20", "-XX:G1ReservePercent=20", "-XX:MaxGCPauseMillis=50", "-XX:G1HeapRegionSize=16M"];
+/// G1 ajustado para cliente (pausas curtas, geração nova maior). O Java 8 usa por padrão o coletor
+/// Parallel, que trava o jogo a cada coleta; do 9 em diante o G1 já é o padrão, mas com pausas
+/// de até 200 ms: os mesmos ajustes valem em qualquer versão.
+const G1_AJUSTADO: [&str; 6] =
+    ["-XX:+UseG1GC", "-XX:+UnlockExperimentalVMOptions", "-XX:G1NewSizePercent=20", "-XX:G1ReservePercent=20", "-XX:MaxGCPauseMillis=50", "-XX:+ParallelRefProcEnabled"];
+
+/// Região do G1: 8 MB até 12 GB de memória, 16 MB acima (menos regiões gigantes nos chunks).
+fn regiao_g1(memoria: u32) -> String {
+    format!("-XX:G1HeapRegionSize={}M", if memoria > 12_288 { 16 } else { 8 })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Perfil {
@@ -91,23 +100,54 @@ pub fn argumentos(perfil: Perfil, pc: Computador, java: u32, memoria: u32, boost
             }
         }
         None if boost => args.extend(JVM_BOOST.map(String::from)),
-        None if java <= 8 => args.extend(G1_JAVA_8.map(String::from)),
-        None => {}
+        None => {
+            args.extend(G1_AJUSTADO.map(String::from));
+            args.push(regiao_g1(memoria));
+        }
     }
     // Leve: a coleta de lixo usa metade dos núcleos e deixa o resto para o jogo e o sistema.
     if perfil == Perfil::Leve {
         args.push(format!("-XX:ParallelGCThreads={}", (pc.nucleos / 2).max(1)));
     }
-    // Memória inicial = máxima: o Java não perde tempo crescendo durante o jogo. Só com RAM sobrando.
+    args
+}
+
+/// Memória inicial automática: igual à máxima (o Java não perde tempo crescendo durante o jogo)
+/// só com RAM sobrando; senão 512 MB.
+pub fn minima_automatica(perfil: Perfil, pc: Computador, memoria: u32, boost: bool) -> u32 {
     let reserva_tudo = match perfil {
         Perfil::Leve => false,
         Perfil::Equilibrado => boost && pc.memoria_mb >= 8192,
         Perfil::Maximo => pc.memoria_mb >= if boost { 8192 } else { 15_000 },
     };
-    if reserva_tudo {
-        args.push(format!("-Xms{memoria}M"));
-    }
-    args
+    if reserva_tudo { memoria } else { INICIAL_PADRAO_MB.min(memoria) }
+}
+
+/// Memória escolhida pelo jogador em cada lugar (`None` = não escolheu).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Escolhas {
+    pub instancia_max: Option<u32>,
+    pub instancia_min: Option<u32>,
+    pub global_max: Option<u32>,
+    pub global_min: Option<u32>,
+}
+
+/// Memória máxima corrigida: de 1 GB até tudo menos os 2 GB do sistema.
+pub fn limitar_maxima(mb: u32, total_mb: u64) -> u32 {
+    mb.clamp(MEMORIA_MINIMA_MB as u32, limite_manual_mb(total_mb) as u32)
+}
+
+/// Memória inicial corrigida: de 256 MB até o teto da barra (a comparação com a máxima é na hora de jogar).
+pub fn limitar_minima(mb: u32, total_mb: u64) -> u32 {
+    mb.clamp(MINIMA_INICIAL_MB, limite_manual_mb(total_mb) as u32)
+}
+
+/// Máxima e inicial da partida. Prioridade: instância > Configurações > automático; a inicial
+/// nunca passa da máxima. `automatica(max)` dá a inicial automática para a máxima escolhida.
+pub fn resolver_memoria(e: Escolhas, auto_max: u32, total_mb: u64, automatica: impl Fn(u32) -> u32) -> (u32, u32) {
+    let maxima = e.instancia_max.or(e.global_max).map_or(auto_max, |m| limitar_maxima(m, total_mb));
+    let minima = e.instancia_min.or(e.global_min).map_or_else(|| automatica(maxima), |m| limitar_minima(m, total_mb));
+    (maxima, minima.min(maxima))
 }
 
 #[cfg(test)]
@@ -165,9 +205,12 @@ mod testes {
 
     #[test]
     fn coletor_pela_versao_do_java() {
-        // Java 8: G1 ajustado; Java novo: o padrão dele já é o G1.
-        assert!(tem(&args(Perfil::Equilibrado, PC, 8, false, &[]), "-XX:+UseG1GC"));
-        assert!(args(Perfil::Equilibrado, PC, 21, false, &[]).is_empty());
+        // G1 ajustado em qualquer Java (o 8 viria com o Parallel; os novos, com pausas de 200 ms).
+        for java in [8, 17, 21, 25] {
+            let a = args(Perfil::Equilibrado, PC, java, false, &[]);
+            assert!(tem(&a, "-XX:+UseG1GC") && tem(&a, "-XX:MaxGCPauseMillis=50") && tem(&a, "-XX:G1HeapRegionSize=8M"), "{a:?}");
+        }
+        assert!(tem(&argumentos(Perfil::Equilibrado, PC, 21, 16_384, false, &[]), "-XX:G1HeapRegionSize=16M"));
         // ZGC só no Máximo, com Java 21+, 8 núcleos e memória.
         let forte = Computador { memoria_mb: 32_000, nucleos: 12 };
         let a = args(Perfil::Maximo, forte, 21, true, &[]);
@@ -194,7 +237,40 @@ mod testes {
     fn leve_poupa_nucleos_e_memoria_inicial() {
         let a = args(Perfil::Leve, PC, 21, true, &[]);
         assert!(tem(&a, "-XX:ParallelGCThreads=4") && !a.iter().any(|x| x.starts_with("-Xms")));
-        assert!(tem(&args(Perfil::Equilibrado, PC, 21, true, &[]), "-Xms4000M"));
+        assert_eq!(minima_automatica(Perfil::Leve, PC, 4000, true), 512);
+        assert_eq!(minima_automatica(Perfil::Equilibrado, PC, 4000, true), 4000);
+        assert_eq!(minima_automatica(Perfil::Equilibrado, PC, 4000, false), 512);
+        assert_eq!(minima_automatica(Perfil::Maximo, PC, 6000, false), 6000);
         assert!(tem(&args(Perfil::Leve, Computador { nucleos: 1, ..PC }, 21, false, &[]), "-XX:ParallelGCThreads=1"));
+    }
+
+    #[test]
+    fn memoria_por_instancia_global_e_automatica() {
+        let auto = |_max: u32| 512;
+        let total = 16_384;
+        let nada = Escolhas::default();
+        assert_eq!(resolver_memoria(nada, 4096, total, auto), (4096, 512));
+        // Configurações valem sobre o automático; a instância vale sobre as duas.
+        let global = Escolhas { global_max: Some(6144), global_min: Some(2048), ..nada };
+        assert_eq!(resolver_memoria(global, 4096, total, auto), (6144, 2048));
+        let inst = Escolhas { instancia_max: Some(8192), instancia_min: Some(4096), ..global };
+        assert_eq!(resolver_memoria(inst, 4096, total, auto), (8192, 4096));
+        // Só a mínima da instância: a máxima continua a das Configurações.
+        let so_min = Escolhas { instancia_min: Some(1024), ..global };
+        assert_eq!(resolver_memoria(so_min, 4096, total, auto), (6144, 1024));
+        // A mínima nunca passa da máxima.
+        let invertida = Escolhas { instancia_max: Some(2048), global_min: Some(8192), ..nada };
+        assert_eq!(resolver_memoria(invertida, 4096, total, auto), (2048, 2048));
+        // Máxima acima da RAM (arquivo editado à mão): até a RAM menos 2 GB. Valores minúsculos sobem.
+        assert_eq!(resolver_memoria(Escolhas { instancia_max: Some(999_999), ..nada }, 4096, total, auto).0, 14_336);
+        assert_eq!(resolver_memoria(Escolhas { instancia_max: Some(10), instancia_min: Some(1), ..nada }, 4096, total, auto), (1024, 256));
+        // A inicial automática acompanha a máxima escolhida.
+        assert_eq!(resolver_memoria(global.clone_sem_min(), 4096, total, |m| m), (6144, 6144));
+    }
+
+    impl Escolhas {
+        fn clone_sem_min(self) -> Self {
+            Self { global_min: None, instancia_min: None, ..self }
+        }
     }
 }

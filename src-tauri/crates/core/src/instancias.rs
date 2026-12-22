@@ -17,6 +17,8 @@ const ARQUIVO_ICONE: &str = "icone-ligeirinho.txt";
 const IMAGEM_ICONE: &str = "icone.png";
 /// Perfil de desempenho escolhido só para a instância (sem o arquivo, vale o das Configurações).
 const ARQUIVO_PERFIL: &str = "perfil-ligeirinho.txt";
+/// Memória, Java e argumentos só desta instância (sem o arquivo, valem as Configurações).
+const ARQUIVO_JVM: &str = "jvm-ligeirinho.json";
 /// Última vez e tempo total jogado. Fica fora do `instancia-ligeirinho.json`, como o ícone.
 const ARQUIVO_JOGADO: &str = "jogado-ligeirinho.json";
 
@@ -196,6 +198,65 @@ pub fn definir_icone(p: &Pastas, id: &str, icone: &str, imagem: Option<&str>) ->
     let destino = pasta.join(ARQUIVO_ICONE);
     std::fs::write(&destino, icone).map_err(|e| Erro::io(&destino, e))?;
     achar(p, id).ok_or_else(|| Erro::Validacao("Instância não encontrada.".into()))
+}
+
+/// Memória, Java e argumentos do Java só desta instância. Tudo vazio = segue as Configurações.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AjustesJvm {
+    /// Memória máxima (`-Xmx`). None = a das Configurações ou a automática.
+    pub memoria_mb: Option<u32>,
+    /// Memória inicial (`-Xms`). None = a das Configurações ou a automática.
+    pub memoria_min_mb: Option<u32>,
+    /// Executável do Java. None = o das Configurações ou o automático.
+    pub java: Option<String>,
+    /// Argumentos extras, depois dos das Configurações.
+    pub jvm_extra: String,
+}
+
+impl AjustesJvm {
+    /// Corrige valores fora do lugar (arquivo editado à mão): memória dentro da RAM, mínima até a
+    /// máxima, caminho do Java aparado e argumentos com tamanho limitado.
+    pub fn normalizar(mut self, memoria_total_mb: u64) -> Self {
+        use crate::desempenho::{limitar_maxima, limitar_minima};
+        self.memoria_mb = self.memoria_mb.map(|m| limitar_maxima(m, memoria_total_mb));
+        self.memoria_min_mb = self.memoria_min_mb.map(|m| limitar_minima(m, memoria_total_mb));
+        if let (Some(max), Some(min)) = (self.memoria_mb, self.memoria_min_mb) {
+            self.memoria_min_mb = Some(min.min(max));
+        }
+        self.java = self.java.as_deref().and_then(crate::config::caminho_java_valido);
+        self.jvm_extra = self.jvm_extra.trim().chars().take(crate::config::MAX_JVM_EXTRA).collect();
+        self
+    }
+
+    /// Argumentos extras válidos (os proibidos das Configurações também ficam de fora).
+    pub fn argumentos_jvm(&self) -> Vec<String> {
+        crate::config::filtrar_jvm(&self.jvm_extra)
+    }
+}
+
+/// Os ajustes de Java da instância, já corrigidos.
+pub fn ler_jvm(p: &Pastas, id: &str, memoria_total_mb: u64) -> AjustesJvm {
+    if !id_seguro(id) {
+        return AjustesJvm::default();
+    }
+    crate::arquivos::ler_json_ou_padrao::<AjustesJvm>(&p.instancia(id).join(ARQUIVO_JVM)).normalizar(memoria_total_mb)
+}
+
+/// Grava os ajustes de Java da instância (corrigidos); tudo vazio apaga o arquivo.
+pub fn definir_jvm(p: &Pastas, id: &str, ajustes: AjustesJvm, memoria_total_mb: u64) -> Resultado<AjustesJvm> {
+    let i = achar(p, id).ok_or_else(|| Erro::Validacao("Instância não encontrada.".into()))?;
+    let pasta = p.instancia(&i.id);
+    let ajustes = ajustes.normalizar(memoria_total_mb);
+    let destino = pasta.join(ARQUIVO_JVM);
+    if ajustes == AjustesJvm::default() {
+        if destino.exists() {
+            std::fs::remove_file(&destino).map_err(|e| Erro::io(&destino, e))?;
+        }
+    } else {
+        crate::arquivos::gravar_na_pasta(&pasta, ARQUIVO_JVM, serde_json::to_vec_pretty(&ajustes).expect("serializa"))?;
+    }
+    Ok(ajustes)
 }
 
 /// Perfil de desempenho só desta instância; `None` volta a seguir as Configurações.
@@ -528,6 +589,30 @@ mod testes {
         assert!(definir_perfil(&p, &i.id, Some("turbo")).is_err());
         assert_eq!(definir_perfil(&p, &i.id, None).unwrap().perfil, None);
         assert!(definir_perfil(&p, "../fora", Some("leve")).is_err());
+    }
+
+    #[test]
+    fn ajustes_de_java_por_instancia() {
+        let (_dir, p, i) = com_instancia("Teste");
+        assert_eq!(ler_jvm(&p, &i.id, 16_384), AjustesJvm::default());
+        let a = AjustesJvm { memoria_mb: Some(4096), memoria_min_mb: Some(6144), java: Some(" /jdk17/bin/java ".into()), jvm_extra: " -Dx=1 -Xmx9G ".into() };
+        let gravado = definir_jvm(&p, &i.id, a, 16_384).unwrap();
+        // Mínima limitada à máxima; caminho aparado; os proibidos ficam no texto, mas não valem.
+        assert_eq!(gravado.memoria_min_mb, Some(4096));
+        assert_eq!(gravado.java.as_deref(), Some("/jdk17/bin/java"));
+        assert_eq!(gravado.argumentos_jvm(), vec!["-Dx=1"]);
+        assert_eq!(ler_jvm(&p, &i.id, 16_384), gravado);
+        // Lido num PC com menos RAM: a máxima cai para caber.
+        assert_eq!(ler_jvm(&p, &i.id, 4096).memoria_mb, Some(2048));
+        // A cópia leva os ajustes; tudo vazio apaga o arquivo.
+        let c = duplicar(&p, &i.id).unwrap();
+        assert_eq!(ler_jvm(&p, &c.id, 16_384), gravado);
+        definir_jvm(&p, &i.id, AjustesJvm { java: Some("  ".into()), ..Default::default() }, 16_384).unwrap();
+        assert!(!p.instancia(&i.id).join(ARQUIVO_JVM).exists());
+        // As prontas também aceitam; caminho estranho não.
+        assert!(definir_jvm(&p, "pvp-classico", AjustesJvm { memoria_mb: Some(3072), ..Default::default() }, 16_384).is_ok());
+        assert!(definir_jvm(&p, "../fora", AjustesJvm::default(), 16_384).is_err());
+        assert_eq!(ler_jvm(&p, "../fora", 16_384), AjustesJvm::default());
     }
 
     #[test]

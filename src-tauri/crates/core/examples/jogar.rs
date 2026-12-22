@@ -35,6 +35,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &http,
         &pastas,
         &id,
+        None,
         Arc::new(move |e| {
             let txt = match e {
                 Etapa::Versao => "versão".to_string(),
@@ -60,7 +61,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let sessao = Sessao::offline_dev("LigeirinhoDev");
     let memoria = (system::memoria_total_mb() / 4).clamp(2048, 4096) as u32;
-    let op = Opcoes { memoria_mb: memoria, pasta_jogo: pastas.instancia(&format!("teste-{id}")), largura: Some(1280), altura: Some(720), jvm_extra: Vec::new(), tela_cheia: false, ambiente: Vec::new(), servidor: std::env::var("LIGEIRINHO_SERVIDOR").ok() };
+    let op = Opcoes { memoria_mb: memoria, memoria_min_mb: 512, pasta_jogo: pastas.instancia(&format!("teste-{id}")), largura: Some(1280), altura: Some(720), jvm_extra: Vec::new(), tela_cheia: false, ambiente: Vec::new(), servidor: std::env::var("LIGEIRINHO_SERVIDOR").ok() };
     if so_preparar {
         println!("[comando] {} {}", preparada.java.display(), iniciar::argumentos(&preparada, &pastas, &sessao, &op).join(" "));
         return Ok(());
