@@ -194,8 +194,12 @@ impl Preparada {
     }
 }
 
-/// Para perfis de loader, o jar é o da versão vanilla de origem.
+/// Para perfis de loader, o jar é o da versão vanilla de origem. O Forge e o NeoForge novos têm
+/// o próprio `<id>.jar` (uma cópia da vanilla): o `-DignoreList` deles procura `${version_name}.jar`.
 fn jar_base(pastas: &Pastas, id: &str) -> String {
+    if pastas.versao_jar(id).is_file() {
+        return id.to_string();
+    }
     crate::arquivos::ler_json::<VersionInfo>(&pastas.versao_json(id))
         .and_then(|v| v.inherits_from)
         .unwrap_or_else(|| id.to_string())

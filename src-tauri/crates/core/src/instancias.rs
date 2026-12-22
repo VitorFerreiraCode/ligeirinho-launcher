@@ -58,8 +58,12 @@ pub fn registrar_tempo(p: &Pastas, id: &str, segundos: u64) -> Resultado<()> {
 /// Imagem enviada pelo jogador: PNG pequeno (a tela já reduz para 128×128).
 const MAX_IMAGEM: usize = 512 * 1024;
 
-/// Forge antigo que o núcleo sabe instalar (instalador legado, 1.7–1.12.2).
-pub const VERSOES_FORGE: [&str; 3] = ["1.12.2", "1.8.9", "1.7.10"];
+/// Loaders que o núcleo sabe instalar (os nomes de [`crate::loaders::Loader::nome`]).
+pub const LOADERS: [&str; 5] = ["vanilla", "fabric", "forge", "neoforge", "quilt"];
+
+fn loader_valido(loader: &str) -> Resultado<()> {
+    if LOADERS.contains(&loader) { Ok(()) } else { Err(Erro::Validacao("Loader desconhecido.".into())) }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,8 +80,11 @@ pub struct Instancia {
     pub id: String,
     pub nome: String,
     pub versao: String,
-    /// `vanilla`, `fabric` ou `forge`.
+    /// `vanilla`, `fabric`, `forge`, `neoforge` ou `quilt`.
     pub loader: String,
+    /// Versão do loader fixada (a que o modpack pede). Sem ela, vale a recomendada.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub versao_loader: Option<String>,
     #[serde(default)]
     pub descricao: String,
     /// Uma das duas prontas: não dá para renomear nem apagar.
@@ -110,6 +117,7 @@ fn fixas() -> [Instancia; 2] {
         nome: nome.into(),
         versao: versao.into(),
         loader: loader.into(),
+        versao_loader: None,
         descricao: descricao.into(),
         fixa: true,
         criada_em: None,
@@ -285,9 +293,7 @@ fn nome_valido(nome: &str) -> Resultado<String> {
 
 /// Confere o par versão + loader com o que o núcleo sabe instalar.
 pub fn validar(loader: &str, versao: &str, disponiveis: &[String]) -> Resultado<()> {
-    if !matches!(loader, "vanilla" | "fabric" | "forge") {
-        return Err(Erro::Validacao("Loader desconhecido.".into()));
-    }
+    loader_valido(loader)?;
     if !disponiveis.iter().any(|v| v == versao) {
         return Err(Erro::Validacao(format!("A versão {versao} não está disponível com esse loader.")));
     }
@@ -301,6 +307,7 @@ pub fn criar(p: &Pastas, nome: &str, versao: &str, loader: &str, modpack: Option
         nome,
         versao: versao.into(),
         loader: loader.into(),
+        versao_loader: None,
         descricao: String::new(),
         fixa: false,
         criada_em: Some(chrono::Utc::now().to_rfc3339()),
@@ -333,10 +340,23 @@ pub fn renomear(p: &Pastas, id: &str, nome: &str) -> Resultado<Instancia> {
 /// Troca o loader (a vanilla vira fabric ao ganhar o Ligeirinho). O loader é instalado ao jogar.
 pub fn trocar_loader(p: &Pastas, id: &str, loader: &str) -> Resultado<Instancia> {
     let mut i = editavel(p, id)?;
-    if !matches!(loader, "vanilla" | "fabric" | "forge") {
-        return Err(Erro::Validacao("Loader desconhecido.".into()));
+    loader_valido(loader)?;
+    // Outro loader: a versão fixada era do antigo.
+    if i.loader != loader {
+        i.versao_loader = None;
     }
     i.loader = loader.into();
+    gravar(p, &i)?;
+    Ok(achar(p, id).unwrap_or(i))
+}
+
+/// Fixa a versão do loader (a que o modpack pede). `None` volta para a recomendada.
+pub fn fixar_versao_loader(p: &Pastas, id: &str, versao: Option<&str>) -> Resultado<Instancia> {
+    let mut i = editavel(p, id)?;
+    if versao.is_some_and(|v| !crate::texto::texto_seguro(v)) {
+        return Err(Erro::Validacao("Versão do loader inválida.".into()));
+    }
+    i.versao_loader = versao.map(str::to_string);
     gravar(p, &i)?;
     Ok(achar(p, id).unwrap_or(i))
 }
@@ -375,7 +395,11 @@ fn copiar_pasta(de: &Path, para: &Path) -> std::io::Result<()> {
 pub fn duplicar(p: &Pastas, id: &str) -> Resultado<Instancia> {
     let orig = achar(p, id).ok_or_else(|| Erro::Validacao("Instância não encontrada.".into()))?;
     let nome: String = format!("{} (cópia)", orig.nome).chars().take(40).collect();
-    let nova = criar(p, &nome, &orig.versao, &orig.loader, orig.modpack.clone())?;
+    let mut nova = criar(p, &nome, &orig.versao, &orig.loader, orig.modpack.clone())?;
+    if orig.versao_loader.is_some() {
+        nova.versao_loader = orig.versao_loader.clone();
+        gravar(p, &nova)?;
+    }
     let de = p.instancia(&orig.id);
     if de.is_dir() {
         let para = p.instancia(&nova.id);
@@ -392,20 +416,13 @@ pub fn duplicar(p: &Pastas, id: &str) -> Resultado<Instancia> {
 
 // --- Versões disponíveis ------------------------------------------------------
 
-#[derive(Deserialize)]
-struct JogoFabric {
-    version: String,
-    stable: bool,
-}
-
 /// Versões que dá para criar com cada loader (só lançamentos, mais novas primeiro).
 pub async fn versoes(http: &reqwest::Client, loader: &str) -> Resultado<Vec<String>> {
     match loader {
-        "forge" => Ok(VERSOES_FORGE.iter().map(|v| v.to_string()).collect()),
-        "fabric" => {
-            let l: Vec<JogoFabric> = crate::net::json(http, "https://meta.fabricmc.net/v2/versions/game").await?;
-            Ok(l.into_iter().filter(|v| v.stable).map(|v| v.version).collect())
-        }
+        "forge" => crate::loaders::jogos_forge(http).await,
+        "neoforge" => crate::loaders::jogos_neoforge(http).await,
+        "fabric" => crate::loaders::jogos_meta(http, crate::loaders::Loader::Fabric).await,
+        "quilt" => crate::loaders::jogos_meta(http, crate::loaders::Loader::Quilt).await,
         "vanilla" => {
             let m = crate::meta::manifest::buscar(http).await?;
             Ok(m.versions.into_iter().filter(|v| v.tipo == "release").map(|v| v.id).collect())
@@ -518,7 +535,9 @@ mod testes {
         let v = vec!["1.21.1".to_string()];
         assert!(validar("fabric", "1.21.1", &v).is_ok());
         assert!(validar("fabric", "1.2", &v).is_err());
-        assert!(validar("quilt", "1.21.1", &v).is_err());
+        assert!(validar("quilt", "1.21.1", &v).is_ok());
+        assert!(validar("neoforge", "1.21.1", &v).is_ok());
+        assert!(validar("rift", "1.21.1", &v).is_err());
         assert!(nome_valido("   ").is_err());
     }
 }

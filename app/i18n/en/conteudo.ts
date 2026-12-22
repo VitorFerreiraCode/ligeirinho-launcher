@@ -62,8 +62,8 @@ export default {
   '{nome} criada ({versao} {loader}). Agora escolha os mods.': '{nome} created ({versao} {loader}). Now pick your mods.',
   'Instâncias vanilla não aceitam mods': "Vanilla instances can't run mods",
   'O jogo puro não carrega mods nem shaders. Resource packs funcionam. Para mods, crie uma instância com Fabric em Instâncias.': "The plain game doesn't load mods or shaders. Resource packs work. For mods, create a Fabric instance in Instances.",
-  'Shaders na {versao} precisam do OptiFine': 'Shaders on {versao} need OptiFine',
-  'O OptiFine não pode ser redistribuído, então o Ligeirinho não instala shaders no Forge antigo. Em instâncias Fabric eles funcionam com o Iris, que entra sozinho.': "OptiFine can't be redistributed, so Ligeirinho doesn't install shaders on old Forge. On Fabric instances they work with Iris, which gets added automatically.",
+  'Shaders no Forge precisam do OptiFine ou do Oculus': 'Shaders on Forge need OptiFine or Oculus',
+  'O Ligeirinho não instala o OptiFine nem o Oculus. Em instâncias Fabric, Quilt ou NeoForge os shaders funcionam com o Iris, que entra sozinho.': "Ligeirinho doesn't install OptiFine or Oculus. On Fabric, Quilt or NeoForge instances shaders work with Iris, which gets added automatically.",
   '{nome} instalado como instância nova ({versao} {loader}). Jogue pela tela Instâncias.': '{nome} installed as a new instance ({versao} {loader}). Play it from Instances.',
   '{titulo} instalado, com {extras}.': '{titulo} installed, along with {extras}.',
   '{titulo} instalado.': '{titulo} installed.',
@@ -78,7 +78,7 @@ export default {
   // Escolher instância
   'Mods, resource packs, shaders e modpacks do Modrinth, com as dependências.': 'Mods, resource packs, shaders and modpacks from Modrinth, with their dependencies.',
   'Onde instalar?': 'Where to install?',
-  'Escolha a instância. A versão do jogo e o loader dela (Fabric, Forge ou Vanilla) decidem quais mods aparecem.': "Pick an instance. Its game version and loader (Fabric, Forge or Vanilla) decide which mods show up.",
+  'Escolha a instância. A versão do jogo e o loader dela (Fabric, Forge, NeoForge, Quilt ou Vanilla) decidem quais mods aparecem.': "Pick an instance. Its game version and loader (Fabric, Forge, NeoForge, Quilt or Vanilla) decide which mods show up.",
   'Criar instância nova': 'Create a new instance',
   'Escolha a versão e o loader': 'Pick the version and loader',
   'Prefere um pacote pronto?': 'Prefer a ready-made pack?',
@@ -119,7 +119,7 @@ export default {
   'Desligar devolve tudo como estava: os mods ficam guardados desligados. Detalhes técnicos em docs/boost.md.': 'Turning it off puts everything back: the mods stay saved, disabled. Technical details in docs/boost.md.',
 
   // Explorar e instalados
-  'Instalar um modpack cria uma instância nova, só dele. Por enquanto, só modpacks de Fabric.': 'Installing a modpack creates a new instance just for it. Fabric modpacks only, for now.',
+  'Instalar um modpack cria uma instância nova, só dele, com o loader e a versão que ele pede.': 'Installing a modpack creates a new instance just for it, with the loader and version it asks for.',
   'Mostrar': 'Show',
   'Explorar': 'Browse',
   'Instalados ({n})': 'Installed ({n})',
@@ -131,7 +131,7 @@ export default {
   'O jogo está aberto nesta instância: as mudanças valem na próxima vez que ele abrir.': 'The game is running on this instance: changes apply next time it starts.',
   'Baixando o modpack: {feitos} de {total} arquivos…': 'Downloading the modpack: {feitos} of {total} files…',
   'Fonte: Modrinth': 'Source: Modrinth',
-  'modpacks de Fabric': 'Fabric modpacks',
+  'modpacks de Fabric, Quilt, Forge e NeoForge': 'Fabric, Quilt, Forge and NeoForge modpacks',
   'compatível com {versao} {loader}': 'compatible with {versao} {loader}',
   '{n} resultados': '{n} results',
   'Não deu para buscar no Modrinth: {erro}': "Couldn't search Modrinth: {erro}",
