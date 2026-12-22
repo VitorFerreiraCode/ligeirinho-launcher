@@ -435,11 +435,12 @@ fn avisar_progresso(app: &AppHandle, evento: &'static str) -> iniciar::AoAvancar
 
 async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partida<'_>, fechar: oneshot::Receiver<()>) -> Result<Option<i32>, String> {
     let Partida { loader, versao, pasta, sessao, servidor } = partida;
+    let loader = loader.fixado(versao_loader(pasta));
     let http = net::cliente();
     let pastas = pastas()?;
     let progresso = avisar_progresso(app, "jogo-progresso");
     progresso(Etapa::Versao);
-    let id = loaders::garantir(&http, &pastas, loader, versao, versao_loader(pasta).as_deref()).await.texto()?;
+    let id = loaders::garantir(&http, &pastas, loader, versao).await.texto()?;
     let preparada = iniciar::preparar(&http, &pastas, &id, progresso.clone()).await.texto()?;
     progresso(Etapa::Iniciando);
 
@@ -2267,7 +2268,7 @@ async fn instancias_reparar(app: AppHandle, jogo: State<'_, Arc<Jogo>>, id: Stri
     let http = net::cliente();
     let pastas = pastas()?;
     let progresso = avisar_progresso(&app, "reparo-progresso");
-    let id_versao = loaders::garantir(&http, &pastas, loader, &versao, versao_loader(&pasta).as_deref()).await.texto()?;
+    let id_versao = loaders::garantir(&http, &pastas, loader.fixado(versao_loader(&pasta)), &versao).await.texto()?;
     iniciar::reparar(&http, &pastas, &id_versao, progresso).await.texto()
 }
 

@@ -44,9 +44,37 @@ impl Loader {
     }
 }
 
-/// Instala o loader (se preciso) e devolve o id da versão a iniciar. `pedida` fixa a versão do
-/// loader (a que o modpack pede); sem ela, vale a recomendada para a versão do jogo.
-pub async fn garantir(http: &reqwest::Client, pastas: &Pastas, loader: Loader, jogo: &str, pedida: Option<&str>) -> Resultado<String> {
+/// Loader com a versão dele fixada (a que o modpack pede). Sem versão, vale a recomendada.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pedido {
+    pub loader: Loader,
+    pub versao: Option<String>,
+}
+
+impl Pedido {
+    pub fn nome(&self) -> &'static str {
+        self.loader.nome()
+    }
+}
+
+impl From<Loader> for Pedido {
+    fn from(loader: Loader) -> Self {
+        Pedido { loader, versao: None }
+    }
+}
+
+impl Loader {
+    /// Este loader na versão `versao` (ou na recomendada, com `None`).
+    pub fn fixado(self, versao: Option<String>) -> Pedido {
+        Pedido { loader: self, versao }
+    }
+}
+
+/// Instala o loader (se preciso) e devolve o id da versão a iniciar. A versão fixada no
+/// [`Pedido`] vale sobre a recomendada para a versão do jogo.
+pub async fn garantir(http: &reqwest::Client, pastas: &Pastas, loader: impl Into<Pedido>, jogo: &str) -> Resultado<String> {
+    let Pedido { loader, versao } = loader.into();
+    let pedida = versao.as_deref();
     if !versao_segura(jogo) || pedida.is_some_and(|v| !versao_segura(v)) {
         return Err(Erro::Validacao(format!("versão inválida: {jogo}")));
     }
@@ -646,7 +674,7 @@ mod testes {
         let ultimo_forge = jogos_forge(&http).await.unwrap().into_iter().find(|j| j.starts_with("1.21.")).unwrap();
         for (loader, jogo) in [(Loader::Forge, "1.20.1"), (Loader::Forge, ultimo_forge.as_str()), (Loader::NeoForge, "1.21.1"), (Loader::NeoForge, "1.20.1"), (Loader::Quilt, "1.21.1")] {
             let inicio = std::time::Instant::now();
-            let id = garantir(&http, &p, loader, jogo, None).await.unwrap_or_else(|e| panic!("{loader:?} {jogo}: {e}"));
+            let id = garantir(&http, &p, loader, jogo).await.unwrap_or_else(|e| panic!("{loader:?} {jogo}: {e}"));
             let v = crate::iniciar::carregar_versao(&http, &p, &id).await.unwrap();
             assert!(v.main_class.is_some() && v.asset_index.is_some(), "{id}");
             if loader != Loader::Quilt {
@@ -654,7 +682,7 @@ mod testes {
             }
             // De novo: já instalado, volta na hora.
             let de_novo = std::time::Instant::now();
-            assert_eq!(garantir(&http, &p, loader, jogo, None).await.unwrap(), id);
+            assert_eq!(garantir(&http, &p, loader, jogo).await.unwrap(), id);
             println!("{loader:?} {jogo}: {id} em {:.1}s (de novo em {:.1}s)", inicio.elapsed().as_secs_f32(), de_novo.elapsed().as_secs_f32());
         }
     }

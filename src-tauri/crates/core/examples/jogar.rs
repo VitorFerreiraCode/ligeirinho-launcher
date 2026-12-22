@@ -21,7 +21,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let loader = args.get(1).and_then(|l| Loader::de_texto(l)).unwrap_or(Loader::Vanilla);
     let pedida = args.iter().find_map(|a| a.strip_prefix("--loader="));
     let jogo = id.clone();
-    let id = loaders::garantir(&http, &pastas, loader, &jogo, pedida).await?;
+    let id = loaders::garantir(&http, &pastas, loader.fixado(pedida.map(str::to_string)), &jogo).await?;
     println!("[loader] {id}");
 
     if args.iter().any(|a| a == "--reparar") {
