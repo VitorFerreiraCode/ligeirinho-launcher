@@ -86,10 +86,15 @@ export class PosePet {
   canela = [0, 0, 0, 0]
   raboX = 0
   raboY = 0
+  /** Rabo em gomos ("rabo-2" a "rabo-4"): cada um repete o movimento do anterior, atrasado. */
+  gomoRaboX = [0, 0, 0]
+  gomoRaboY = [0, 0, 0]
   orelhaEsquerda = 0
   orelhaDireita = 0
   olhos = 1
   asa = 0
+  /** Dobra da ponta da asa do dragão. */
+  pontaAsa = 0
   bracoEsquerdo = 0
   bracoDireito = 0
   /** Ponta do gorro: três gomos e o pompom. */
@@ -99,11 +104,13 @@ export class PosePet {
   zerar() {
     Object.assign(this.corpo, { y: 0, x: 0, giro: 0, z: 0, largura: 1, altura: 1 })
     this.cabecaX = this.cabecaY = this.cabecaZ = this.raboX = this.raboY = 0
-    this.orelhaEsquerda = this.orelhaDireita = this.asa = this.bracoEsquerdo = this.bracoDireito = 0
+    this.orelhaEsquerda = this.orelhaDireita = this.asa = this.pontaAsa = this.bracoEsquerdo = this.bracoDireito = 0
     this.olhos = 1
     this.coxa.fill(0)
     this.canela.fill(0)
     this.gomo.fill(0)
+    this.gomoRaboX.fill(0)
+    this.gomoRaboY.fill(0)
   }
 
   /** Movimento de uma parte pelo nome; `null` quando ela não se mexe. O objeto devolvido vale até a próxima chamada. */
@@ -128,11 +135,19 @@ export class PosePet {
         s.x = this.raboX
         s.giro = this.raboY
         return s
+      case 'rabo-2': case 'rabo-3': case 'rabo-4': {
+        const i = Number(nome[5]) - 2
+        s.x = this.gomoRaboX[i]!
+        s.giro = this.gomoRaboY[i]!
+        return s
+      }
       case 'orelha-esquerda': s.z = this.orelhaEsquerda; return s
       case 'orelha-direita': s.z = this.orelhaDireita; return s
       case 'olhos-pet': s.altura = this.olhos; return s
       case 'asa-pet-esquerda': s.z = this.asa; return s
       case 'asa-pet-direita': s.z = -this.asa; return s
+      case 'ponta-pet-esquerda': s.z = this.pontaAsa; return s
+      case 'ponta-pet-direita': s.z = -this.pontaAsa; return s
       case 'braco-esquerda': case 'braco-pet-esquerda': s.z = this.bracoEsquerdo; return s
       case 'braco-direita': case 'braco-pet-direita': s.z = this.bracoDireito; return s
       case 'gomo-1': s.z = this.gomo[0]!; return s
@@ -254,6 +269,11 @@ export class AnimacaoPet {
     if (e.senta) {
       p.raboX = 6 * Math.sin(t * 2) - 18 * d - 12 * a
       p.raboY = 22 * Math.sin(t * 1.7) * (1 - 0.5 * a) + 30 * d
+      // Sentado, o rabo se enrola para o lado e só a ponta mexe.
+      for (let i = 0; i < 3; i++) {
+        p.gomoRaboX[i] = 7 * Math.sin(t * 2 - (i + 1) * 0.8) * (1 - 0.6 * d) - 14 * d
+        p.gomoRaboY[i] = 13 * Math.sin(t * 1.7 - (i + 1) * 0.9) * (1 - 0.4 * d) + 16 * d
+      }
     } else {
       p.raboX = 14 * a * Math.sin(fase)
       p.raboY = 45 * tique(2) + 8 * a * Math.sin(fase)
@@ -288,9 +308,15 @@ export class AnimacaoPet {
     p.corpo.y = 1.9 * Math.sin(t * 2) - 3 * d
     p.corpo.x = 10 * a
     p.asa = (30 + 8 * a - 10 * d) * Math.sin(this.voo)
+    // A ponta dobra atrasada, como numa asa de verdade.
+    p.pontaAsa = (26 + 4 * a - 8 * d) * Math.sin(this.voo - 0.9)
     p.cabecaX += -8 * a + 12 * d
     p.raboX = 8 * Math.sin(t * 1.5) + 6 * a
     p.raboY = (22 - 10 * d) * Math.sin(t * 2)
+    for (let i = 0; i < 3; i++) {
+      p.gomoRaboX[i] = 5 * Math.sin(t * 1.5 - (i + 1) * 0.8)
+      p.gomoRaboY[i] = (10 - 4 * d) * Math.sin(t * 2 - (i + 1) * 0.9)
+    }
   }
 
   private fantasma(p: PosePet, t: number, a: number, d: number) {

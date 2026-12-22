@@ -29,6 +29,21 @@ describe('animação dos pets', () => {
     }
   })
 
+  it('o rabo em gomos ondula e as pontas das asas dobram iguais dos dois lados', () => {
+    for (const nome of ['gato', 'dragao'] as const) {
+      const a = new AnimacaoPet(nome)
+      let diferenca = 0
+      for (let t = 0; t < 10; t += DT) {
+        a.avancar(DT, 0)
+        const p = a.posar()
+        diferenca = Math.max(diferenca, Math.abs(p.parte('rabo-2')!.giro - p.parte('rabo-4')!.giro))
+        expect(p.parte('ponta-pet-esquerda')!.z).toBeCloseTo(-p.parte('ponta-pet-direita')!.z + 0)
+      }
+      expect(diferenca).toBeGreaterThan(5)
+      expect(a.posar().parte('rabo-5')).toBeNull()
+    }
+  })
+
   it('a passada acompanha a velocidade', () => {
     const devagar = new AnimacaoPet('rena'), rapido = new AnimacaoPet('rena')
     devagar.avancar(DT, 2)
