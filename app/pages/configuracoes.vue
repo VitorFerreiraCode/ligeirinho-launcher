@@ -49,6 +49,8 @@ const secao = computed<Categoria>(() => (categorias.value.some((c) => c.id === r
 const irPara = (id: Categoria) => navigateTo({ query: { ...rota.query, secao: id } }, { replace: true })
 
 const idioma = useIdioma()
+const enfeites = useEnfeitesLigados()
+const epocaNatal = useEpocaNatal()
 const relatando = useRelatarBug()
 const info = ref<InfoApp | null>(null)
 const tela = ref<ConfigTela | null>(null)
@@ -289,6 +291,13 @@ watch(
             <small class="apagado">{{ t('O launcher inteiro muda na hora. O jogo segue o idioma escolhido dentro dele.') }}</small>
           </div>
           <Seletor :model-value="idioma" rotulo="Idioma · Language" :opcoes="[{ valor: 'pt', rotulo: 'Português (Brasil)' }, { valor: 'en', rotulo: 'English' }]" @update:model-value="trocarIdioma($event as Idioma)" />
+        </div>
+        <div v-if="epocaNatal" class="campo">
+          <div class="rotulo-campo">
+            <span>{{ t('Enfeites de Natal') }}</span>
+            <small class="apagado">{{ t('Neve, luzinhas e o gorro do gato no launcher. Somem sozinhos depois de 6 de janeiro.') }}</small>
+          </div>
+          <label class="marcar"><input :checked="enfeites" type="checkbox" @change="definirEnfeites(($event.target as HTMLInputElement).checked)"> {{ t('Ligado') }}</label>
         </div>
         <template v-if="cfg">
           <div class="campo">

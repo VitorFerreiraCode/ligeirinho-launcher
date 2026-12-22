@@ -1,5 +1,11 @@
 # Changelog
 
+## Próxima versão
+
+### Novo
+- Natal no Ligeirinho: neve no Início, luzinhas na barra lateral e gorro no gato, até 06/01. Dá para desligar em Configurações, Geral.
+- Cartão do evento no Início: mostra os itens do Natal 2026 e até quando dá para ganhar.
+
 ## 1.0.5
 
 ### Novo

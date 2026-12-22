@@ -16,8 +16,10 @@ const vestidos = computed<ItemCatalogo[]>(() => {
   const eq = equipadosDe(cosmeticos.value)
   return cosmeticos.value.itens.filter((i) => eq[i.tipo] === i.id)
 })
-watch(() => conta.value?.id, (id) => { if (id && noTauri()) void carregarCosmeticos() }, { immediate: true })
+// Sem conta também: o catálogo é público e o cartão do evento sai dele.
+watch(() => contas.value.carregada && (conta.value?.id ?? 'sem-conta'), (id) => { if (id && noTauri()) void carregarCosmeticos() }, { immediate: true })
 
+const natal = useNatal()
 const client = useClient()
 const ehPvp = computed(() => escolhida.value === 'pvp-classico')
 
@@ -98,8 +100,9 @@ onMounted(async () => {
 <template>
   <Cabecalho :titulo="t('Início')" />
   <section class="cartao destaque">
+    <NeveNatal v-if="natal" :parada="jogo.fase === 'rodando'" />
     <div v-if="conta" class="personagem"><PreviewJogador :skin="conta.skin" :itens="vestidos" :rotulo="conta.nome" /></div>
-    <img v-else class="gato" src="/mascote.svg" alt="" width="260" height="280">
+    <div v-else class="gato"><img src="/mascote.svg" alt="" width="260" height="280"><GorroNatal v-if="natal" inteiro /></div>
     <div class="topo">
       <h2 class="titulo">{{ tituloDestaque }}</h2>
       <p class="apagado">{{ t('Escolha a instância. O Ligeirinho instala o jogo, o loader e o Java sozinho.') }}</p>
@@ -140,6 +143,8 @@ onMounted(async () => {
     <p v-if="jogo.fase === 'falhou' || jogo.mensagem" class="erro" role="alert">{{ jogo.fase === 'falhou' ? t('Não deu para abrir o jogo: {erro}', { erro: jogo.mensagem }) : jogo.mensagem }}</p>
   </section>
 
+  <CartaoEvento :com-conta="!!conta" />
+
   <details v-if="jogo.log.length" class="cartao log" :open="logAberto" @toggle="logAberto = ($event.target as HTMLDetailsElement).open">
     <summary>{{ t('Log do jogo') }} <span class="apagado">{{ jogo.log.length === 1 ? t('(1 linha)') : t('({n} linhas)', { n: jogo.log.length }) }}</span></summary>
     <pre ref="caixaLog">{{ jogo.log.join('\n') }}</pre>
@@ -178,7 +183,7 @@ onMounted(async () => {
 .estado-client.erro .ponto { background: #f87171; }
 .estado-client .link { background: none; border: 0; color: var(--lilas-claro); text-decoration: underline; padding: 0; font-size: 13px; }
 .destaque { position: relative; overflow: hidden; padding: 40px; display: flex; flex-direction: column; gap: 28px; }
-.gato { position: absolute; right: 40px; top: 16px; pointer-events: none; }
+.gato { position: absolute; right: 40px; top: 16px; width: 260px; height: 280px; pointer-events: none; }
 .personagem { position: absolute; right: 24px; top: 0; bottom: 0; width: 280px; }
 .topo, .versoes, .jogar, .barra, .erro { position: relative; }
 .topo h2 { margin: 0; font-size: 56px; line-height: 1; }

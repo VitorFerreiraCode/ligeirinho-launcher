@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { eventosAnteriores, itensNaTela, nomeDoEvento, noPeriodo } from './periodo'
+import { eventoAberto, eventosAnteriores, itensNaTela, nomeDoEvento, noPeriodo } from './periodo'
 
 const natal = { disponivelDe: '2026-12-01T00:00:00-03:00', disponivelAte: '2027-01-06T23:59:59-03:00' }
 const em = (iso: string) => Date.parse(iso)
@@ -73,5 +73,23 @@ describe('eventos anteriores', () => {
   it('evento novo tira o nome do id', () => {
     expect(nomeDoEvento('halloween-2027')).toBe('Halloween 2027')
     expect(nomeDoEvento('festa-junina-2027')).toBe('Festa Junina 2027')
+  })
+})
+
+describe('evento aberto no Início', () => {
+  const itens = [
+    { id: 'capa', evento: 'natal-2026', requer: null, ...natal },
+    { id: 'insignia', evento: 'natal-2026', requer: 'tester', ...natal },
+    { id: 'livre', evento: null, requer: null },
+  ]
+  const livres = (i: { requer: string | null }) => !i.requer
+
+  it('traz só os itens que passam no filtro', () => {
+    expect(eventoAberto(itens, livres, em('2026-12-24T12:00:00Z'))).toEqual({ id: 'natal-2026', ate: natal.disponivelAte, itens: [itens[0]] })
+  })
+
+  it('some fora do período ou sem item para mostrar', () => {
+    expect(eventoAberto(itens, livres, em('2027-01-07T03:00:00Z'))).toBeNull()
+    expect(eventoAberto([itens[1]!], livres, em('2026-12-24T12:00:00Z'))).toBeNull()
   })
 })
