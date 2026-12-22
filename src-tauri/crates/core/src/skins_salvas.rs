@@ -147,6 +147,17 @@ pub fn usar_nova(raiz: &Path, uuid: &str, png: &[u8], slim: bool, agora: i64) ->
     Ok(hash)
 }
 
+/// Guarda no histórico sem usar (skin importada de outro jogador). Já guardada, fica como está.
+pub fn guardar(raiz: &Path, uuid: &str, png: &[u8], slim: bool, agora: i64) -> Resultado<String> {
+    let hash = gravar_imagem(raiz, png)?;
+    alterar(raiz, uuid, |d| {
+        if d.item(&hash).is_none() {
+            d.itens.insert(0, Item { hash: hash.clone(), slim, url: None, quando: agora });
+        }
+    })?;
+    Ok(hash)
+}
+
 /// Ativa uma do histórico (pendente até a conta aceitar). Devolve a imagem e o modelo dela.
 pub fn usar_do_historico(raiz: &Path, uuid: &str, hash: &str, agora: i64) -> Resultado<(Vec<u8>, bool)> {
     let sumiu = || Erro::Validacao("Essa skin não está mais guardada neste computador.".into());
@@ -384,6 +395,22 @@ mod testes {
         desfazer(d.path(), ANA, &nova, &antes).unwrap();
         let h = ler(d.path(), ANA).unwrap();
         assert_eq!((h.ativa, h.pendente), (antes.ativa, false));
+    }
+
+    #[test]
+    fn importada_entra_no_historico_sem_virar_ativa() {
+        let d = tempfile::tempdir().unwrap();
+        receber(d.path(), ANA, da_mojang(cor(1), "a"), 0, 1).unwrap();
+        let ativa = ler(d.path(), ANA).unwrap().ativa;
+        let hash = guardar(d.path(), ANA, &cor(2), true, 5).unwrap();
+        guardar(d.path(), ANA, &cor(2), false, 6).unwrap();
+        let h = ler(d.path(), ANA).unwrap();
+        assert_eq!((h.ativa, h.pendente, h.itens.len()), (ativa, false, 2));
+        assert_eq!((h.itens[0].hash.as_str(), h.itens[0].slim), (hash.as_str(), true));
+        // Usar depois com o modelo escolhido: a mesma entrada, com o modelo novo.
+        usar_nova(d.path(), ANA, &cor(2), false, 7).unwrap();
+        let h = ler(d.path(), ANA).unwrap();
+        assert_eq!((h.ativa.as_deref(), h.itens.len(), h.itens[0].slim), (Some(hash.as_str()), 2, false));
     }
 
     #[tokio::test]

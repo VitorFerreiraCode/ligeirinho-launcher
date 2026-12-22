@@ -68,5 +68,11 @@ export default {
   'Usar a skin guardada em {data}': 'Use the skin saved on {data}',
   'Nenhuma skin guardada ainda. A da sua conta entra aqui assim que o launcher baixar.': 'No saved skins yet. Your account\'s skin shows up here once the launcher downloads it.',
   'A skin já vale neste computador. Ela vai para a sua conta quando der.': 'The skin is already in use on this computer. It goes to your account when possible.',
+  'Skin de {nome} importada. Confira na prévia e clique em Aplicar skin.': '{nome}\'s skin imported. Check the preview and click Apply skin.',
+  'Skin importada. O modelo foi adivinhado pelos braços: confira se é Clássico ou Slim antes de aplicar.': 'Skin imported. The model was guessed from the arms: check whether it is Classic or Slim before applying.',
+  'Ou importe do NameMC': 'Or import from NameMC',
+  'Nick, link do perfil ou da skin no NameMC': 'Username, NameMC profile or skin link',
+  'Buscando…': 'Searching…',
+  'Ex.: Notch, namemc.com/profile/Notch ou namemc.com/skin/…': 'E.g.: Notch, namemc.com/profile/Notch or namemc.com/skin/…',
   'mais leve: libera memória para o jogo': 'lighter: frees memory for the game',
 }
