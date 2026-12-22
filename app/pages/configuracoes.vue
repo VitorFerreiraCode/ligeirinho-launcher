@@ -7,6 +7,8 @@ import { useAdmin } from '~/composables/useAdmin'
 import { abrirDiscord, cancelarVinculoDiscord, desvincularDiscord, textoVinculo, vincularDiscord } from '~/composables/useDiscord'
 import { PERFIS, type Config, type ConfigTela } from '~/composables/useConfig'
 import type { Idioma } from '~/composables/useIdioma'
+import { detectarJavas, type JavaEncontrado } from '~/composables/useJava'
+import { comValorAtual, opcoesMinima } from '~/lib/java'
 
 const CATEGORIAS = [
   { id: 'geral', rotulo: _t('Geral'), icone: 'configuracoes' },
@@ -25,7 +27,7 @@ const CATEGORIAS = [
 type Categoria = (typeof CATEGORIAS)[number]['id']
 
 const rota = useRoute()
-// Avançado só tem o servidor de teste: aparece para tester ou maior (o núcleo confere de novo ao gravar).
+// Avançado só tem o servidor de teste: aparece só para admin ou owner (o núcleo confere de novo ao gravar).
 const servidorTeste = ref<{ permitido: boolean; emUso: string | null } | null>(null)
 const categorias = computed(() => CATEGORIAS.filter((c) => c.id !== 'avancado' || servidorTeste.value?.permitido))
 const urlTeste = ref('')
@@ -113,6 +115,58 @@ const argumentosJava = computed({
     personalizado.value = v === 'personalizado'
     if (v === 'automatico') cfg.value.jvmExtra = ''
   },
+})
+
+// Java por versão: o automático ou um Java do computador. A lista é procurada só ao abrir a seção.
+const VERSOES_JAVA = [
+  { n: 8, uso: _t('Minecraft 1.16.5 e anteriores') },
+  { n: 17, uso: _t('Minecraft 1.17 a 1.20.4') },
+  { n: 21, uso: _t('Minecraft 1.20.5 a 1.21') },
+  { n: 25, uso: _t('Minecraft 26.1 e mais novos') },
+]
+const javas = ref<JavaEncontrado[]>([])
+const procurandoJavas = ref(false)
+async function procurarJavas(forcar = false) {
+  procurandoJavas.value = true
+  try {
+    javas.value = await detectarJavas(forcar)
+  } catch (e) {
+    erro.value = String(e)
+  } finally {
+    procurandoJavas.value = false
+  }
+}
+watch(() => secao.value === 'java' && !!cfg.value, (abriu) => {
+  if (abriu && noTauri() && !javas.value.length && !procurandoJavas.value) void procurarJavas()
+}, { immediate: true })
+function definirJavaGlobal(n: number, caminho: string | null | undefined) {
+  if (!cfg.value) return
+  const l = { ...cfg.value.javas }
+  if (caminho) l[n] = caminho
+  else delete l[n]
+  cfg.value.javas = l
+}
+
+// Memória inicial (-Xms): automática ou um valor fixo, nunca acima da máxima.
+const opcoesMemoriaMin = computed(() => {
+  if (!cfg.value || !tela.value) return []
+  const teto = cfg.value.memoriaMb ?? Math.max(1024, tela.value.memoriaTotalMb - 2048)
+  const gb = (mb: number) => (mb < 1024 ? `${mb} MB` : `${(mb / 1024).toLocaleString(localidade(), { maximumFractionDigits: 1 })} GB`)
+  return [
+    { valor: '', rotulo: t('Automática'), detalhe: t('512 MB, ou toda a máxima no perfil Máximo com RAM sobrando') },
+    ...comValorAtual(opcoesMinima(teto), cfg.value.memoriaMinMb).map((mb) => ({ valor: String(mb), rotulo: gb(mb) })),
+  ]
+})
+const memoriaMin = computed({
+  get: () => (cfg.value?.memoriaMinMb == null ? '' : String(cfg.value.memoriaMinMb)),
+  set: (v: string | undefined) => {
+    if (cfg.value) cfg.value.memoriaMinMb = v ? Number(v) : null
+  },
+})
+// Baixar a máxima abaixo da mínima puxa a mínima junto (o núcleo faz o mesmo ao gravar).
+watch(() => cfg.value?.memoriaMb, (max) => {
+  const c = cfg.value
+  if (c && max != null && c.memoriaMinMb != null && c.memoriaMinMb > max) c.memoriaMinMb = max
 })
 
 onMounted(async () => {
@@ -306,6 +360,32 @@ watch(
             <small class="apagado">{{ t('Arraste para escolher. O PC tem {total}; a linha verde é o recomendado para os seus mods.', { total: `${(tela.memoriaTotalMb / 1024).toLocaleString(localidade(), { maximumFractionDigits: 1 })} GB` }) }}</small>
           </div>
           <BarraMemoria v-model="cfg.memoriaMb" :total-mb="tela.memoriaTotalMb" :recomendado-mb="tela.memoriaPorPerfil[cfg.perfil]" />
+          <div class="campo">
+            <div class="rotulo-campo">
+              <span>{{ t('Memória mínima') }}</span>
+              <small class="apagado">{{ t('Quanto o jogo já pega ao abrir (-Xms). Nunca passa da máxima. Cada instância pode ter a sua.') }}</small>
+            </div>
+            <Seletor v-model="memoriaMin" :rotulo="t('Memória mínima')" :opcoes="opcoesMemoriaMin" />
+          </div>
+
+          <div class="rotulo-campo">
+            <span>{{ t('Java de cada versão') }}</span>
+            <small class="apagado">{{ t('O Ligeirinho baixa sozinho o Java certo para cada versão do jogo (do 8 ao 25). Se preferir um Java seu, escolha aqui: antes de jogar, ele confere se serve para a instância e, se não servir, avisa e usa o automático.') }}</small>
+          </div>
+          <div v-for="v in VERSOES_JAVA" :key="v.n" class="campo java">
+            <div class="rotulo-campo">
+              <span>Java {{ v.n }}</span>
+              <small class="apagado">{{ t(v.uso) }}</small>
+            </div>
+            <SeletorJava
+              :model-value="cfg.javas[v.n] ?? null" :javas="javas" :faixa="{ minimo: v.n, maximo: v.n }" :rotulo="`Java ${v.n}`"
+              :automatico="t('Automático')" @update:model-value="definirJavaGlobal(v.n, $event)"
+            />
+          </div>
+          <p class="apagado procurar-javas">
+            {{ procurandoJavas ? t('Procurando Javas no computador…') : (javas.length === 1 ? t('1 Java encontrado no computador.') : t('{n} Javas encontrados no computador.', { n: javas.length })) }}
+            <button type="button" class="link" :disabled="procurandoJavas" @click="procurarJavas(true)">{{ t('Procurar de novo') }}</button>
+          </p>
 
           <div class="campo">
             <div class="rotulo-campo">
@@ -448,6 +528,9 @@ h2 { margin: 0; font-size: 20px; font-weight: 800; }
 .campo { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
 .rotulo-campo { display: flex; flex-direction: column; gap: 2px; }
 .rotulo-campo small { font-size: 13px; }
+.campo.java .seletor-java { width: min(360px, 55%); }
+.procurar-javas { margin: 0; font-size: 13px; }
+.procurar-javas .link { background: none; border: 0; padding: 0 0 0 6px; color: var(--lilas-claro); text-decoration: underline; font-size: 13px; }
 .marcar { display: flex; align-items: center; gap: 8px; white-space: nowrap; cursor: pointer; }
 .marcar input { accent-color: var(--roxo); width: 16px; height: 16px; }
 .texto {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { QUANTIDADES, type Quantidade, type Ordem, type ResultadoBusca, categoria, categoriaPrincipal, downloads } from '~/composables/useConteudo'
-import { buscarModpacks, carregarInstancias, instalarModpack, rotuloLoader } from '~/composables/useInstancias'
+import { buscarModpacks, carregarInstancias, escolherModpack, importarModpack, instalarModpack, rotuloLoader } from '~/composables/useInstancias'
 import { noTauri } from '~/composables/useNucleo'
 
 const noApp = ref(false)
@@ -57,6 +57,26 @@ async function instalarItem(r: ResultadoBusca) {
   }
 }
 
+/** Um .mrpack que o jogador já tem no computador (baixado do site do Modrinth ou de um amigo). */
+const importando = ref(false)
+async function importarArquivo() {
+  const pack = await escolherModpack().catch(() => null)
+  if (!pack) return
+  importando.value = true
+  aviso.value = ''
+  erroAcao.value = ''
+  progresso.value = null
+  try {
+    const nova = await importarModpack(pack)
+    aviso.value = t('{nome} importado como instância nova ({versao} {loader}). Jogue pela tela Instâncias.', { nome: nova.nome, versao: nova.versao, loader: rotuloLoader(nova.loader) })
+  } catch (e) {
+    erroAcao.value = String(e)
+  } finally {
+    importando.value = false
+    progresso.value = null
+  }
+}
+
 let espera: ReturnType<typeof setTimeout> | undefined
 watch(termo, () => {
   clearTimeout(espera)
@@ -102,18 +122,19 @@ const inicial = (s: string) => s.trim().charAt(0).toUpperCase() || '?'
       <label class="campo linha">{{ t('Mostrar') }}
         <Seletor v-model="quantidade" :opcoes="QUANTIDADES.map((n) => ({ valor: String(n), rotulo: t('{n} por página', { n }) }))" />
       </label>
+      <button v-if="noApp" type="button" class="botao-2 importar-arquivo" :disabled="importando" @click="importarArquivo">{{ importando ? t('Importando…') : t('Importar arquivo .mrpack') }}</button>
     </div>
 
     <p v-if="!noApp" class="cartao aviso apagado">{{ t('Abra pelo app (pnpm app:dev) para buscar e instalar conteúdo.') }}</p>
 
     <template v-else>
-      <p class="nota apagado">{{ t('Instalar um modpack cria uma instância nova, só dele. Por enquanto, só modpacks de Fabric.') }} <NuxtLink to="/instancias" class="link">{{ t('Ver minhas instâncias') }}</NuxtLink></p>
+      <p class="nota apagado">{{ t('Instalar um modpack cria uma instância nova, só dele, com o loader e a versão que ele pede.') }} <NuxtLink to="/instancias" class="link">{{ t('Ver minhas instâncias') }}</NuxtLink></p>
       <p v-if="aviso" class="nota ok" role="status">{{ aviso }}</p>
       <p v-if="erroAcao" class="nota erro" role="alert">{{ erroAcao }}</p>
       <p v-if="progresso && progresso.total" class="nota apagado" role="status">{{ t('Baixando o modpack: {feitos} de {total} arquivos…', { feitos: progresso.feitos, total: progresso.total }) }}</p>
 
       <section class="cartao lista" :aria-busy="buscando">
-        <div class="fonte">{{ t('Fonte: Modrinth') }} · {{ t('modpacks de Fabric') }}<template v-if="total"> · {{ t('{n} resultados', { n: total.toLocaleString(localidade()) }) }}</template></div>
+        <div class="fonte">{{ t('Fonte: Modrinth') }} · {{ t('modpacks de Fabric, Quilt, Forge e NeoForge') }}<template v-if="total"> · {{ t('{n} resultados', { n: total.toLocaleString(localidade()) }) }}</template></div>
         <p v-if="erroBusca" class="linha-vazia erro" role="alert">{{ t('Não deu para buscar no Modrinth: {erro}', { erro: erroBusca }) }}</p>
         <p v-else-if="!buscando && !resultados.length" class="linha-vazia apagado">{{ termo ? t('Nada encontrado para "{termo}".', { termo }) : t('Nada encontrado.') }}</p>
         <div v-for="r in resultados" :key="r.projeto" class="item">

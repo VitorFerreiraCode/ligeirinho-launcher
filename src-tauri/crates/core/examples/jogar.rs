@@ -1,4 +1,4 @@
-//! Teste de ponta a ponta: `cargo run -p ligeirinho-core --example jogar -- 1.8.9 [forge|fabric] [--so-preparar] [--reparar]`.
+//! Teste de ponta a ponta: `cargo run -p ligeirinho-core --example jogar -- 1.8.9 [forge|neoforge|fabric|quilt] [--loader=47.3.0] [--so-preparar] [--reparar]`.
 //! Usa a sessão offline de desenvolvimento (só existe em builds de debug).
 
 use std::sync::Arc;
@@ -18,13 +18,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let http = net::cliente();
     let pastas = Pastas::padrao()?;
     let inicio = Instant::now();
-    let loader = match args.get(1).map(String::as_str) {
-        Some("forge") => Loader::Forge,
-        Some("fabric") => Loader::Fabric,
-        _ => Loader::Vanilla,
-    };
+    let loader = args.get(1).and_then(|l| Loader::de_texto(l)).unwrap_or(Loader::Vanilla);
+    let pedida = args.iter().find_map(|a| a.strip_prefix("--loader="));
     let jogo = id.clone();
-    let id = loaders::garantir(&http, &pastas, loader, &jogo).await?;
+    let id = loaders::garantir(&http, &pastas, loader.fixado(pedida.map(str::to_string)), &jogo).await?;
     println!("[loader] {id}");
 
     if args.iter().any(|a| a == "--reparar") {
@@ -38,6 +35,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &http,
         &pastas,
         &id,
+        None,
         Arc::new(move |e| {
             let txt = match e {
                 Etapa::Versao => "versão".to_string(),
@@ -63,12 +61,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let sessao = Sessao::offline_dev("LigeirinhoDev");
     let memoria = (system::memoria_total_mb() / 4).clamp(2048, 4096) as u32;
-    let op = Opcoes { memoria_mb: memoria, pasta_jogo: pastas.instancia(&format!("teste-{id}")), largura: Some(1280), altura: Some(720), jvm_extra: Vec::new(), tela_cheia: false, ambiente: Vec::new(), servidor: std::env::var("LIGEIRINHO_SERVIDOR").ok() };
+    let op = Opcoes { memoria_mb: memoria, memoria_min_mb: 512, pasta_jogo: pastas.instancia(&format!("teste-{id}")), largura: Some(1280), altura: Some(720), jvm_extra: Vec::new(), tela_cheia: false, ambiente: Vec::new(), servidor: std::env::var("LIGEIRINHO_SERVIDOR").ok() };
     if so_preparar {
         println!("[comando] {} {}", preparada.java.display(), iniciar::argumentos(&preparada, &pastas, &sessao, &op).join(" "));
         return Ok(());
     }
-    let mut jogo = iniciar::iniciar(&preparada, &pastas, &sessao, &op, Arc::new(|l| println!("[jogo] {l}")))?;
+    let (mut jogo, _leitores) = iniciar::iniciar(&preparada, &pastas, &sessao, &op, Arc::new(|l| println!("[jogo] {l}")))?;
     let status = jogo.wait().await?;
     println!("[fim] o jogo saiu com {status}");
     Ok(())

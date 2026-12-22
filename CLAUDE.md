@@ -11,6 +11,9 @@
 - A `main` só muda por PR aprovado pelo dono (@VitorFerreiraCode), com squash.
 - Uma branch por item: `teste/<slug>`, `fix/<slug>`, `ci/<slug>` ou `docs/<slug>`.
 - Preencha o modelo de PR. "Como o tester confere" vai para a release pública.
+- Todo PR com a label `teste` traz a seção "## Detalhes para o tester" (O que foi
+  feito, Para que serve, O que testar e Como testar, com passos numerados). Ela
+  aparece no launcher, no botão "Não entendi".
 - Só o dono mescla, cria tags e publica (versão de teste, oficial e anúncios).
   Colaboradores não rodam os workflows de publicação.
 - Commits e PRs em pt-BR. Nunca cole keys, tokens ou dados de jogadores.

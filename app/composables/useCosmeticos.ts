@@ -3,6 +3,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { noTauri } from '~/composables/useNucleo'
 import { carregarImagem, carregarModelo, esquecerArquivo, miniatura } from '~/lib/boneco'
+import { nomeDoEvento } from '~/lib/periodo'
 
 export type TipoCosmetico = 'capa' | 'asas' | 'cabeca' | 'aura' | 'pet' | 'insignia'
 
@@ -21,8 +22,11 @@ export interface ItemCatalogo {
   disponivelAte?: string | null
 }
 
-/** Nome de cada evento na tela (a traduzir). */
-export const EVENTOS: Record<string, string> = { 'natal-2026': _t('Natal 2026') }
+/** Eventos com nome a traduzir; os outros usam o nome tirado do id. */
+const EVENTOS: Record<string, string> = { 'natal-2026': _t('Natal 2026') }
+
+/** Nome do evento na tela (texto a traduzir). */
+export const nomeEvento = (id: string) => EVENTOS[id] ?? nomeDoEvento(id)
 
 const LIBERA:Record<string, string> = {
   tester: _t('Tester ou maior'),

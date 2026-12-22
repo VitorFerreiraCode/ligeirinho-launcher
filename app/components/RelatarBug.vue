@@ -64,7 +64,7 @@ async function enviar() {
       </label>
       <label class="campo-form">
         <span>{{ t('O que aconteceu?') }}</span>
-        <textarea v-model="bug.descricao" class="texto" rows="5" maxlength="4000" required :placeholder="t('O que você fez, o que esperava e o que aconteceu.')" />
+        <textarea v-model="bug.descricao" class="texto" rows="5" maxlength="2000" required :placeholder="t('O que você fez, o que esperava e o que aconteceu.')" />
       </label>
       <div v-if="bug.print" class="print">
         <img :src="bug.print" :alt="t('Prévia do print')">

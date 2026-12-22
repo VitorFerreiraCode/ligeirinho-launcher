@@ -7,7 +7,7 @@ import {
 } from '~/composables/useConteudo'
 import { markdownSeguro } from '~/composables/useMarkdown'
 import { useJogo } from '~/composables/useJogo'
-import { buscarModpacks, carregarInstancias, instalarModpack, nomeInstancia, rotuloInstancia, rotuloLoader, useInstancias, type Instancia } from '~/composables/useInstancias'
+import { buscarModpacks, carregarInstancias, instalarModpack, loadersDeMod, nomeInstancia, rotuloInstancia, rotuloLoader, useInstancias, type Instancia } from '~/composables/useInstancias'
 import { noTauri } from '~/composables/useNucleo'
 
 const jogo = useJogo()
@@ -59,7 +59,7 @@ const bloqueio = computed(() => {
   if (atual.value.loader === 'vanilla' && (aba.value === 'mod' || aba.value === 'shader'))
     return { titulo: t('Instâncias vanilla não aceitam mods'), texto: t('O jogo puro não carrega mods nem shaders. Resource packs funcionam. Para mods, crie uma instância com Fabric em Instâncias.') }
   if (aba.value === 'shader' && atual.value.loader === 'forge')
-    return { titulo: t('Shaders na {versao} precisam do OptiFine', { versao: atual.value.versao }), texto: t('O OptiFine não pode ser redistribuído, então o Ligeirinho não instala shaders no Forge antigo. Em instâncias Fabric eles funcionam com o Iris, que entra sozinho.') }
+    return { titulo: t('Shaders no Forge precisam do OptiFine ou do Oculus'), texto: t('O Ligeirinho não instala o OptiFine nem o Oculus. Em instâncias Fabric, Quilt ou NeoForge os shaders funcionam com o Iris, que entra sozinho.') }
   return null
 })
 const semShaders = computed(() => !!bloqueio.value)
@@ -399,7 +399,7 @@ const corpoHtml = computed(() => (completo.value ? markdownSeguro(completo.value
 const compativel = (v: ProjetoCompleto['versoes'][number]) => {
   if (aba.value === 'modpack' || !escolhida.value) return false
   const loader = atual.value.loader
-  const loaderOk = aba.value === 'mod' ? v.loaders.includes(loader) : true
+  const loaderOk = aba.value === 'mod' ? loadersDeMod(loader, atual.value.versao).some((l) => v.loaders.includes(l)) : true
   return v.jogo.includes(atual.value.versao) && loaderOk
 }
 const versoesOrdenadas = computed(() => {
@@ -584,7 +584,7 @@ const tamanhoLegivel = (b: number) => (b >= 1048576 ? `${(b / 1048576).toLocaleS
       <span class="numero-passo">1</span>
       <div>
         <h2 id="titulo-escolher" class="titulo">{{ t('Onde instalar?') }}</h2>
-        <p class="apagado">{{ t('Escolha a instância. A versão do jogo e o loader dela (Fabric, Forge ou Vanilla) decidem quais mods aparecem.') }}</p>
+        <p class="apagado">{{ t('Escolha a instância. A versão do jogo e o loader dela (Fabric, Forge, NeoForge, Quilt ou Vanilla) decidem quais mods aparecem.') }}</p>
       </div>
     </div>
     <p v-if="!noApp" class="cartao aviso apagado">{{ t('Abra pelo app (pnpm app:dev) para buscar e instalar conteúdo.') }}</p>
@@ -694,7 +694,7 @@ const tamanhoLegivel = (b: number) => (b >= 1048576 ? `${(b / 1048576).toLocaleS
         </div>
       </section>
 
-      <p v-if="aba === 'modpack'" class="nota apagado">{{ t('Instalar um modpack cria uma instância nova, só dele. Por enquanto, só modpacks de Fabric.') }}</p>
+      <p v-if="aba === 'modpack'" class="nota apagado">{{ t('Instalar um modpack cria uma instância nova, só dele, com o loader e a versão que ele pede.') }}</p>
       <div v-if="aba !== 'modpack'" class="modos">
         <div class="segmento" role="group" :aria-label="t('Mostrar')">
           <button type="button" :aria-pressed="modo === 'explorar'" @click="modo = 'explorar'">{{ t('Explorar') }}</button>
@@ -715,7 +715,7 @@ const tamanhoLegivel = (b: number) => (b >= 1048576 ? `${(b / 1048576).toLocaleS
 
       <p v-if="progressoPack && progressoPack.total" class="nota apagado" role="status">{{ t('Baixando o modpack: {feitos} de {total} arquivos…', { feitos: progressoPack.feitos, total: progressoPack.total }) }}</p>
       <section v-if="modo === 'explorar' || aba === 'modpack'" class="cartao lista" :aria-busy="buscando">
-        <div class="fonte">{{ t('Fonte: Modrinth') }} · {{ aba === 'modpack' ? t('modpacks de Fabric') : t('compatível com {versao} {loader}', { versao: atual.versao, loader: atual.loaderRotulo }) }}<template v-if="total"> · {{ t('{n} resultados', { n: total.toLocaleString(localidade()) }) }}</template></div>
+        <div class="fonte">{{ t('Fonte: Modrinth') }} · {{ aba === 'modpack' ? t('modpacks de Fabric, Quilt, Forge e NeoForge') : t('compatível com {versao} {loader}', { versao: atual.versao, loader: atual.loaderRotulo }) }}<template v-if="total"> · {{ t('{n} resultados', { n: total.toLocaleString(localidade()) }) }}</template></div>
         <p v-if="erroBusca" class="linha-vazia erro" role="alert">{{ t('Não deu para buscar no Modrinth: {erro}', { erro: erroBusca }) }}</p>
         <p v-else-if="!buscando && !resultados.length" class="linha-vazia apagado">{{ termo ? t('Nada encontrado para "{termo}".', { termo }) : t('Nada encontrado.') }}</p>
         <div v-for="r in resultados" :key="r.projeto" class="item clicavel" tabindex="0" :title="t('Duplo clique para ver os detalhes')" @dblclick="abrirDetalhe(detalheDeResultado(r), $event)" @keydown.enter.self="abrirDetalhe(detalheDeResultado(r), $event)">

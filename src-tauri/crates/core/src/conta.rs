@@ -144,7 +144,7 @@ pub fn token(dados: &Path) -> Option<String> {
     cofre::abrir(&g.token).ok()
 }
 
-fn guardar(dados: &Path, token: &str, conta: &Conta) -> Resultado<()> {
+pub(crate) fn guardar(dados: &Path, token: &str, conta: &Conta) -> Resultado<()> {
     crate::salvos::marcar(false);
     crate::arquivos::gravar_json(&caminho(dados), &Guardado { token: cofre::proteger(token)?, conta: conta.clone() })
 }
@@ -272,28 +272,36 @@ pub(crate) mod testes {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    /// Servidor que responde uma vez com `status` e `corpo` e devolve a requisição inteira
-    /// (cabeçalhos e o corpo do tamanho do `Content-Length`).
+    /// A requisição inteira: cabeçalhos e o corpo do tamanho do `Content-Length`.
+    pub(crate) async fn ler_requisicao(s: &mut tokio::net::TcpStream) -> Vec<u8> {
+        let mut req = Vec::new();
+        loop {
+            let n = s.read_buf(&mut req).await.unwrap();
+            let fim = req.windows(4).position(|j| j == b"\r\n\r\n");
+            let completa = fim.is_some_and(|f| {
+                let cabecalhos = String::from_utf8_lossy(&req[..f]).to_lowercase();
+                let tamanho = cabecalhos.lines().find_map(|l| l.strip_prefix("content-length:")?.trim().parse::<usize>().ok()).unwrap_or(0);
+                req.len() >= f + 4 + tamanho
+            });
+            if n == 0 || completa {
+                return req;
+            }
+        }
+    }
+
+    pub(crate) async fn responder(s: &mut tokio::net::TcpStream, status: &str, corpo: &str) {
+        let r = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}", corpo.len());
+        let _ = s.write_all(r.as_bytes()).await;
+    }
+
+    /// Servidor que responde uma vez com `status` e `corpo` e devolve a requisição.
     pub(crate) async fn servidor(status: &'static str, corpo: &'static str) -> (String, tokio::task::JoinHandle<Vec<u8>>) {
         let l = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());
         let h = tokio::spawn(async move {
             let (mut s, _) = l.accept().await.unwrap();
-            let mut req = Vec::new();
-            loop {
-                let n = s.read_buf(&mut req).await.unwrap();
-                let fim = req.windows(4).position(|j| j == b"\r\n\r\n");
-                let completa = fim.is_some_and(|f| {
-                    let cabecalhos = String::from_utf8_lossy(&req[..f]).to_lowercase();
-                    let tamanho = cabecalhos.lines().find_map(|l| l.strip_prefix("content-length:")?.trim().parse::<usize>().ok()).unwrap_or(0);
-                    req.len() >= f + 4 + tamanho
-                });
-                if n == 0 || completa {
-                    break;
-                }
-            }
-            let r = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}", corpo.len());
-            let _ = s.write_all(r.as_bytes()).await;
+            let req = ler_requisicao(&mut s).await;
+            responder(&mut s, status, corpo).await;
             req
         });
         (base, h)

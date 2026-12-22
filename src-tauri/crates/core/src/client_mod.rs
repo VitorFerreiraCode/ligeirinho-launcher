@@ -75,12 +75,15 @@ pub fn validar_servidor_teste(url: &str) -> Resultado<String> {
     Ok(format!("https://{host}"))
 }
 
-/// Ao abrir o launcher: passa a usar o servidor de teste guardado, se a conta ainda puder.
-pub fn usar_servidor_teste(pastas: &Pastas, guardado: Option<&str>) {
-    let Some(url) = guardado.and_then(|u| validar_servidor_teste(u).ok()) else { return };
-    if crate::tester::pode_usar_servidor_teste(pastas) {
-        let _ = API_TESTE.set(url);
-    }
+/// Ao abrir o launcher: passa a usar o servidor de teste guardado, se a conta ainda for de admin.
+/// Antes confere o cargo na API normal (no servidor de teste ele não se atualiza); se ela não
+/// responder a tempo, vale o último conhecido. `false` = não pode mais: apague o endereço guardado.
+pub async fn usar_servidor_teste(http: &reqwest::Client, pastas: &Pastas, guardado: &str) -> bool {
+    let Ok(url) = validar_servidor_teste(guardado) else { return false };
+    let painel = crate::admin::Painel { http, api: API, pastas };
+    let conferir = async { tokio::join!(crate::conta::eu(http, API, &pastas.raiz), painel.eu()) };
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), conferir).await;
+    crate::tester::pode_usar_servidor_teste(pastas) && API_TESTE.set(url).is_ok()
 }
 
 /// Canal do launcher (alpha, beta, rc, stable), fixado na compilação.

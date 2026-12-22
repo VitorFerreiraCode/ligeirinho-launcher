@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::download::{self, Tarefa};
 use crate::{Erro, Resultado};
 
-const API: &str = "https://api.modrinth.com/v2";
+pub(crate) const API: &str = "https://api.modrinth.com/v2";
 const INDICE: &str = "conteudo-ligeirinho.json";
 const DESATIVADO: &str = ".disabled";
 /// O mod do Ligeirinho é instalado pelo launcher e não pode ser mexido pela tela.
@@ -221,9 +221,10 @@ pub struct Alvo {
 }
 
 impl Alvo {
-    /// Shaders precisam de Iris (Fabric). Na 1.8.9 só com OptiFine, que o Ligeirinho não redistribui.
+    /// Shaders precisam do Iris (Fabric, Quilt e NeoForge). No Forge só com OptiFine ou Oculus,
+    /// que o Ligeirinho não instala.
     pub fn aceita_shaders(&self) -> bool {
-        self.loader == "fabric"
+        matches!(self.loader, "fabric" | "quilt" | "neoforge")
     }
     fn pasta_tipo(&self, tipo: Tipo) -> PathBuf {
         self.pasta.join(tipo.pasta())
@@ -238,10 +239,20 @@ impl Alvo {
     /// Valores de `loaders` no Modrinth para este tipo de conteúdo.
     fn loaders(&self, tipo: Tipo) -> Vec<&'static str> {
         match tipo {
-            Tipo::Mod => vec![self.loader],
+            Tipo::Mod => loaders_de_mod(self.loader, &self.versao),
             Tipo::Resourcepack => vec!["minecraft"],
             Tipo::Shader => vec!["iris"],
         }
+    }
+}
+
+/// Loaders de mod que a instância carrega: o Quilt roda mods de Fabric e o NeoForge da 1.20.1
+/// ainda roda os de Forge.
+pub fn loaders_de_mod(loader: &'static str, versao: &str) -> Vec<&'static str> {
+    match (loader, versao) {
+        ("quilt", _) => vec!["quilt", "fabric"],
+        ("neoforge", "1.20.1") => vec!["neoforge", "forge"],
+        (l, _) => vec![l],
     }
 }
 
@@ -280,7 +291,7 @@ fn salvar_indice(pasta: &Path, indice: &Indice) -> Resultado<()> {
 }
 
 /// O nome vem do webview: só um nome de arquivo, nunca um caminho.
-fn nome_seguro(nome: &str) -> Resultado<&str> {
+pub(crate) fn nome_seguro(nome: &str) -> Resultado<&str> {
     let ok = !nome.is_empty() && nome != "." && nome != ".." && !nome.contains(['/', '\\', '\0']) && !nome.starts_with('.');
     if ok { Ok(nome) } else { Err(Erro::Validacao(format!("Nome de arquivo inválido: {nome}"))) }
 }
@@ -481,7 +492,7 @@ pub async fn buscar(http: &reqwest::Client, alvo: &Alvo, tipo: Tipo, termo: &str
     alvo.aceita(tipo)?;
     let mut facetas = vec![vec![format!("project_type:{}", tipo.modrinth())], vec![format!("versions:{}", alvo.versao)]];
     match tipo {
-        Tipo::Mod => facetas.push(vec![format!("categories:{}", alvo.loader)]),
+        Tipo::Mod => facetas.push(alvo.loaders(tipo).iter().map(|l| format!("categories:{l}")).collect()),
         Tipo::Shader => facetas.push(vec!["categories:iris".into()]),
         Tipo::Resourcepack => {}
     }
@@ -820,7 +831,7 @@ fn conferir_instalavel(alvo: &Alvo, tipo: Tipo, projeto: &str) -> Resultado<()> 
     nome_seguro(projeto)?;
     alvo.aceita(tipo)?;
     if tipo == Tipo::Shader && !alvo.aceita_shaders() {
-        return Err(Erro::Validacao("Shaders precisam do OptiFine na 1.8.9, e o Ligeirinho não pode distribuí-lo. Use a versão mais recente (com Iris).".into()));
+        return Err(Erro::Validacao("Shaders no Forge precisam do OptiFine ou do Oculus, que o Ligeirinho não instala. Use uma instância Fabric, Quilt ou NeoForge (com o Iris).".into()));
     }
     Ok(())
 }
@@ -967,6 +978,8 @@ fn rotulo_loader(loader: &str) -> &'static str {
     match loader {
         "forge" => "Forge",
         "fabric" => "Fabric",
+        "neoforge" => "NeoForge",
+        "quilt" => "Quilt",
         _ => "este loader",
     }
 }
@@ -1272,6 +1285,17 @@ mod testes {
         assert_eq!(mods_do_boost(&a("forge", "1.8.9")), &["entityculling"]);
         assert!(mods_do_boost(&a("forge", "1.12.2")).is_empty());
         assert!(mods_do_boost(&a("vanilla", "1.21.1")).is_empty());
+    }
+
+    #[test]
+    fn loaders_de_mod_por_instancia() {
+        assert_eq!(loaders_de_mod("quilt", "1.21.1"), ["quilt", "fabric"]);
+        assert_eq!(loaders_de_mod("neoforge", "1.20.1"), ["neoforge", "forge"]);
+        assert_eq!(loaders_de_mod("neoforge", "1.21.1"), ["neoforge"]);
+        assert_eq!(loaders_de_mod("forge", "1.20.1"), ["forge"]);
+        let a = Alvo { pasta: PathBuf::new(), loader: "quilt", versao: "1.21.1".into() };
+        assert!(a.aceita_shaders() && a.loaders(Tipo::Mod).contains(&"fabric"));
+        assert!(!Alvo { loader: "forge", ..a }.aceita_shaders());
     }
 
     #[tokio::test]

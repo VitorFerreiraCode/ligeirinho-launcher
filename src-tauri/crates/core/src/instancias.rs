@@ -17,6 +17,8 @@ const ARQUIVO_ICONE: &str = "icone-ligeirinho.txt";
 const IMAGEM_ICONE: &str = "icone.png";
 /// Perfil de desempenho escolhido só para a instância (sem o arquivo, vale o das Configurações).
 const ARQUIVO_PERFIL: &str = "perfil-ligeirinho.txt";
+/// Memória, Java e argumentos só desta instância (sem o arquivo, valem as Configurações).
+const ARQUIVO_JVM: &str = "jvm-ligeirinho.json";
 /// Última vez e tempo total jogado. Fica fora do `instancia-ligeirinho.json`, como o ícone.
 const ARQUIVO_JOGADO: &str = "jogado-ligeirinho.json";
 
@@ -58,8 +60,12 @@ pub fn registrar_tempo(p: &Pastas, id: &str, segundos: u64) -> Resultado<()> {
 /// Imagem enviada pelo jogador: PNG pequeno (a tela já reduz para 128×128).
 const MAX_IMAGEM: usize = 512 * 1024;
 
-/// Forge antigo que o núcleo sabe instalar (instalador legado, 1.7–1.12.2).
-pub const VERSOES_FORGE: [&str; 3] = ["1.12.2", "1.8.9", "1.7.10"];
+/// Loaders que o núcleo sabe instalar (os nomes de [`crate::loaders::Loader::nome`]).
+pub const LOADERS: [&str; 5] = ["vanilla", "fabric", "forge", "neoforge", "quilt"];
+
+fn loader_valido(loader: &str) -> Resultado<()> {
+    if LOADERS.contains(&loader) { Ok(()) } else { Err(Erro::Validacao("Loader desconhecido.".into())) }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,8 +82,11 @@ pub struct Instancia {
     pub id: String,
     pub nome: String,
     pub versao: String,
-    /// `vanilla`, `fabric` ou `forge`.
+    /// `vanilla`, `fabric`, `forge`, `neoforge` ou `quilt`.
     pub loader: String,
+    /// Versão do loader fixada (a que o modpack pede). Sem ela, vale a recomendada.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub versao_loader: Option<String>,
     #[serde(default)]
     pub descricao: String,
     /// Uma das duas prontas: não dá para renomear nem apagar.
@@ -110,6 +119,7 @@ fn fixas() -> [Instancia; 2] {
         nome: nome.into(),
         versao: versao.into(),
         loader: loader.into(),
+        versao_loader: None,
         descricao: descricao.into(),
         fixa: true,
         criada_em: None,
@@ -188,6 +198,65 @@ pub fn definir_icone(p: &Pastas, id: &str, icone: &str, imagem: Option<&str>) ->
     let destino = pasta.join(ARQUIVO_ICONE);
     std::fs::write(&destino, icone).map_err(|e| Erro::io(&destino, e))?;
     achar(p, id).ok_or_else(|| Erro::Validacao("Instância não encontrada.".into()))
+}
+
+/// Memória, Java e argumentos do Java só desta instância. Tudo vazio = segue as Configurações.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AjustesJvm {
+    /// Memória máxima (`-Xmx`). None = a das Configurações ou a automática.
+    pub memoria_mb: Option<u32>,
+    /// Memória inicial (`-Xms`). None = a das Configurações ou a automática.
+    pub memoria_min_mb: Option<u32>,
+    /// Executável do Java. None = o das Configurações ou o automático.
+    pub java: Option<String>,
+    /// Argumentos extras, depois dos das Configurações.
+    pub jvm_extra: String,
+}
+
+impl AjustesJvm {
+    /// Corrige valores fora do lugar (arquivo editado à mão): memória dentro da RAM, mínima até a
+    /// máxima, caminho do Java aparado e argumentos com tamanho limitado.
+    pub fn normalizar(mut self, memoria_total_mb: u64) -> Self {
+        use crate::desempenho::{limitar_maxima, limitar_minima};
+        self.memoria_mb = self.memoria_mb.map(|m| limitar_maxima(m, memoria_total_mb));
+        self.memoria_min_mb = self.memoria_min_mb.map(|m| limitar_minima(m, memoria_total_mb));
+        if let (Some(max), Some(min)) = (self.memoria_mb, self.memoria_min_mb) {
+            self.memoria_min_mb = Some(min.min(max));
+        }
+        self.java = self.java.as_deref().and_then(crate::config::caminho_java_valido);
+        self.jvm_extra = self.jvm_extra.trim().chars().take(crate::config::MAX_JVM_EXTRA).collect();
+        self
+    }
+
+    /// Argumentos extras válidos (os proibidos das Configurações também ficam de fora).
+    pub fn argumentos_jvm(&self) -> Vec<String> {
+        crate::config::filtrar_jvm(&self.jvm_extra)
+    }
+}
+
+/// Os ajustes de Java da instância, já corrigidos.
+pub fn ler_jvm(p: &Pastas, id: &str, memoria_total_mb: u64) -> AjustesJvm {
+    if !id_seguro(id) {
+        return AjustesJvm::default();
+    }
+    crate::arquivos::ler_json_ou_padrao::<AjustesJvm>(&p.instancia(id).join(ARQUIVO_JVM)).normalizar(memoria_total_mb)
+}
+
+/// Grava os ajustes de Java da instância (corrigidos); tudo vazio apaga o arquivo.
+pub fn definir_jvm(p: &Pastas, id: &str, ajustes: AjustesJvm, memoria_total_mb: u64) -> Resultado<AjustesJvm> {
+    let i = achar(p, id).ok_or_else(|| Erro::Validacao("Instância não encontrada.".into()))?;
+    let pasta = p.instancia(&i.id);
+    let ajustes = ajustes.normalizar(memoria_total_mb);
+    let destino = pasta.join(ARQUIVO_JVM);
+    if ajustes == AjustesJvm::default() {
+        if destino.exists() {
+            std::fs::remove_file(&destino).map_err(|e| Erro::io(&destino, e))?;
+        }
+    } else {
+        crate::arquivos::gravar_na_pasta(&pasta, ARQUIVO_JVM, serde_json::to_vec_pretty(&ajustes).expect("serializa"))?;
+    }
+    Ok(ajustes)
 }
 
 /// Perfil de desempenho só desta instância; `None` volta a seguir as Configurações.
@@ -285,9 +354,7 @@ fn nome_valido(nome: &str) -> Resultado<String> {
 
 /// Confere o par versão + loader com o que o núcleo sabe instalar.
 pub fn validar(loader: &str, versao: &str, disponiveis: &[String]) -> Resultado<()> {
-    if !matches!(loader, "vanilla" | "fabric" | "forge") {
-        return Err(Erro::Validacao("Loader desconhecido.".into()));
-    }
+    loader_valido(loader)?;
     if !disponiveis.iter().any(|v| v == versao) {
         return Err(Erro::Validacao(format!("A versão {versao} não está disponível com esse loader.")));
     }
@@ -301,6 +368,7 @@ pub fn criar(p: &Pastas, nome: &str, versao: &str, loader: &str, modpack: Option
         nome,
         versao: versao.into(),
         loader: loader.into(),
+        versao_loader: None,
         descricao: String::new(),
         fixa: false,
         criada_em: Some(chrono::Utc::now().to_rfc3339()),
@@ -333,10 +401,23 @@ pub fn renomear(p: &Pastas, id: &str, nome: &str) -> Resultado<Instancia> {
 /// Troca o loader (a vanilla vira fabric ao ganhar o Ligeirinho). O loader é instalado ao jogar.
 pub fn trocar_loader(p: &Pastas, id: &str, loader: &str) -> Resultado<Instancia> {
     let mut i = editavel(p, id)?;
-    if !matches!(loader, "vanilla" | "fabric" | "forge") {
-        return Err(Erro::Validacao("Loader desconhecido.".into()));
+    loader_valido(loader)?;
+    // Outro loader: a versão fixada era do antigo.
+    if i.loader != loader {
+        i.versao_loader = None;
     }
     i.loader = loader.into();
+    gravar(p, &i)?;
+    Ok(achar(p, id).unwrap_or(i))
+}
+
+/// Fixa a versão do loader (a que o modpack pede). `None` volta para a recomendada.
+pub fn fixar_versao_loader(p: &Pastas, id: &str, versao: Option<&str>) -> Resultado<Instancia> {
+    let mut i = editavel(p, id)?;
+    if versao.is_some_and(|v| !crate::texto::texto_seguro(v)) {
+        return Err(Erro::Validacao("Versão do loader inválida.".into()));
+    }
+    i.versao_loader = versao.map(str::to_string);
     gravar(p, &i)?;
     Ok(achar(p, id).unwrap_or(i))
 }
@@ -375,7 +456,11 @@ fn copiar_pasta(de: &Path, para: &Path) -> std::io::Result<()> {
 pub fn duplicar(p: &Pastas, id: &str) -> Resultado<Instancia> {
     let orig = achar(p, id).ok_or_else(|| Erro::Validacao("Instância não encontrada.".into()))?;
     let nome: String = format!("{} (cópia)", orig.nome).chars().take(40).collect();
-    let nova = criar(p, &nome, &orig.versao, &orig.loader, orig.modpack.clone())?;
+    let mut nova = criar(p, &nome, &orig.versao, &orig.loader, orig.modpack.clone())?;
+    if orig.versao_loader.is_some() {
+        nova.versao_loader = orig.versao_loader.clone();
+        gravar(p, &nova)?;
+    }
     let de = p.instancia(&orig.id);
     if de.is_dir() {
         let para = p.instancia(&nova.id);
@@ -392,20 +477,13 @@ pub fn duplicar(p: &Pastas, id: &str) -> Resultado<Instancia> {
 
 // --- Versões disponíveis ------------------------------------------------------
 
-#[derive(Deserialize)]
-struct JogoFabric {
-    version: String,
-    stable: bool,
-}
-
 /// Versões que dá para criar com cada loader (só lançamentos, mais novas primeiro).
 pub async fn versoes(http: &reqwest::Client, loader: &str) -> Resultado<Vec<String>> {
     match loader {
-        "forge" => Ok(VERSOES_FORGE.iter().map(|v| v.to_string()).collect()),
-        "fabric" => {
-            let l: Vec<JogoFabric> = crate::net::json(http, "https://meta.fabricmc.net/v2/versions/game").await?;
-            Ok(l.into_iter().filter(|v| v.stable).map(|v| v.version).collect())
-        }
+        "forge" => crate::loaders::jogos_forge(http).await,
+        "neoforge" => crate::loaders::jogos_neoforge(http).await,
+        "fabric" => crate::loaders::jogos_meta(http, crate::loaders::Loader::Fabric).await,
+        "quilt" => crate::loaders::jogos_meta(http, crate::loaders::Loader::Quilt).await,
         "vanilla" => {
             let m = crate::meta::manifest::buscar(http).await?;
             Ok(m.versions.into_iter().filter(|v| v.tipo == "release").map(|v| v.id).collect())
@@ -514,11 +592,37 @@ mod testes {
     }
 
     #[test]
+    fn ajustes_de_java_por_instancia() {
+        let (_dir, p, i) = com_instancia("Teste");
+        assert_eq!(ler_jvm(&p, &i.id, 16_384), AjustesJvm::default());
+        let a = AjustesJvm { memoria_mb: Some(4096), memoria_min_mb: Some(6144), java: Some(" /jdk17/bin/java ".into()), jvm_extra: " -Dx=1 -Xmx9G ".into() };
+        let gravado = definir_jvm(&p, &i.id, a, 16_384).unwrap();
+        // Mínima limitada à máxima; caminho aparado; os proibidos ficam no texto, mas não valem.
+        assert_eq!(gravado.memoria_min_mb, Some(4096));
+        assert_eq!(gravado.java.as_deref(), Some("/jdk17/bin/java"));
+        assert_eq!(gravado.argumentos_jvm(), vec!["-Dx=1"]);
+        assert_eq!(ler_jvm(&p, &i.id, 16_384), gravado);
+        // Lido num PC com menos RAM: a máxima cai para caber.
+        assert_eq!(ler_jvm(&p, &i.id, 4096).memoria_mb, Some(2048));
+        // A cópia leva os ajustes; tudo vazio apaga o arquivo.
+        let c = duplicar(&p, &i.id).unwrap();
+        assert_eq!(ler_jvm(&p, &c.id, 16_384), gravado);
+        definir_jvm(&p, &i.id, AjustesJvm { java: Some("  ".into()), ..Default::default() }, 16_384).unwrap();
+        assert!(!p.instancia(&i.id).join(ARQUIVO_JVM).exists());
+        // As prontas também aceitam; caminho estranho não.
+        assert!(definir_jvm(&p, "pvp-classico", AjustesJvm { memoria_mb: Some(3072), ..Default::default() }, 16_384).is_ok());
+        assert!(definir_jvm(&p, "../fora", AjustesJvm::default(), 16_384).is_err());
+        assert_eq!(ler_jvm(&p, "../fora", 16_384), AjustesJvm::default());
+    }
+
+    #[test]
     fn valida_loader_e_versao() {
         let v = vec!["1.21.1".to_string()];
         assert!(validar("fabric", "1.21.1", &v).is_ok());
         assert!(validar("fabric", "1.2", &v).is_err());
-        assert!(validar("quilt", "1.21.1", &v).is_err());
+        assert!(validar("quilt", "1.21.1", &v).is_ok());
+        assert!(validar("neoforge", "1.21.1", &v).is_ok());
+        assert!(validar("rift", "1.21.1", &v).is_err());
         assert!(nome_valido("   ").is_err());
     }
 }

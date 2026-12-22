@@ -22,7 +22,7 @@ pub struct Encontrada {
     pub launcher: String,
     pub nome: String,
     pub versao: String,
-    /// `vanilla`, `fabric`, `forge`, ou o que o outro launcher usa (`quilt`, `neoforge`) quando não dá para importar.
+    /// `vanilla`, `fabric`, `forge`, `neoforge`, `quilt`, ou `desconhecido` quando não dá para importar.
     pub loader: String,
     /// Pasta do jogo na origem (a que tem `mods/`, `saves/`...).
     pub pasta: PathBuf,
@@ -37,7 +37,13 @@ fn contar(pasta: &Path) -> usize {
 }
 
 fn encontrada(launcher: &str, nome: String, versao: String, loader: &str, pasta: PathBuf) -> Encontrada {
-    let motivo = (!matches!(loader, "vanilla" | "fabric" | "forge")).then(|| format!("O Ligeirinho ainda não instala {loader}."));
+    let motivo = if !instancias::LOADERS.contains(&loader) {
+        Some("O Ligeirinho ainda não instala o loader desta instância.".to_string())
+    } else if versao.is_empty() {
+        Some("Não deu para saber a versão do jogo desta instância.".to_string())
+    } else {
+        None
+    };
     Encontrada {
         launcher: launcher.into(),
         nome,
@@ -125,8 +131,8 @@ fn versao_oficial(id: &str) -> Option<(String, &'static str)> {
     if let Some(resto) = id.strip_prefix("quilt-loader-") {
         return Some((resto.split_once('-')?.1.to_string(), "quilt"));
     }
-    if id.starts_with("neoforge-") {
-        return Some((String::new(), "neoforge"));
+    if let Some(resto) = id.strip_prefix("neoforge-") {
+        return Some((crate::loaders::jogo_do_neoforge(resto).unwrap_or_default(), "neoforge"));
     }
     if let Some((mc, _)) = id.split_once("-forge") {
         return Some((mc.to_string(), "forge"));
@@ -242,6 +248,7 @@ mod testes {
         assert_eq!(versao_oficial("fabric-loader-0.16.9-1.21.1"), Some(("1.21.1".into(), "fabric")));
         assert_eq!(versao_oficial("1.8.9-forge1.8.9-11.15.1.2318-1.8.9"), Some(("1.8.9".into(), "forge")));
         assert_eq!(versao_oficial("quilt-loader-0.26.0-1.21.1"), Some(("1.21.1".into(), "quilt")));
+        assert_eq!(versao_oficial("neoforge-21.1.77"), Some(("1.21.1".into(), "neoforge")));
         assert_eq!(versao_oficial("latest-release"), None);
         assert_eq!(versao_oficial("24w14a"), None);
     }
@@ -262,7 +269,9 @@ mod testes {
         let mut l = ler_mmc("Prism Launcher", &prism);
         l.sort_by(|a, b| a.nome.cmp(&b.nome));
         assert_eq!((l[1].nome.as_str(), l[1].versao.as_str(), l[1].loader.as_str(), l[1].mods), ("Survival da galera", "1.21.1", "fabric", 1));
-        assert!(l[0].motivo.is_some());
+        // Quilt agora entra; um loader que o Ligeirinho não conhece, não.
+        assert_eq!((l[0].loader.as_str(), l[0].motivo.as_deref()), ("quilt", None));
+        assert!(encontrada("X", "a".into(), "1.21.1".into(), "desconhecido", PathBuf::new()).motivo.is_some());
 
         escrever(dir.path(), &[("cf/Pack/minecraftinstance.json", br#"{"name":"All the PvP","gameVersion":"1.8.9","baseModLoader":{"name":"forge-11.15.1.2318"}}"#)]);
         let l = ler_curseforge(&dir.path().join("cf"));
