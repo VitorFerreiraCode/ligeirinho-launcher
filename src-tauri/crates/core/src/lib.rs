@@ -38,6 +38,7 @@ pub mod paths;
 pub mod platform;
 pub mod privacidade;
 pub mod premium;
+pub mod salas;
 pub mod salvos;
 pub mod servidores;
 pub mod sessao;

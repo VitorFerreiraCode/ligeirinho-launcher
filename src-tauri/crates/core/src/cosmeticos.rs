@@ -542,6 +542,16 @@ impl Cosmeticos {
         .await
     }
 
+    /// Token da sessão para quem fala com a API fora do `reqwest` (WebSocket das salas). `forcar`
+    /// entra de novo (o guardado foi recusado).
+    pub async fn token(&self, contas: &Contas, forcar: bool) -> Resultado<String> {
+        if self.sessao.bloqueio().is_some() {
+            return Err(Erro::Api(MSG_OUTRO_COMPUTADOR.into()));
+        }
+        let quem = self.quem(contas).await?;
+        self.token_para(&quem, forcar).await
+    }
+
     async fn quem(&self, contas: &Contas) -> Resultado<Quem> {
         if let Some(s) = contas.sessao_para_jogar().await? {
             return Ok(Quem::Conta(s));

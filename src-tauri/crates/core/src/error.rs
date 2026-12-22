@@ -35,6 +35,9 @@ pub enum Erro {
     /// 5xx ou 429 da Microsoft, do Xbox ou da Mojang.
     #[error("O serviço de login ({0}) está fora do ar. Tente de novo daqui a pouco.")]
     ServicoFora(String),
+    /// Salas LAN P2P (Jogar junto), com uma mensagem pronta para mostrar.
+    #[error("{0}")]
+    Sala(String),
     #[error("sem conexão com o serviço: {0}")]
     Conexao(#[from] reqwest::Error),
 }
