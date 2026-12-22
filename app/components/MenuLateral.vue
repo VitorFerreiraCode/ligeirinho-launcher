@@ -18,6 +18,7 @@ const rodape = [
   { para: '/contas', rotulo: _t('Contas'), icone: 'contas' },
   { para: '/configuracoes', rotulo: _t('Configurações'), icone: 'configuracoes' },
 ] as const
+const natal = useNatal()
 const paleta = usePaleta()
 const relatando = useRelatarBug()
 const tester = useTester()
@@ -55,9 +56,10 @@ watch(
 <template>
   <nav class="menu" :aria-label="t('Menu principal')">
     <NuxtLink to="/" class="marca">
-      <img src="/mascote-cabeca.svg" alt="" width="30" height="34">
+      <span class="mascote"><img src="/mascote-cabeca.svg" alt="" width="30" height="34"><GorroNatal v-if="natal" /></span>
       <span class="titulo">LIGEIRINHO</span>
     </NuxtLink>
+    <LuzesNatal v-if="natal" />
     <button type="button" class="buscar" :title="t('Paleta de comandos')" @click="paleta = true">
       <span>{{ t('Ir para…') }}</span><kbd>Ctrl K</kbd>
     </button>
@@ -96,6 +98,7 @@ watch(
 <style scoped>
 .menu { width: 208px; flex: none; overflow-y: auto; background: var(--menu); border-right: 1px solid #221d2e; padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; }
 .marca { display: flex; align-items: center; gap: 10px; padding: 0 8px 14px; color: var(--texto); text-decoration: none; }
+.marca .mascote { position: relative; flex: none; width: 30px; height: 34px; }
 .marca .titulo { font-size: 19px; }
 .item { flex: none; display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 6px 10px 6px 13px; font-size: 14px; line-height: 1.3; color: var(--apagado); text-decoration: none; }
 .item.bug { width: 100%; background: none; border: 0; font-family: inherit; text-align: left; cursor: pointer; }

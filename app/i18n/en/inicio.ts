@@ -1,6 +1,10 @@
 // Início, Cosméticos, guia inicial, paleta (Ctrl+K), cabeçalho e avisos.
 export default {
   // Início
+  'Entre com a sua conta até {data} e ganhe os itens do evento. Eles ficam com você para sempre.': 'Sign in by {data} to get the event items. They are yours forever.',
+  'Os {n} itens do evento já são seus, para sempre. Escolha o que usar.': 'All {n} event items are already yours, forever. Pick what to wear.',
+  'Os itens do evento vão até {data}. Quem entra nesse período fica com eles para sempre.': 'Event items are available until {data}. Anyone who signs in before then keeps them forever.',
+  'Ver cosméticos': 'See cosmetics',
   'Bom jogo!': 'Have fun!',
   'Continuar jogando': 'Continue playing',
   'Pronto para jogar': 'Ready to play',

@@ -33,6 +33,14 @@ export function eventosAnteriores<T extends Periodo & { evento?: string | null }
   return [...eventos.values()].sort((a, b) => Date.parse(b.ate) - Date.parse(a.ate))
 }
 
+/** O evento aberto que acaba antes, com os itens que passam no `filtro`; nulo se não há nenhum. */
+export function eventoAberto<T extends Periodo & { evento?: string | null }>(itens: T[], filtro: (i: T) => boolean, agora = Date.now()): { id: string; ate: string; itens: T[] } | null {
+  const abertos = itens.filter((i) => i.evento && i.disponivelAte && noPeriodo(i, agora) && filtro(i))
+  const [primeiro] = [...abertos].sort((a, b) => Date.parse(a.disponivelAte!) - Date.parse(b.disponivelAte!))
+  if (!primeiro) return null
+  return { id: primeiro.evento!, ate: primeiro.disponivelAte!, itens: abertos.filter((i) => i.evento === primeiro.evento) }
+}
+
 /** Itens que precisam de miniatura agora: os da aba e, só com a linha aberta, os dos eventos anteriores. */
 export const itensNaTela = <T>(daAba: T[], anteriores: EventoAnterior<T>[], abertos: boolean): T[] =>
   abertos ? [...daAba, ...anteriores.flatMap((e) => e.itens)] : daAba

@@ -7,6 +7,8 @@ export default {
   'estável': 'stable',
   'Valem para todas as instâncias. Salvas na hora.': 'Apply to every instance. Saved instantly.',
   'Abra pelo app (pnpm app:dev) para mudar as configurações.': 'Open it through the app (pnpm app:dev) to change settings.',
+  'Enfeites de Natal': 'Christmas decorations',
+  'Neve, luzinhas e o gorro do gato no launcher. Somem sozinhos depois de 6 de janeiro.': "Snow, lights and the cat's hat in the launcher. They go away by themselves after January 6.",
   'Salvo': 'Saved',
   'Memória do jogo': 'Game memory',
   'Resolução da janela': 'Window resolution',
