@@ -120,4 +120,10 @@ export const enviarDuvida = (id: string, item: string, mensagem: string) => comA
 export const enviarRelato = (id: string, itens: RespostaItem[], instancia: string | null, anexarLog: boolean) =>
   comAcesso(invoke<void>('tester_relatar', { id, itens, instancia, anexarLog }))
 
+/** Ids das instâncias que estão com esta versão de teste do mod. */
+export const instanciasComModDeTeste = (manifesto: string) => invoke<string[]>('tester_mod_instalado', { manifesto })
+
+/** Põe o mod oficial de volta na instância. */
+export const voltarModOficial = (instancia: string) => invoke<void>('tester_voltar_mod', { instancia })
+
 export const instalarModDeTeste = (instancia: string, manifesto: string) => invoke<unknown>('tester_instalar_mod', { instancia, manifesto })

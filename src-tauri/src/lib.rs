@@ -524,15 +524,24 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
             if !cfg.online {
                 jvm_extra.push("-Dligeirinho.online=false".into());
             }
-            // Obrigatório: sem o client conferido, a instância PvP não abre.
-            let pronto = garantir_client(app, client).await?;
-            client_mod::instalar(&pronto, &pastas.instancia(pasta)).texto()?;
-            let origem = match (pronto.offline, pronto.servidor_fora) {
-                (true, true) => " (servidor de downloads fora do ar, última versão baixada)",
-                (true, false) => " (sem internet, última versão baixada)",
-                _ => "",
+            let de_teste = if tester::ativo(&pastas) {
+                client_mod::preparar_teste(&http, &pastas, client_mod::CANAL, &pastas.instancia(pasta)).await
+            } else {
+                None
             };
-            let _ = log_jogo(&app, format!("[Ligeirinho] client {}{origem}", pronto.versao));
+            if let Some(versao) = de_teste {
+                let _ = log_jogo(&app, format!("[Ligeirinho] client {versao} (versão de teste)"));
+            } else {
+                // Obrigatório: sem o client conferido, a instância PvP não abre.
+                let pronto = garantir_client(app, client).await?;
+                client_mod::instalar(&pronto, &pastas.instancia(pasta)).texto()?;
+                let origem = match (pronto.offline, pronto.servidor_fora) {
+                    (true, true) => " (servidor de downloads fora do ar, última versão baixada)",
+                    (true, false) => " (sem internet, última versão baixada)",
+                    _ => "",
+                };
+                let _ = log_jogo(&app, format!("[Ligeirinho] client {}{origem}", pronto.versao));
+            }
         }
         #[cfg(debug_assertions)]
         if sessao.tipo != "msa" {
@@ -2171,7 +2180,34 @@ async fn tester_instalar_mod(instancia: String, manifesto: String) -> Result<Ins
     if !tester::manifesto_permitido(&manifesto, client_mod::api()) {
         return Err("O endereço da versão de teste não é seguro.".into());
     }
-    instalar_ligeirinho_de(&instancia, &manifesto).await
+    let i = instalar_ligeirinho_de(&instancia, &manifesto).await?;
+    if instancia == INSTANCIA_PVP {
+        // O JOGAR do PvP Clássico confere o mod toda vez: precisa saber que este é o de teste.
+        let (http, p) = (net::cliente(), pastas()?);
+        let v = client_mod::instalar_variante(&http, &p, &manifesto, client_mod::CANAL, &i.versao, &i.loader, &p.instancia(&i.id)).await.texto()?;
+        client_mod::fixar_teste(&p, &manifesto, &v).texto()?;
+    }
+    Ok(i)
+}
+
+/// Instâncias que estão com a versão de teste do manifesto.
+#[tauri::command]
+async fn tester_mod_instalado(manifesto: String) -> Result<Vec<String>, String> {
+    if !tester::manifesto_permitido(&manifesto, client_mod::api()) {
+        return Err("O endereço da versão de teste não é seguro.".into());
+    }
+    let p = pastas()?;
+    let ids: Vec<String> = instancias::listar(&p).into_iter().map(|i| i.id).collect();
+    client_mod::instancias_com(&net::cliente(), &p, &manifesto, client_mod::CANAL, &ids).await.texto()
+}
+
+/// Tira a versão de teste da instância e põe a oficial de volta.
+#[tauri::command]
+async fn tester_voltar_mod(instancia: String) -> Result<(), String> {
+    if instancia == INSTANCIA_PVP {
+        client_mod::soltar_teste(&pastas()?);
+    }
+    instalar_ligeirinho_de(&instancia, &client_mod::url_manifesto()).await.map(|_| ())
 }
 
 // --- Painel de admin --------------------------------------------------------
@@ -2866,6 +2902,8 @@ pub fn run() {
             tester_duvida,
             bug_relatar,
             tester_instalar_mod,
+            tester_mod_instalado,
+            tester_voltar_mod,
             admin_estado,
             admin_entrar,
             admin_sair,
