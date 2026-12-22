@@ -57,6 +57,12 @@ impl Pedido {
     }
 }
 
+impl From<&Pedido> for Pedido {
+    fn from(p: &Pedido) -> Self {
+        p.clone()
+    }
+}
+
 impl From<Loader> for Pedido {
     fn from(loader: Loader) -> Self {
         Pedido { loader, versao: None }

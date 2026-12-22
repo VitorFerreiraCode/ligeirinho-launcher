@@ -435,7 +435,7 @@ fn avisar_progresso(app: &AppHandle, evento: &'static str) -> iniciar::AoAvancar
 
 async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partida<'_>, fechar: oneshot::Receiver<()>) -> Result<Option<i32>, String> {
     let Partida { loader, versao, pasta, sessao, servidor } = partida;
-    let loader = loader.fixado(versao_loader(pasta));
+    let loader = &loader.fixado(versao_loader(pasta));
     let http = net::cliente();
     let pastas = pastas()?;
     let progresso = avisar_progresso(app, "jogo-progresso");
