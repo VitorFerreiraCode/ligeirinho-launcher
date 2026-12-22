@@ -29,6 +29,7 @@ pub(crate) mod instalador_forge;
 pub mod iniciar;
 pub mod instancias;
 pub mod java;
+pub mod javas;
 pub mod loaders;
 pub mod log4j;
 pub mod logs;

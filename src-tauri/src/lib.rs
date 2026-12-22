@@ -18,6 +18,7 @@ use ligeirinho_core::contas::{CodigoDispositivo, Conta, Contas};
 use ligeirinho_core::conteudo::{self, Alvo, Instalado, Pagina};
 use ligeirinho_core::desempenho::{self, Computador, Perfil};
 use ligeirinho_core::instancias::{self, Instancia};
+use ligeirinho_core::javas;
 use ligeirinho_core::modpack;
 use ligeirinho_core::cache_cosmeticos;
 use ligeirinho_core::cosmeticos::{self, Catalogo, Cosmeticos, Equipados, Eu, Tipo};
@@ -445,24 +446,47 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
     let progresso = avisar_progresso(app, "jogo-progresso");
     progresso(Etapa::Versao);
     let id = loaders::garantir(&http, &pastas, loader, versao).await.texto()?;
-    let preparada = iniciar::preparar(&http, &pastas, &id, progresso.clone()).await.texto()?;
-    progresso(Etapa::Iniciando);
 
-    // Memória e Java pelo computador, pela versão, pelos mods e pelo perfil. O perfil da própria
-    // instância vale sobre as Configurações, inclusive sobre a memória escolhida lá.
+    // Java: o da instância, o das Configurações ou o automático, sempre conferido contra o que a
+    // versão do jogo e o loader aceitam. Java errado nunca abre o jogo sem aviso.
     let pc = Computador::este();
     let cfg = config::ler(&pastas, pc.memoria_mb);
+    let ajustes = instancias::ler_jvm(&pastas, pasta, pc.memoria_mb);
+    let pedido = iniciar::java_pedido(&iniciar::carregar_versao(&http, &pastas, &id).await.texto()?);
+    let escolha = escolher_java(pedido, loader.nome(), versao, ajustes.java.clone(), cfg.javas.clone()).await;
+    if let Some(aviso) = aviso_java(&escolha, pedido) {
+        let _ = log_jogo(app, aviso);
+    }
+    let java_proprio = match &escolha {
+        javas::Escolha::Proprio { caminho, maior, de, .. } => {
+            let onde = if *de == "instancia" { "desta instância" } else { "das Configurações" };
+            let _ = log_jogo(app, format!("[Ligeirinho] usando o Java {maior} {onde}: {caminho}"));
+            Some(std::path::PathBuf::from(caminho))
+        }
+        javas::Escolha::Automatico { .. } => None,
+    };
+    let preparada = iniciar::preparar(&http, &pastas, &id, java_proprio, progresso.clone()).await.texto()?;
+    progresso(Etapa::Iniciando);
+
+    // Memória pelo computador, pela versão, pelos mods e pelo perfil. O perfil da própria
+    // instância vale sobre as Configurações, inclusive sobre a memória escolhida lá; a memória
+    // escolhida na instância vale sobre tudo.
     let instancia = alvo(pasta).ok();
     let so_dela = instancias::achar(&pastas, pasta).and_then(|i| i.perfil).and_then(|t| Perfil::de_texto(&t));
     let perfil = so_dela.or_else(|| Perfil::de_texto(&cfg.perfil)).unwrap_or_default();
-    let java = preparada.versao_java();
-    let memoria = cfg.memoria_mb.filter(|_| so_dela.is_none()).unwrap_or_else(|| {
-        let mods = instancia.as_ref().map(conteudo::quantos_mods_ligados).unwrap_or(0);
-        desempenho::memoria_mb(perfil, pc.memoria_mb, java, mods)
-    });
-    *jogo.usado.lock().unwrap() = Some((memoria, java));
-    let mut jvm_extra = cfg.argumentos_jvm();
+    let java = escolha.maior();
+    let mods = instancia.as_ref().map(conteudo::quantos_mods_ligados).unwrap_or(0);
     let boost = instancia.as_ref().is_some_and(conteudo::boost_ativo);
+    let escolhas = desempenho::Escolhas {
+        instancia_max: ajustes.memoria_mb,
+        instancia_min: ajustes.memoria_min_mb,
+        global_max: cfg.memoria_mb.filter(|_| so_dela.is_none()),
+        global_min: cfg.memoria_min_mb,
+    };
+    let auto = desempenho::memoria_mb(perfil, pc.memoria_mb, preparada.versao_java(), mods);
+    let (memoria, memoria_min) = desempenho::resolver_memoria(escolhas, auto, pc.memoria_mb, |m| desempenho::minima_automatica(perfil, pc, m, boost));
+    *jogo.usado.lock().unwrap() = Some((memoria, java));
+    let mut jvm_extra = config::juntar_jvm(cfg.argumentos_jvm(), ajustes.argumentos_jvm());
     let do_perfil = desempenho::argumentos(perfil, pc, java, memoria, boost, &jvm_extra);
     jvm_extra.extend(do_perfil);
     // Backup dos mundos antes de abrir (é no JOGAR que o client e os mods se atualizam).
@@ -519,6 +543,7 @@ async fn rodar(app: &AppHandle, jogo: &Jogo, client: &ClientMod, partida: Partid
     }
     let op = Opcoes {
         memoria_mb: memoria,
+        memoria_min_mb: memoria_min,
         pasta_jogo: pastas.instancia(pasta),
         largura: Some(cfg.largura),
         altura: Some(cfg.altura),
@@ -600,6 +625,101 @@ fn codigo_de_saida(status: std::process::ExitStatus) -> Option<i32> {
     }
     #[cfg(not(unix))]
     status.code()
+}
+
+// --- Java e memória -------------------------------------------------------------
+
+/// Decide o Java (pode rodar `java -version`: fora da thread da tela).
+async fn escolher_java(pedido: u32, loader: &'static str, versao: &str, da_instancia: Option<String>, globais: std::collections::BTreeMap<u32, String>) -> javas::Escolha {
+    let faixa = javas::faixa(pedido, loader, versao);
+    tauri::async_runtime::spawn_blocking(move || javas::escolher(pedido, faixa, da_instancia.as_deref(), &globais, javas::inspecionar))
+        .await
+        .unwrap_or(javas::Escolha::Automatico { maior: pedido, recusado: None })
+}
+
+/// Linha do log quando o Java escolhido pelo jogador não serve.
+fn aviso_java(e: &javas::Escolha, pedido: u32) -> Option<String> {
+    let javas::Escolha::Automatico { recusado: Some(r), .. } = e else { return None };
+    Some(match r.maior {
+        Some(m) => format!("[Ligeirinho] o Java escolhido ({}) é o Java {m}, que não abre esta versão: usando o Java {pedido} automático.", r.caminho),
+        None => format!("[Ligeirinho] o Java escolhido ({}) não foi encontrado ou não é um Java: usando o Java {pedido} automático.", r.caminho),
+    })
+}
+
+/// Javas do computador e os baixados pelo Ligeirinho (com cache; `forcar` procura de novo).
+#[tauri::command]
+async fn java_detectar(forcar: bool) -> Result<Vec<javas::JavaEncontrado>, String> {
+    let pastas = pastas()?;
+    tauri::async_runtime::spawn_blocking(move || javas::detectar(Some(&pastas), forcar)).await.map_err(|e| e.to_string())
+}
+
+/// Confere um Java digitado pelo jogador (executável ou pasta).
+#[tauri::command]
+async fn java_inspecionar(caminho: String) -> Result<javas::JavaEncontrado, String> {
+    let c = config::caminho_java_valido(&caminho).ok_or("Informe o caminho do Java.")?;
+    tauri::async_runtime::spawn_blocking(move || javas::inspecionar(std::path::Path::new(&c)))
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Não achamos um Java nesse caminho. Aponte para o arquivo java (javaw.exe no Windows) ou para a pasta do Java.".into())
+}
+
+/// Tudo o que a tela da instância mostra sobre Java e memória.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InfoJvm {
+    ajustes: instancias::AjustesJvm,
+    memoria_total_mb: u64,
+    /// Memória automática desta instância (perfil, versão e mods).
+    recomendada_mb: u32,
+    /// Memória das Configurações que vale aqui (None = automática ou perfil próprio).
+    memoria_global_mb: Option<u32>,
+    memoria_min_global_mb: Option<u32>,
+    /// Java que a versão do jogo pede e os que a instância aceita.
+    java_pedido: u32,
+    faixa: javas::Faixa,
+    /// O Java que vai abrir o jogo agora.
+    escolha: javas::Escolha,
+    /// De onde vem o automático: `mojang` ou `adoptium`.
+    fonte_automatica: &'static str,
+}
+
+async fn info_jvm(id: &str) -> Result<InfoJvm, String> {
+    let pastas = pastas()?;
+    let i = instancias::achar(&pastas, id).ok_or("Instância não encontrada.")?;
+    let pc = Computador::este();
+    let cfg = config::ler(&pastas, pc.memoria_mb);
+    let ajustes = instancias::ler_jvm(&pastas, &i.id, pc.memoria_mb);
+    // O JSON da versão diz o Java certo; antes do primeiro JOGAR, vale a tabela por versão.
+    let java_pedido = iniciar::java_pedido_instalado(&pastas, &i.versao).unwrap_or_else(|| javas::pedido_pela_versao(&i.versao));
+    let (loader, _, _) = instancia(&i.id).ok_or("Instância não encontrada.")?;
+    let faixa = javas::faixa(java_pedido, loader.nome(), &i.versao);
+    let escolha = escolher_java(java_pedido, loader.nome(), &i.versao, ajustes.java.clone(), cfg.javas.clone()).await;
+    let so_dela = i.perfil.as_deref().and_then(Perfil::de_texto);
+    let perfil = so_dela.or_else(|| Perfil::de_texto(&cfg.perfil)).unwrap_or_default();
+    let mods = alvo(&i.id).ok().as_ref().map(conteudo::quantos_mods_ligados).unwrap_or(0);
+    Ok(InfoJvm {
+        ajustes,
+        memoria_total_mb: pc.memoria_mb,
+        recomendada_mb: desempenho::memoria_mb(perfil, pc.memoria_mb, java_pedido, mods),
+        memoria_global_mb: cfg.memoria_mb.filter(|_| so_dela.is_none()),
+        memoria_min_global_mb: cfg.memoria_min_mb,
+        java_pedido,
+        faixa,
+        escolha,
+        fonte_automatica: javas::fonte_automatica(java_pedido),
+    })
+}
+
+#[tauri::command]
+async fn instancias_jvm(id: String) -> Result<InfoJvm, String> {
+    info_jvm(&id).await
+}
+
+/// Grava memória, Java e argumentos só desta instância e devolve como ficou.
+#[tauri::command]
+async fn instancias_jvm_gravar(id: String, ajustes: instancias::AjustesJvm) -> Result<InfoJvm, String> {
+    instancias::definir_jvm(&pastas()?, &id, ajustes, system::memoria_total_mb()).texto()?;
+    info_jvm(&id).await
 }
 
 fn chrono_ms() -> i64 {
@@ -2538,6 +2658,10 @@ pub fn run() {
             instancias_abrir_pasta,
             instancias_icone,
             instancias_perfil,
+            instancias_jvm,
+            instancias_jvm_gravar,
+            java_detectar,
+            java_inspecionar,
             instancias_atalho,
             instancias_reparar,
             logs_listar,

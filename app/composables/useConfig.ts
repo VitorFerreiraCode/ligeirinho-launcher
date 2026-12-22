@@ -21,6 +21,10 @@ export const PERFIS: { id: Perfil; rotulo: string; detalhe: string }[] = [
 
 export interface Config {
   memoriaMb: number | null
+  /** Memória inicial (-Xms) de todas as instâncias; null = automática. */
+  memoriaMinMb: number | null
+  /** Java próprio por versão do Java ("8", "17", "21", "25"): caminho do executável. */
+  javas: Record<string, string>
   perfil: Perfil
   largura: number
   altura: number
