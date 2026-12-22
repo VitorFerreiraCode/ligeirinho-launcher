@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.5
+
+### Novo
+- Forge em todas as versões, inclusive as novas, e agora também NeoForge e Quilt. Os modpacks desses loaders instalam com a versão que o modpack pede.
+- Quando o jogo fecha com erro, o launcher mostra qual mod causou o problema e o que fazer, com botões para desativar o mod, abrir a página dele ou procurar o que falta.
+- Botão Importar arquivo .mrpack em Instâncias e em Modpacks.
+- Importe a skin de qualquer jogador pelo nick ou pelo link do perfil no NameMC.
+- Skins guardadas no computador: a sua skin aparece mesmo sem internet, e dá para voltar a uma skin antiga com um clique.
+- Memória, Java e argumentos por instância, com a opção de usar um Java seu.
+- Eventos anteriores em Cosméticos: quando um evento acaba, dá para ver os itens que ele teve.
+
+### Mudou
+- O launcher escolhe sozinho o Java certo para cada versão do Minecraft, do 8 ao 25.
+- Pets com movimentos mais naturais na prévia 3D.
+
 ## 1.0.4
 
 ### Novo
