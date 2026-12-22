@@ -146,4 +146,6 @@ export async function importarModpack(caminho: string) {
   await carregarInstancias()
   return i
 }
+/** Abre a janela do sistema para escolher um .mrpack. `null` se o jogador cancelar. */
+export const escolherModpack = () => invoke<string | null>('modpack_escolher')
 export const exportarModpack = (id: string) => invoke<string>('modpack_exportar', { id })

@@ -2525,6 +2525,21 @@ async fn modpack_importar(app: AppHandle, caminho: String) -> Result<Instancia, 
     modpack::importar(&net::cliente(), &pastas()?, std::path::Path::new(&caminho), None, Some(progresso_modpack(&app))).await.texto()
 }
 
+/// Janela do sistema para escolher um `.mrpack` (alternativa a arrastar). `None` = cancelou.
+/// O diálogo é aberto pelo núcleo: o webview continua sem permissão de plugins.
+#[tauri::command]
+async fn modpack_escolher(app: AppHandle) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Escolha o modpack (.mrpack)")
+        .add_filter("Modpack do Modrinth", &["mrpack"])
+        .pick_file(move |arq| drop(tx.send(arq)));
+    let arq = rx.await.ok().flatten()?;
+    arq.into_path().ok().map(|p| p.display().to_string())
+}
+
 /// Salva em Downloads e abre a pasta com o arquivo.
 #[tauri::command]
 async fn modpack_exportar(id: String) -> Result<String, String> {
@@ -2653,6 +2668,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .manage(jogo.clone())
         .manage(client.clone())
         .manage(api_amigos.clone())
@@ -2821,6 +2837,7 @@ pub fn run() {
             modpack_buscar,
             modpack_instalar,
             modpack_importar,
+            modpack_escolher,
             importar_procurar,
             servidores_listar,
             servidores_ping,
