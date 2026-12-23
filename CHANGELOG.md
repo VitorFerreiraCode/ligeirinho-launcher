@@ -1,10 +1,12 @@
 # Changelog
 
-## Próxima versão
+## 1.0.6
 
 ### Novo
+- Jogar junto: abra o seu mundo para os amigos pela internet, sem Hamachi e sem mexer no roteador. Em Amigos, abra uma sala e mande o código.
 - Natal no Ligeirinho: neve no Início, luzinhas na barra lateral e gorro no gato, até 06/01. Dá para desligar em Configurações, Geral.
 - Cartão do evento no Início: mostra os itens do Natal 2026 e até quando dá para ganhar.
+- Prévia 3D dos cosméticos novos, com as partículas das auras e os movimentos dos pets.
 
 ## 1.0.5
 
